@@ -1,0 +1,10 @@
+**
+!*.blood
+!package.lock
+!example/*.blood
+!projects/*.blood
+!server/*.blood
+!server/container.json
+.blood
+**/.blood
+**/*.db*

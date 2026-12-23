@@ -1,0 +1,60 @@
+namespace oathserver
+
+test "configuration rejects unsafe origins, listeners and ephemeral databases" {
+    provide { std.sys.MemFs } {
+        let settings = load(["serve"])?
+        assert validate(settings)? == "localhost:8787"
+        for origin in ["http://example.org", "http://localhost.evil", "https://user@site.test", "https://site.test/path", "https://site.test:0"] {
+            settings.origin = origin.clone()
+            assert (try validate(settings)) is .Err(ConfigError.InvalidOrigin)
+        }
+        settings.origin = "https://app.example.org"
+        assert validate(settings)? == "app.example.org"
+        settings.port = 0
+        assert (try validate(settings)) is .Err(ConfigError.InvalidListener)
+        settings.port = 8787
+        settings.database = ":memory:"
+        assert (try validate(settings)) is .Err(ConfigError.InvalidDatabase)
+    }
+}
+
+test "providers require explicit enablement and both credentials" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let settings = load(["serve"])?
+        std.sys.Env.Test.set("GOOGLE_CLIENT_ID", "test")
+        std.sys.Env.Test.set("GOOGLE_CLIENT_SECRET", "test")
+        assert providers(settings)?.google.is_none()
+        settings.google = true
+        assert providers(settings)?.google.is_some()
+        settings.github = true
+        std.sys.Env.Test.set("GITHUB_CLIENT_ID", "test")
+        assert (try providers(settings)) is .Err(ConfigError.MissingGitHubCredentials)
+        std.sys.Env.Test.set("GITHUB_CLIENT_SECRET", "test")
+        assert providers(settings)?.github.is_some()
+    }
+}
+
+test "server probes distinguish liveness from readiness and demo endpoints stay private" {
+    let config = oath.Config { origin: "https://app.example.org" }
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), Server(config, "app.example.org") } {
+        assert http.call(.Get, "/healthz").status == 204
+        assert http.call(.Get, "/readyz").status == 503
+        oath.install()?
+        assert http.call(.Get, "/readyz").status == 204
+        let headers = "Host: app.example.org\r\nOrigin: https://app.example.org\r\nContent-Type: application/json"
+        assert http.call(.Post, "/demo/inbox", headers, "{}").status == 404
+        assert http.call(.Get, "/settings", headers).status == 404
+        assert http.call(.Post, "/api/auth/request-password-reset", headers, "{}").status == 404
+        assert http.call(.Post, "/api/auth/sign-in/social", headers, "{}").status == 404
+        assert http.call(.Get, "/api/auth/get-session", "X-Forwarded-Host: app.example.org").status == 403
+        assert http.call(.Get, "/api/auth/get-session", headers).status == 200
+        let data = r#"{"name":"Ada","email":"ada@example.org","password":"sample password"}"#
+        assert http.call(.Post, "/api/auth/sign-up/email", "Host: app.example.org\r\nOrigin: https://other.example.org", data).status == 403
+        let reply = http.call(.Post, "/api/auth/sign-up/email", headers, data)
+        assert reply.status == 200
+        let set = reply.header("Set-Cookie") ?? ""
+        let cookie = "Host: app.example.org\r\nCookie: ${set.split(";")[0]}"
+        let session = http.call(.Get, "/api/auth/get-session", cookie)
+        assert std.text.from_utf8_slice(session.body.as_bytes())?.contains("ada@example.org")
+    }
+}

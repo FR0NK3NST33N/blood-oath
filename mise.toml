@@ -10,7 +10,7 @@ description = "Check the locked dependencies, source, and optimized native tests
 run = [
   "blood pkg fetch --frozen",
   "blood check",
-  "blood lint *.blood example/*.blood projects/*.blood",
+  "blood lint *.blood example/*.blood projects/*.blood server/*.blood",
   "blood test --engine native --release",
 ]
 
@@ -31,3 +31,16 @@ run = "blood run demo.main"
 [tasks.projects]
 description = "Run the protected projects API with temporary SQLite"
 run = "blood run projects.main"
+
+[tasks.serve]
+description = "Serve persistent authentication on localhost"
+run = "blood run oathserver.main -- serve"
+
+[tasks.build-server]
+description = "Build the native oath CLI"
+run = "mkdir -p bin && blood build oathserver.main --release -o bin/oath"
+
+[tasks.smoke-server]
+description = "Test the native CLI across restarts with temporary SQLite"
+depends = ["build-server"]
+run = "python3 server/smoke.py"

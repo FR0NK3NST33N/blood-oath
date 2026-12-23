@@ -1,0 +1,68 @@
+namespace oathserver
+
+@derive(std.Json)
+priv struct Settings {
+    pub origin: str,
+    pub bind: str,
+    pub port: u16,
+    pub database: str,
+    pub google: bool,
+    pub github: bool,
+}
+
+@derive(Copy)
+pub enum ConfigError {
+    Usage,
+    InvalidConfig,
+    InvalidOrigin,
+    InvalidListener,
+    InvalidDatabase,
+    MissingGoogleCredentials,
+    MissingGitHubCredentials,
+}
+
+priv fn load(args: Vec<str>) -> Settings needs { std.sys.Fs } fails { ConfigError, std.sys.IoError, std.Malformed } {
+    if args.len() == 1 && args[0] == "serve" {
+        return Settings { origin: "http://localhost:8787", bind: "127.0.0.1", port: 8787,
+            database: "oath.db", google: false, github: false }
+    }
+    if args.len() != 3 || args[0] != "serve" || args[1] != "--config" { fail .Usage }
+    let text = std.sys.Fs.read_text(args[2])?
+    let .Ok(settings) = try std.json.decode<Settings>(text) else { fail .InvalidConfig }
+    settings
+}
+
+priv fn validate(settings: Settings) -> str fails { ConfigError } {
+    if settings.port == 0 || (settings.bind != "127.0.0.1" && settings.bind != "0.0.0.0") {
+        fail .InvalidListener
+    }
+    if settings.database.trim().is_empty() || settings.database == ":memory:" || settings.database.starts_with("file:") {
+        fail .InvalidDatabase
+    }
+    let .Ok(url) = try std.url.parse(settings.origin) else { fail .InvalidOrigin }
+    if url.origin() != settings.origin || (url.scheme != "https" && !(url.scheme == "http" && url.host == "localhost")) {
+        fail .InvalidOrigin
+    }
+    if url.port is .Some(port) {
+        if port == 0 { fail .InvalidOrigin }
+        return "${url.host}:$port"
+    }
+    url.host
+}
+
+priv fn providers(settings: Settings) -> oath.Providers needs { std.sys.Env } fails { ConfigError } {
+    let enabled = oath.Providers {}
+    if settings.google {
+        let id = std.sys.Env.var("GOOGLE_CLIENT_ID") ?? ""
+        let secret = std.sys.Env.var("GOOGLE_CLIENT_SECRET") ?? ""
+        if id.trim().is_empty() || secret.trim().is_empty() { fail .MissingGoogleCredentials }
+        enabled.google = .Some(oath.GoogleConfig { client_id: id, client_secret: secret })
+    }
+    if settings.github {
+        let id = std.sys.Env.var("GITHUB_CLIENT_ID") ?? ""
+        let secret = std.sys.Env.var("GITHUB_CLIENT_SECRET") ?? ""
+        if id.trim().is_empty() || secret.trim().is_empty() { fail .MissingGitHubCredentials }
+        enabled.github = .Some(oath.GitHubConfig { client_id: id, client_secret: secret })
+    }
+    enabled
+}

@@ -23,6 +23,10 @@ The project pins Blood 0.0.20 through mise's GitHub backend. On this Mac, mise 2
 
 The initial fetch records package provenance on a new machine. `mise run verify` verifies locked dependencies, checks the package, lints project files and runs optimized native tests. Use `mise run test` during development. SQLite runs in process, including a test that closes and reopens a temporary database. No database service or Docker container is required.
 
+## Standalone authentication server
+
+Run `mise run serve` to start the persistent JSON API at `http://localhost:8787`. Use `mise run build-server` to create `bin/oath`. See the [server guide](server/README.md) for the CLI, configuration, Docker Compose, reverse proxy setup and a session walkthrough. The standalone server has no demo UI or mailer.
+
 ## Embed Oath in a Blood service
 
 Run `mise run projects` for a [protected projects API and curl walkthrough](projects/README.md). The [application](projects/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](example/main.blood) adds OAuth and optional mail delivery.
@@ -215,7 +219,7 @@ blood test --engine native --release
 blood test --engine native replay_tests.blood
 ```
 
-The workspace contains the library, the projects API and the OAuth demo. The underlying example command is `blood run demo.main` from the root. Set `OATH_DEMO=1` for simulation.
+The workspace contains the library, standalone server, projects API and OAuth demo. The underlying example command is `blood run demo.main` from the root. Set `OATH_DEMO=1` for simulation.
 
 `mise run model` runs the [replay models](replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). The OAuth model explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The email model explores 8 verification states and 32 password reset states, including two password resets that both pass the initial lookup before either commits. It checks single use, expiry, replacement, owner and purpose. Both models assume atomic database claims. It does not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
 

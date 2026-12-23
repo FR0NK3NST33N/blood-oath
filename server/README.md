@@ -1,0 +1,83 @@
+# Standalone Blood Oath
+
+This experimental HTTP service uses the same library as the [embedded example](../projects/README.md). It serves JSON under `/api/auth`. Bring your own UI. The binary includes no demo identities, simulated inbox or application tables. Use disposable accounts while Blood's cryptography and TLS remain unaudited.
+
+## Run locally
+
+After [workspace setup](../README.md#run-locally), run `mise run serve` or build the standalone executable.
+
+```sh
+mise run build-server
+./bin/oath --help
+./bin/oath serve --config server/oath.example.json
+```
+
+Without `--config`, `oath serve` uses the same settings as [the example](oath.example.json). The server binds IPv4 loopback on port 8787, opens `./oath.db`, installs the schema and enables password authentication. Run one instance per database. Stop with Ctrl-C or SIGTERM to drain requests.
+
+Use a separate cookie jar from the other localhost examples. Cookies on the same host can cross ports. In a second shell, try the following with a fresh test address.
+
+```sh
+base=http://localhost:8787
+jar=$(mktemp)
+curl -i "$base/readyz"
+curl -fsS -c "$jar" -H "Origin: $base" -H 'Content-Type: application/json' \
+  -d '{"name":"Ada","email":"ada@example.org","password":"example passphrase"}' \
+  "$base/api/auth/sign-up/email"
+curl -fsS -b "$jar" "$base/api/auth/get-session"
+curl -fsS -b "$jar" -H "Origin: $base" -X POST "$base/api/auth/sign-out"
+curl -fsS -b "$jar" "$base/api/auth/get-session"
+rm "$jar"
+```
+
+The first session lookup returns the user and expiry. The second returns JSON `null` even when sent the old cookie. See the [route reference](../README.md#http) for session and account management. Mail delivery, email verification and password recovery routes are absent in this server. A new password user therefore cannot meet the verified-email requirement for provider linking here.
+
+## Configuration
+
+Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitly. Supply all six fields.
+
+| Field | Meaning |
+| --- | --- |
+| `origin` | Exact public HTTPS origin, or HTTP on localhost. Omit trailing slash and default port. Auth requests must carry its Host including any non-default port. POST requests must also carry the exact Origin. |
+| `bind` | `127.0.0.1` for local use or `0.0.0.0` inside an isolated network. |
+| `port` | Internal TCP port from 1 through 65535. |
+| `database` | Persistent SQLite file relative to the working directory or an absolute path. The parent directory must exist and allow the service to write the database and its sidecars. |
+| `google` | Set true to read `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from the server environment. |
+| `github` | Set true to read `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` from the server environment. |
+
+Enabled providers require both values at startup. Register the public origin plus `/api/auth/callback/google` or `/api/auth/callback/github`. A successful OAuth callback returns to `/` on the public origin. Serve your frontend there. Keep credentials out of the JSON file and the image.
+
+## Docker Compose
+
+Stop the native listener first. From the workspace root, run
+
+```sh
+mkdir -p data
+docker compose up --build -d --wait
+docker compose ps
+docker compose down
+```
+
+Compose publishes only `127.0.0.1:8787` and bind-mounts `./data` at `/data`. The process runs as UID/GID 10001. On Linux, grant that account write access to the data directory before starting. The container uses [container.json](container.json), with the internal listener on all interfaces. Keep the internal port at 8787 for the image health check. For custom settings, override the read-only config mount and explicitly pass enabled provider variables through Compose. A container restart preserves the host database.
+
+## Proxy and backend integration
+
+Place the frontend, application API and auth routes behind one public origin. For example, within the TLS virtual host for `app.example.org`, set the configured origin to `https://app.example.org` and use this [NGINX proxy configuration](https://nginx.org/en/docs/http/ngx_http_proxy_module.html).
+
+```nginx
+location ^~ /api/auth/ {
+    proxy_pass http://127.0.0.1:8787;
+    proxy_set_header Host app.example.org;
+    proxy_cache off;
+    access_log off;
+}
+```
+
+Preserve the original Origin header, request path, query string and all Set-Cookie response headers. Keep callback codes, cookies, credentials and payloads out of logs. Apply rate limits and request size limits at the edge. Oath ignores forwarded host headers. Keep the plain HTTP listener private and use authenticated encryption for any cross-host hop.
+
+An application backend can check `GET /api/auth/get-session` over that private connection. Set the configured Host, pass only the incoming `__Host-oath` cookie, disable redirects and caching, and bound the request time. Accept only a valid 200 session payload. Treat `null` as anonymous and transport, status or decoding failures as unavailable. Use the authenticated user ID to enforce application-specific ownership.
+
+## Operations and checks
+
+- `GET /healthz` returns 204 while the server is responding. `GET /readyz` returns 204 when it can read the users table and 503 on failure. These probes accept an internal Host and return no account data.
+- Expiry checks apply on access. Cleanup runs on startup and every minute. A failed periodic cleanup emits a warning and retries on the next tick.
+- `mise run verify` includes [configuration and route tests](server_tests.blood). `mise run smoke-server` requires Python 3 and exercises the compiled CLI with a temporary database, three process launches, revocation and graceful shutdown.

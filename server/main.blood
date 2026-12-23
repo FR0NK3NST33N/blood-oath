@@ -1,0 +1,57 @@
+namespace oathserver
+
+@derive(sql.Row)
+priv struct Probe { pub id: str }
+
+priv layer Server(config: oath.Config, host: str): http.App
+    needs { sql.Db, std.sys.Clock, std.sys.Random, http.Client } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/healthz", 1)?
+        b.add(.Get, "/readyz", 2)?
+        oath.mount(mut b, config)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(reply) { return reply }
+        if req.route_id == 1 { return http.Response.empty(204).with_header("Cache-Control", "no-store") }
+        if req.route_id == 2 {
+            let check = try sql"SELECT id FROM oath_users LIMIT 1".query_opt<Probe>()
+            let status: u16 = if check is .Ok(_) { 204 } else { 503 }
+            return http.Response.empty(status).with_header("Cache-Control", "no-store")
+        }
+        if (req.header("Host") ?? "") != host { return http.Response.status_json(403) }
+        oath.handle_with_providers(req, config.origin, config.providers)
+    }
+}
+
+pub fn main() fails { ConfigError, sql.Error, std.sys.IoError, std.Malformed, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.is_empty() || args[0] == "--help" {
+            std.sys.Stdio.write_out("Usage: oath serve [--config FILE.json]\nDefault: http://localhost:8787 with ./oath.db\n")?
+            return
+        }
+        let settings = load(args)?
+        let host = validate(settings)?
+        let config = oath.Config { origin: settings.origin.clone(), providers: providers(settings)? }
+        let addr = if settings.bind == "127.0.0.1" { http.LOOPBACK } else { http.ANY_ADDR }
+        provide { sql.sqlite.Open(settings.database, .{}), http.DnsLookup, http.ClientFetch(.{}) } {
+            oath.install()?
+            let _ = oath.purge_expired()?
+            let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+            defer { std.sys.Signals.close(move signals) ?? () }
+            let listener = http.listen_on(addr, settings.port)?
+            defer { std.sys.Net.close(move listener) ?? () }
+            std.sys.Stdio.write_out("Blood Oath listening on ${settings.bind}:${settings.port} for ${settings.origin}\n")?
+            provide { Server(config, host) } {
+                let options = http.ServeOptions { config: http.Config { max_body: 8192 }, tick_ms: .Some(60000) }
+                http.serve_on_signals(listener, signals, options, |_ms: u64| -> http.TickAction {
+                    if (try oath.purge_expired()) is .Err(_) {
+                        std.sys.Stdio.eprintln("Oath cleanup failed. Retrying on the next tick.")
+                    }
+                    .Continue
+                })?
+            }
+        }
+    }
+}

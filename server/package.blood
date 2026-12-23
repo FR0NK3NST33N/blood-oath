@@ -1,0 +1,11 @@
+Package {
+    name: "oathserver"
+    entry: "oathserver.main"
+    test_caps: [.Fs, .Stdio, .Env, .Scheduler]
+    deps: [
+        Dep { name: "oath", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

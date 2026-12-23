@@ -9,3 +9,8 @@
 example/oath.db*
 .env
 .env.local
+
+/bin/oath
+/oath.db*
+/oath.json
+/data/
