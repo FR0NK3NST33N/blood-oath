@@ -1,0 +1,135 @@
+namespace oath
+
+priv fn verified_login(email: str) -> Login needs { sql.Db, std.sys.Clock, std.sys.Random } fails { Error } {
+    let login = sign_up("Original", email, "original password")?
+    let message = request_verification(login.token)?
+    verify_email(login.token, message.token)?
+    login
+}
+
+test "link requires verified email, binds the session and cannot become a login" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, ExampleProvider("different@example.org") } {
+        install()?
+        let user = sign_up("Original", "local@example.org", "original password")?
+        assert (try begin_link(ORIGIN, user.token)) is .Err(Error.UnverifiedEmail)
+        let message = request_verification(user.token)?
+        verify_email(user.token, message.token)?
+        let other = sign_in(user.session.user.email, "original password")?
+        let flow = begin_link(ORIGIN, user.token)?
+        assert (try complete_social(ORIGIN, callback_for(flow))) is .Err(Error.InvalidState)
+        assert (try complete_link(ORIGIN, other.token, callback_for(flow))) is .Err(Error.InvalidState)
+        assert (try complete_link("https://other.example.org", user.token, callback_for(flow))) is .Err(Error.InvalidState)
+        complete_link(ORIGIN, user.token, callback_for(flow))?
+        assert (try complete_link(ORIGIN, user.token, callback_for(flow))) is .Err(Error.InvalidState)
+        let methods = list_accounts(user.token)?
+        assert methods.password && methods.accounts.len() == 1
+        assert methods.accounts[0].provider == "example"
+        let social = complete_social(ORIGIN, callback_for(begin_social(ORIGIN)?))?
+        assert social.session.user.id == user.session.user.id
+        assert social.session.user.email == "local@example.org"
+        unlink_account(user.token, "example")?
+        assert get_session(social.token)?.is_none()
+        assert get_session(other.token)?.is_none()
+        assert get_session(user.token)?.is_some()
+        assert list_accounts(user.token)?.accounts.is_empty()
+        assert (try unlink_account(user.token, "example")) is .Err(Error.NotLinked)
+        let fresh = complete_social(ORIGIN, callback_for(begin_social(ORIGIN)?))?
+        assert fresh.session.user.id != user.session.user.id
+        assert sign_in("local@example.org", "original password")?.session.user.id == user.session.user.id
+    }
+}
+
+test "provider ownership cannot transfer and removing the last method rolls back" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let other = verified_login("other@example.org")?
+        let first = provide { ExampleProvider("ada@example.org") } {
+            let owner = complete_social(ORIGIN, callback_for(begin_social(ORIGIN)?))?
+            assert (try unlink_account(owner.token, "example")) is .Err(Error.LastMethod)
+            let link = begin_link(ORIGIN, other.token)?
+            assert (try complete_link(ORIGIN, other.token, callback_for(link))) is .Err(Error.AccountConflict)
+            assert list_accounts(other.token)?.accounts.is_empty()
+            assert list_accounts(owner.token)?.accounts.len() == 1
+            owner
+        }
+        provide { http.Client.Stub(.empty()), GitHub(github_app()) } {
+            github_replies()
+            complete_link(ORIGIN, first.token, callback_for(begin_link(ORIGIN, first.token)?))?
+            let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\nCookie: __Host-oath=${first.token}\r\n"
+            let req = wire_request("POST", "unlink-account", headers, r#"{"provider":"github"}"#)?
+            let enabled = Providers { github: .Some(github_app()) }
+            assert handle_with_providers(req, ORIGIN, enabled).status == 409
+            unlink_account(first.token, "example")?
+            assert (try unlink_account(first.token, "github")) is .Err(Error.LastMethod)
+            let again = complete_social(ORIGIN, callback_for(begin_social(ORIGIN)?))?
+            assert again.session.user.id == first.session.user.id
+        }
+    }
+}
+
+test "expired and signed out link attempts cannot attach a provider" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, ExampleProvider("ada@example.org") } {
+        install()?
+        let user = verified_login("ada@example.org")?
+        let first = begin_link(ORIGIN, user.token)?
+        std.sys.Clock.Test.advance(std.time.seconds(600))
+        assert (try complete_link(ORIGIN, user.token, callback_for(first))) is .Err(Error.InvalidState)
+        let next = begin_link(ORIGIN, user.token)?
+        sign_out(user.token)?
+        assert (try complete_link(ORIGIN, user.token, callback_for(next))) is .Err(Error.InvalidSession)
+        assert (try unlink_account(user.token, "example")) is .Err(Error.InvalidSession)
+    }
+}
+
+test "HTTP linking uses the session and verifier cookies without replacing the login" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        install()?
+        github_replies()
+        let login = verified_login("ada@example.org")?
+        let providers = Providers { github: .Some(github_app()) }
+        let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\n"
+        let auth = "Cookie: __Host-oath=${login.token}\r\n"
+        let body = r#"{"provider":"github"}"#
+        assert handle_with_providers(wire_request("POST", "link-social", headers, body)?, ORIGIN, providers).status == 401
+        assert handle_with_providers(wire_request("POST", "link-social", auth, body)?, ORIGIN, providers).status == 403
+        let start = handle_with_providers(wire_request("POST", "link-social", "$headers$auth", body)?, ORIGIN, providers)
+        assert start.status == 200
+        let set = start.header("Set-Cookie") ?? ""
+        let redirect = std.json.decode<Redirect>(std.text.from_utf8_slice(start.body.as_bytes())?)?
+        let state = std.url.query_param(redirect.url.split("?")[1], "state")?
+        let path = "callback/github?code=test&state=$state"
+        let cookies = "Cookie: __Host-oath=${login.token}; ${set.split(";")[0]}\r\n"
+        assert handle_with_providers(wire_request("GET", path, auth, "")?, ORIGIN, providers).status == 400
+        let result = handle_with_providers(wire_request("GET", path, cookies, "")?, ORIGIN, providers)
+        assert result.status == 303
+        assert !result.headers.contains("__Host-oath=")
+        let listed = handle_with_providers(wire_request("GET", "list-accounts", auth, "")?, ORIGIN, providers)
+        assert std.text.from_utf8_slice(listed.body.as_bytes())?.contains("github")
+        assert handle_with_providers(wire_request("POST", "unlink-account", auth, body)?, ORIGIN, providers).status == 403
+        assert handle_with_providers(wire_request("POST", "unlink-account", "$headers$auth", body)?, ORIGIN, providers).status == 204
+    }
+}
+
+priv layer RevokingProvider(token: str): Provider needs { sql.Db } {
+    fn id() -> str { "revoking" }
+    fn authorize(_callback: str, _state: str, _challenge: str) -> str fails { Error } {
+        "https://example.org/authorize"
+    }
+    fn fetch_user(_callback: str, _code: str, _verifier: str) -> Identity fails { Error } {
+        let .Ok(_) = try sign_out(token) else { fail .Unavailable }
+        Identity { subject: "test", email: "ada@example.org", verified: true, name: "Ada" }
+    }
+}
+
+test "revocation during provider exchange prevents a link" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let login = verified_login("ada@example.org")?
+        provide { RevokingProvider(login.token) } {
+            let flow = begin_link(ORIGIN, login.token)?
+            assert (try complete_link(ORIGIN, login.token, callback_for(flow))) is .Err(Error.InvalidSession)
+        }
+        let fresh = sign_in("ada@example.org", "original password")?
+        assert list_accounts(fresh.token)?.accounts.is_empty()
+    }
+}

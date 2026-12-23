@@ -7,6 +7,9 @@ pub enum Error {
     InvalidName,
     InvalidPassword,
     EmailTaken,
+    AccountConflict,
+    LastMethod,
+    NotLinked,
     InvalidCredentials,
     InvalidSession,
     InvalidState,
@@ -63,6 +66,7 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
             user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             PRIMARY KEY(provider, subject)
         );
+        CREATE UNIQUE INDEX IF NOT EXISTS oath_user_provider ON oath_accounts(user_id,provider);
         CREATE TABLE IF NOT EXISTS oath_pending (
             digest TEXT PRIMARY KEY NOT NULL,
             challenge TEXT NOT NULL,

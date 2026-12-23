@@ -41,6 +41,12 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 #letter{margin:12px 0 0;border-top:1px solid var(--line);padding-top:12px}
 #inbox p{margin:4px 0 12px;font-size:13px}
 #verified{color:#366445;font-size:13px}
+#methods{margin-top:24px}
+#methods h2{font:normal 23px Georgia,serif;letter-spacing:-.5px;margin:0 0 10px}
+#methods p{font-size:13px;margin:8px 0 0}
+.method{border-top:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:10px 0;font-weight:550}
+.method small{margin-left:auto;color:#756972;font-weight:400}
+.method button{width:auto;min-height:36px;padding:6px 12px;color:var(--wine)}
 #forgot{margin-top:14px}
 [hidden]{display:none!important}
 @media(max-width:720px){body{padding:14px}main{grid-template-columns:1fr;max-width:480px}aside{padding:22px;flex-direction:row;align-items:center}.brand{font-size:17px}.mode{font-size:10px}.art{display:none}section{padding:32px 24px;min-height:0}h1{font-size:34px}}
@@ -85,6 +91,13 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 <dl><dt>Name</dt><dd id="display"></dd><dt>Email</dt><dd id="address"></dd><dt>User ID</dt><dd id="uid"></dd><dt>Session expires</dt><dd id="expiry"></dd></dl>
 <div id="verified" hidden>✓ Email verified</div>
 <button id="send" hidden>Send verification email</button>
+<div id="methods" hidden>
+<h2>Sign-in methods</h2>
+<div class="method" id="passwordMethod">Password <small>Active</small></div>
+<div class="method" id="googleMethod">Google <small></small><button id="googleAction"></button></div>
+<div class="method" id="githubMethod">GitHub <small></small><button id="githubAction"></button></div>
+<p id="methodHint"></p>
+</div>
 <button class="primary" id="logout">Sign out</button>
 <footer><button class="link" id="revoke">Sign out on all devices</button></footer>
 </div>
@@ -178,6 +191,8 @@ async function api(path, data) {
       throw new Error(error.code==='INVALID_PASSWORD'?'Choose a different password.':'This message is invalid or expired. Request a new one.')
     }
     if(response.status===401 && path!=='sign-in/email') throw new Error('Sign in to the matching account first.')
+    if(path==='unlink-account' && response.status===409) throw new Error('Keep at least one sign-in method.')
+    if(path==='link-social' && response.status===403) throw new Error('Verify your email before linking.')
     const messages={400:'Check your name, email and password.',401:'Incorrect email or password.',409:'This email is already registered. Try signing in.'}
     throw new Error(messages[response.status] || 'Request failed ('+response.status+'). Please try again.')
   }
@@ -193,11 +208,8 @@ async function show(session) {
   el('member').hidden=!session
   el('password').value=''
   if(session) {
-    if(settings.simulated) {
-      const {verified}=await api('email-status')
-      el('verified').hidden=!verified
-      el('send').hidden=verified
-    }
+    el('methods').hidden=true
+    await showMethods()
     el('display').textContent=session.user.name
     el('address').textContent=session.user.email
     el('uid').textContent=session.user.id
@@ -227,13 +239,43 @@ el('auth').onsubmit=event=>{
     await show(session)
   })
 }
-for (const provider of ['google','github']) {
-  el(provider).onclick=()=>run(async()=>{
-    const {url}=await api('sign-in/social',{provider})
-    if(!settings.simulated) return location.assign(url)
-    const state=new URL(url).searchParams.get('state')
-    location.assign('/api/auth/callback/'+provider+'?code=demo&state='+encodeURIComponent(state))
-  })
+async function authorize(provider,path) {
+  const {url}=await api(path,{provider})
+  if(!settings.simulated) return location.assign(url)
+  const state=new URL(url).searchParams.get('state')
+  location.assign('/api/auth/callback/'+provider+'?code=demo&state='+encodeURIComponent(state))
+}
+for(const provider of ['google','github']) {
+  el(provider).onclick=()=>run(()=>authorize(provider,'sign-in/social'))
+}
+async function showMethods() {
+  const {password,verified,accounts}=await api('list-accounts')
+  el('verified').hidden=!verified
+  el('send').hidden=verified || !settings.simulated
+  el('passwordMethod').hidden=!password
+  const linked=new Set(accounts.map(account=>account.provider))
+  for(const provider of ['google','github']) {
+    const row=el(provider+'Method')
+    const button=el(provider+'Action')
+    const connected=linked.has(provider)
+    const last=connected && !password && !accounts.some(a=>a.provider!==provider && settings[a.provider])
+    row.hidden=!settings[provider] && !connected
+    row.querySelector('small').textContent=connected?(last?'Only method':'Linked'):'Available'
+    button.textContent=connected?'Unlink':'Link'
+    button.disabled=connected?last:!verified
+    button.onclick=()=>run(async()=>{
+      if(!connected) return authorize(provider,'link-social')
+      const name=provider==='github'?'GitHub':'Google'
+      if(!confirm('Unlink '+name+' and sign out on all other devices?')) return
+      await api('unlink-account',{provider})
+      await showMethods()
+      el('message').textContent=name+' unlinked. Other sessions signed out.'
+    })
+  }
+  el('methodHint').textContent=!verified?
+    (settings.simulated?'Verify your email to link a provider.':'Linking requires email verification. Mail delivery is disabled here.'):
+    'Keep at least one sign-in method. Unlinking signs out other devices.'
+  el('methods').hidden=false
 }
 for(const [id,path] of [['logout','sign-out'],['revoke','revoke-sessions']]) {
   el(id).onclick=()=>run(async()=>{await api(path,{});location.replace('/')})
@@ -253,7 +295,7 @@ run(async()=>{
   const error=new URLSearchParams(location.search).get('error')
   if(error) {
     history.replaceState(null,'','/')
-    const messages={400:'Sign-in expired or the browser cookie was missing. Start again.',401:'Provider sign-in was declined or your email could not be verified.',409:'That email already has an account. Use the original sign-in method.',503:'The provider is unavailable. Try again later.'}
+    const messages={400:'Sign-in expired or the browser cookie was missing. Start again.',401:'Provider sign-in was declined or your email could not be verified.',409:'That email or provider account is already in use. Sign in with the original method.',503:'The provider is unavailable. Try again later.'}
     el('message').textContent=messages[error] || 'Sign-in failed. Please try again.'
   }
 })

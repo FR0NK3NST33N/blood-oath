@@ -1,0 +1,93 @@
+namespace oath
+
+@derive(sql.Row, std.Json)
+pub struct LinkedAccount { pub provider: str }
+
+@derive(std.Json)
+pub struct SignInMethods {
+    pub password: bool,
+    pub verified: bool,
+    pub accounts: Vec<LinkedAccount>,
+}
+
+priv fn active_user(token: str) -> User needs { sql.Db, std.sys.Clock } fails { Error } {
+    let .Ok(found) = try get_session(token) else { fail .Unavailable }
+    let .Some(session) = found else { fail .InvalidSession }
+    session.user
+}
+
+pub fn list_accounts(token: str) -> SignInMethods needs { sql.Db, std.sys.Clock } fails { Error } {
+    let user = active_user(token)?
+    let .Ok(accounts) = try sql"SELECT provider FROM oath_accounts WHERE user_id=${user.id} ORDER BY provider".query_as<LinkedAccount>() else { fail .Unavailable }
+    let .Ok(password) = try sql"SELECT id,email FROM oath_users WHERE id=${user.id} AND password_hash<>''".query_opt<Recipient>() else { fail .Unavailable }
+    let .Ok(verified) = try email_verified(user) else { fail .Unavailable }
+    SignInMethods { password: password.is_some(), verified, accounts }
+}
+
+pub fn begin_link(origin: str, token: str) -> Authorization
+    needs { sql.Db, std.sys.Clock, std.sys.Random, Provider } fails { Error } {
+    let user = active_user(token)?
+    let .Ok(verified) = try email_verified(user) else { fail .Unavailable }
+    if !verified { fail .UnverifiedEmail }
+    start_flow(origin, digest(token))?
+}
+
+pub fn complete_link(origin: str, token: str, input: Callback)
+    needs { sql.Db, std.sys.Clock, Provider } fails { Error } {
+    if input.state.len() != 69 || !input.state.starts_with("link.") { fail .InvalidState }
+    let _ = active_user(token)?
+    let identity = exchange_identity(origin, input, digest(token))?
+    let provider = Provider.id()
+    let subject = identity.subject.clone()
+    // Recheck the initiating session under the write lock after network I/O.
+    sql.tx_write(|mut tx: sql.Tx| {
+        provide { sql.InTx(tx.id()) } {
+            let user = active_user(token)?
+            if !email_verified(user)? { fail .UnverifiedEmail }
+            let n = sql"INSERT INTO oath_accounts(provider,subject,user_id) VALUES($provider,$subject,${user.id}) ON CONFLICT DO NOTHING".exec()?
+            if n != 1 { fail .AccountConflict }
+        }
+    }) catch {
+        Error.InvalidSession => { fail .InvalidSession }
+        Error.UnverifiedEmail => { fail .UnverifiedEmail }
+        Error.AccountConflict => { fail .AccountConflict }
+        _ => { fail .Unavailable }
+    }
+}
+
+pub fn unlink_account(token: str, provider: str) needs { sql.Db, std.sys.Clock } fails { Error } {
+    unlink_with_providers(token, provider, .None)?
+}
+
+@derive(Copy)
+priv struct EnabledProviders { pub google: bool, pub github: bool }
+
+priv fn usable_method(methods: SignInMethods, configured: Option<EnabledProviders>) -> bool {
+    if methods.password { return true }
+    let .Some(enabled) = configured else { return !methods.accounts.is_empty() }
+    for account in methods.accounts {
+        if account.provider == "google" && enabled.google { return true }
+        if account.provider == "github" && enabled.github { return true }
+    }
+    false
+}
+
+priv fn unlink_with_providers(token: str, provider: str, configured: Option<EnabledProviders>)
+    needs { sql.Db, std.sys.Clock } fails { Error } {
+    sql.tx_write(|mut tx: sql.Tx| {
+        provide { sql.InTx(tx.id()) } {
+            let user = active_user(token)?
+            let n = sql"DELETE FROM oath_accounts WHERE user_id=${user.id} AND provider=$provider".exec()?
+            if n != 1 { fail .NotLinked }
+            let remaining = list_accounts(token)?
+            if !usable_method(remaining, configured) { fail .LastMethod }
+            let keep = digest(token)
+            let _ = sql"DELETE FROM oath_sessions WHERE user_id=${user.id} AND digest<>$keep".exec()?
+        }
+    }) catch {
+        Error.InvalidSession => { fail .InvalidSession }
+        Error.NotLinked => { fail .NotLinked }
+        Error.LastMethod => { fail .LastMethod }
+        _ => { fail .Unavailable }
+    }
+}

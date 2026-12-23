@@ -27,6 +27,7 @@ Run `mise run demo` and open [http://localhost:14317](http://localhost:14317). U
 
 - **Simulation** uses temporary SQLite and fixed test identities. Select Google or GitHub to exercise the callback, provider adapter and session cookie without leaving localhost. The page skips the provider consent screen and the HTTP client returns fixture data. Anyone using this mode can sign in as the fixtures. Restarting clears all accounts.
 - **Simulated inbox** works only in simulation. Create an account, select **Send verification email**, then **Verify email** in the inbox. Sign out, choose **Forgot password?**, and use the same address to try recovery. The inbox shows the latest active message for this tab. Anyone who can reach the demo can request a reset for any demo password account. Use disposable data only and never expose the demo to a network.
+- **Linked accounts** appear under **Sign-in methods**. Verify a password account in the simulated inbox, then select **Link** beside Google or GitHub. Sign out and sign in through that provider to check the user ID. Use **Unlink** to disconnect it. Start with a fresh simulation if another account already owns the fixture.
 - **Live OAuth** uses a separate persistent database at `example/oath.db`. Stop the demo first with Ctrl-C. Export one or both credential pairs in the server shell, then run `mise run example`. Only configured providers are enabled. Email registration, sign-in, session details and sign-out work in both modes.
 
 | Provider | Environment variables | Exact authorized callback |
@@ -34,7 +35,7 @@ Run `mise run demo` and open [http://localhost:14317](http://localhost:14317). U
 | [Google web application](https://developers.google.com/identity/protocols/oauth2/web-server) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `http://localhost:14317/api/auth/callback/google` |
 | [GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | `http://localhost:14317/api/auth/callback/github` |
 
-Keep client secrets on the server. Use test accounts. Two providers returning the same email will trigger an account conflict by design. See the [Blood server](example/main.blood) and [single-page UI](example/index.html).
+Keep client secrets on the server. Use test accounts. An ordinary sign-in never links accounts by matching email. See the [Blood server](example/main.blood) and [single-page UI](example/index.html).
 
 ## Library API
 
@@ -151,6 +152,22 @@ The browser carries the PKCE verifier in a ten-minute `__Host-oath-oauth` HttpOn
 
 The GitHub adapter requests `read:user` and `user:email`. It requires a [verified primary email](https://docs.github.com/en/rest/users/emails) and identifies returning users by provider ID and stable numeric GitHub ID. Provider tokens are never persisted. A different identity with the same email gets 409. Social-only accounts cannot use password login. Provider profile changes do not overwrite local account details.
 
+### Linking and unlinking
+
+Run `install()` on existing databases to add the unique index on user and provider. Each user can link one identity per provider. Each provider subject belongs to one user. Linking allows different verified addresses and preserves the local email, name and password. It never merges users or transfers an existing link.
+
+Both social handlers expose these routes under `/api/auth`. All require a session. POST requests require the configured origin and JSON.
+
+| Route | Behavior |
+| --- | --- |
+| GET `/list-accounts` | Returns `password` and `verified` booleans and an `accounts` array of provider names as objects, e.g. `[{"provider":"github"}]`. |
+| POST `/link-social` | Send `{"provider":"github"}` or another configured provider. Navigate to the returned URL. The existing callback completes the link and redirects to `/` without replacing the session. |
+| POST `/unlink-account` | Send the provider as above. Returns 204 and revokes every other session. Missing links return 404. Removing the last sign-in method returns 409. |
+
+The local email must be verified before linking. In live mode a new password user needs a mailer for this step. The provider must also report a verified email. The pending state binds the operation to the initiating session, callback and PKCE verifier. A session revoked during exchange cannot complete the link. An existing link conflict returns 409. Unlinking removes the local sign-in association only. It does not revoke the provider's consent grant.
+
+For a custom transport use `list_accounts(token)`, `begin_link(origin, token)`, `complete_link(origin, token, callback)` and `unlink_account(token, provider)`. Route states starting with `link.` to `complete_link`. The built-in multi-provider handler checks which remaining providers are configured. Direct and custom-provider integrations count all stored links, so keep their providers available. See [account tests](accounts_tests.blood).
+
 ### Other providers
 
 The [Provider service](oauth.blood) borrows the provider boundary from [Goth](https://github.com/markbates/goth/blob/master/provider.go). Implement a Blood layer with a stable `id`, an `authorize` URL builder using the supplied state and S256 challenge, and `fetch_user` to redeem the code using the verifier and return a verified identity. The layer owns its credentials and outbound requests. Bind one provider per handler scope. [GitHub](github.blood) and [Google](google.blood) are the bundled adapters. [ExampleProvider](oauth_tests.blood) shows a second layer used only in tests.
@@ -179,4 +196,4 @@ The workspace contains the library and an executable example. The underlying exa
 - Email addresses use a restricted ASCII format. The whole address is trimmed and lowercased. Names are trimmed and limited to 128 bytes. Passwords are preserved exactly and must be 8–1024 UTF-8 bytes.
 - Password hashes use Argon2id with a random 16-byte salt encoded as hex and a 32-byte output. The parameters follow the [OWASP baseline](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) of 19 MiB, two passes and one lane. The schema assumes these parameters. Changing them requires a migration.
 - Sessions use 32 random bytes, store only a SHA-256 digest of the token, and expire after seven days without sliding renewal.
-- The application must provide HTTPS, abuse controls and rate limits. Explicit account linking, MFA and plugins are outside this release.
+- The application must provide HTTPS, abuse controls and rate limits. MFA and plugins are outside this release.
