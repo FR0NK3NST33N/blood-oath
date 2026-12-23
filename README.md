@@ -27,6 +27,10 @@ The initial fetch records package provenance on a new machine. `mise run verify`
 
 Run `mise run serve` to start the persistent JSON API at `http://localhost:8787`. Use `mise run build-server` to create `bin/oath`. See the [server guide](server/README.md) for the CLI, configuration, Docker Compose, reverse proxy setup and a session walkthrough. The standalone server has no demo UI or mailer.
 
+## Use Oath from Node.js
+
+Run `mise run serve` and `mise run notes` in separate terminals. Follow the [TypeScript walkthrough](clients/typescript/README.md) to sign in through Oath and access private notes in the Node service. The [v1 session contract](contracts/v1/README.md) and [JSON Schema](contracts/v1/session.schema.json) also apply to other backend languages. Run `mise run verify-typescript` for client and cross-language tests.
+
 ## Embed Oath in a Blood service
 
 Run `mise run projects` for a [protected projects API and curl walkthrough](projects/README.md). The [application](projects/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](example/main.blood) adds OAuth and optional mail delivery.

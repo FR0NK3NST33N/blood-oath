@@ -1,0 +1,30 @@
+{
+  "name": "blood-oath",
+  "version": "0.1.0",
+  "description": "Server-side session validation for Blood Oath",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    }
+  },
+  "files": [
+    "dist/src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build",
+    "test": "npm run build && node --test dist/test/client.test.js",
+    "test:integration": "npm run build && node --test dist/test/integration.test.js",
+    "start": "npm run build && node dist/sample/main.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "ajv": "^8.20.0",
+    "typescript": "5.9"
+  }
+}

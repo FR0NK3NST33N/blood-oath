@@ -44,3 +44,12 @@ run = "mkdir -p bin && blood build oathserver.main --release -o bin/oath"
 description = "Test the native CLI across restarts with temporary SQLite"
 depends = ["build-server"]
 run = "python3 server/smoke.py"
+
+[tasks.verify-typescript]
+description = "Test the Node client and sample with a temporary native Oath server"
+depends = ["build-server"]
+run = "cd clients/typescript && npm ci --ignore-scripts && npm test && npm run test:integration"
+
+[tasks.notes]
+description = "Run the Node notes API with a separately running Oath server"
+run = "cd clients/typescript && npm ci --ignore-scripts && npm start"

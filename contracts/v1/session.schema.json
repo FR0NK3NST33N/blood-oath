@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Blood Oath session response v1",
+  "oneOf": [
+    { "type": "null" },
+    {
+      "type": "object",
+      "required": ["user", "expires_at"],
+      "properties": {
+        "user": {
+          "type": "object",
+          "required": ["id", "email", "name"],
+          "properties": {
+            "id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+            "email": { "type": "string", "minLength": 3, "maxLength": 254, "pattern": "^[^@\\s]+@[^@\\s]+$" },
+            "name": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S" }
+          }
+        },
+        "expires_at": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      }
+    }
+  ]
+}
