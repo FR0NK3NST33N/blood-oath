@@ -6,6 +6,8 @@ A [Better Auth](https://better-auth.com/docs/authentication/email-password)-insp
 
 > **Experimental.** [Blood](https://github.com/anomalyco/blood) is pre-alpha. Its cryptography and TLS are unaudited. Use test accounts and keep this out of production.
 
+See the [roadmap](ROADMAP.md) for the embedded library and standalone service plan.
+
 ## Run locally
 
 From this checkout, with mise and the [Blood platform prerequisites](https://github.com/anomalyco/blood#get-started) installed, run

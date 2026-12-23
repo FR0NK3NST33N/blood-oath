@@ -1,0 +1,28 @@
+# Blood Oath roadmap
+
+Build one authentication engine with two ways to use it. A Blood application can embed the library in its own process. A backend in another language can call a self-hosted Blood service over HTTP. Both paths should exercise the same credential, provider, recovery and session logic.
+
+The [README](README.md) documents what works today. This plan describes intended work. Blood and its cryptography and TLS remain experimental. Keep deployments limited to test accounts.
+
+## Design decisions
+
+- Oath owns identities, credentials, sessions, linked accounts, recovery and authentication events. Applications own business data, membership and authorization. Check resource ownership on every operation using the authenticated user ID.
+- Keep the core usable without an HTTP server. Build the embedded adapter around Blood's declared capabilities. Supply identity only after validating the request, and keep bearer secrets out of downstream identity objects.
+- For the standalone service, start with a single public origin. Route `/api/auth/*` to Oath and application traffic to the consumer. The host-bound cookie stays on that origin. Backends should send only the session cookie over an authenticated private connection, validate the response, bound the timeout and fail closed. Keep lookups uncached initially so revocation takes effect on the next check.
+- Keep clients thin. Document the HTTP contract and test it across implementations. Defer a full OpenID Connect identity provider, independent client registration and signing-key management until there is a concrete SSO use case.
+- Separate the core, HTTP adapter, storage, providers, server, clients and examples as consumers need them. Avoid a package split before the interfaces have proved useful.
+
+## Milestones in order
+
+1. **Embedded developer experience.** Provide trusted configuration, reusable route registration, session extraction and request-scoped authenticated identity. Exercise the API in the existing demo. Keep optional providers and mail delivery explicit.
+2. **Blood projects API.** Build a small independent consumer. Register, sign in, create projects, list them and read one by ID. Prove that a second user cannot see the first user's data, even with a known project ID. Cover expiry, revocation, origin checks and failure handling.
+3. **Standalone server.** Package the shared handlers behind `oath serve` with configuration, environment-based secrets, persistent storage, cleanup, health checks, reverse proxy guidance and container packaging. Keep simulated providers and the demo inbox out of this server.
+4. **TypeScript client.** Publish a versioned session contract and a sample backend with protected routes. Exercise sign-in, sign-out, revocation, malformed responses, timeouts and an unavailable auth service.
+5. **MFA.** Add TOTP enrollment and confirmation, single-use recovery codes, two-step sign-in and safe factor replacement. Test competing claims and ensure no full session exists before the challenge succeeds.
+6. **Hardening.** Add rate limits, authentication event hooks, redacted audit records and concurrency tests. Validate real OAuth clients and mail delivery separately. Require security review of the runtime, crypto, TLS and application boundaries before production use.
+7. **PostgreSQL.** Run the same authentication suite against SQLite and PostgreSQL. Check migration, uniqueness, locking and transaction behavior under concurrent operations.
+8. **More consumers.** Build Go, .NET and Rust integrations around native middleware conventions and the shared contract. Evaluate passkeys and API keys as separate capabilities.
+
+## Verification throughout
+
+Run `mise run verify` on each milestone. Exercise real consumers as well as library functions. Extend the replay models where concurrent state transitions matter, document their atomicity assumptions and test the database implementation separately. Keep live-provider testing opt-in.
