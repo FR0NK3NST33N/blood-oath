@@ -79,6 +79,10 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
             user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             expires_at BIGINT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS oath_devices (
+            digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
+            device TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS oath_user_sessions ON oath_sessions(user_id);
         CREATE INDEX IF NOT EXISTS oath_expiry ON oath_sessions(expires_at);
         """)?

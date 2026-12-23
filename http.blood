@@ -25,10 +25,41 @@ priv fn cookie(token: str, seconds: i64) -> str {
     "$COOKIE=$token; Path=/; Max-Age=$seconds; HttpOnly; Secure; SameSite=Lax"
 }
 
-priv fn login_response(result: Result<Login, Error>) -> http.Response {
+@derive(std.Json)
+priv struct RevokeSession { pub id: str }
+
+// Keep only coarse display labels. User-Agent is untrusted and never authorizes access.
+priv fn device_label(agent: str) -> str {
+    let browser = if agent.contains("Edg/") { "Edge" }
+        else if agent.contains("Firefox/") || agent.contains("FxiOS/") { "Firefox" }
+        else if agent.contains("Chrome/") || agent.contains("CriOS/") { "Chrome" }
+        else if agent.contains("Safari/") { "Safari" }
+        else { "Browser" }
+    let platform = if agent.contains("iPhone") { "iPhone" }
+        else if agent.contains("iPad") { "iPad" }
+        else if agent.contains("Android") { "Android" }
+        else if agent.contains("Windows") { "Windows" }
+        else if agent.contains("Macintosh") { "macOS" }
+        else if agent.contains("Linux") { "Linux" }
+        else { return browser }
+    "$browser on $platform"
+}
+
+priv fn login_cookie(req: http.Request, token: str) -> str needs { sql.Db } {
+    let agent = req.header("User-Agent") ?? ""
+    if !agent.is_empty() {
+        let key = digest(token)
+        let label = device_label(agent)
+        // Metadata is optional. A failed label write must not strand a valid session.
+        let .Ok(_) = try sql"INSERT INTO oath_devices(digest,device) VALUES($key,$label)".exec() else { return cookie(token, SESSION_SECONDS) }
+    }
+    cookie(token, SESSION_SECONDS)
+}
+
+priv fn login_response(req: http.Request, result: Result<Login, Error>) -> http.Response needs { sql.Db } {
     match result {
         .Ok(login) => http.Response.json(200, login.session)
-            .with_header("Set-Cookie", cookie(login.token, SESSION_SECONDS))
+            .with_header("Set-Cookie", login_cookie(req, login.token))
         .Err(.InvalidCredentials) => http.Response.error_json(401, "INVALID_CREDENTIALS", "Invalid email or password")
         .Err(.InvalidSession) => http.Response.status_json(401)
         .Err(.EmailTaken) => http.Response.error_json(409, "EMAIL_TAKEN", "Email already registered")
@@ -55,7 +86,15 @@ priv fn dispatch(req: http.Request, origin: str) -> http.Response
         if req.method() != .Get { return http.Response.wrong_method_json("GET") }
         return http.Response.json(200, get_session(token)?)
     }
-    if path != "/api/auth/sign-up/email" && path != "/api/auth/sign-in/email" &&
+    if path == "/api/auth/list-sessions" {
+        if req.method() != .Get { return http.Response.wrong_method_json("GET") }
+        return match (try list_sessions(token)) {
+            .Ok(sessions) => http.Response.json(200, sessions)
+            .Err(.InvalidSession) => http.Response.status_json(401)
+            .Err(_) => http.Response.status_json(500)
+        }
+    }
+    if path != "/api/auth/revoke-session" && path != "/api/auth/sign-up/email" && path != "/api/auth/sign-in/email" &&
         path != "/api/auth/sign-out" && path != "/api/auth/revoke-sessions" &&
         path != "/api/auth/change-password" {
         return http.Response.status_json(404)
@@ -81,14 +120,24 @@ priv fn dispatch(req: http.Request, origin: str) -> http.Response
     if std.text.ascii_lower_str(media[0].trim()) != "application/json" {
         return http.Response.status_json(415)
     }
+    if path == "/api/auth/revoke-session" {
+        let .Ok(data) = try req.json<RevokeSession>() else { return http.Response.status_json(400) }
+        if data.id.len() != 64 || !std.enc.is_lower_hex(data.id) { return http.Response.status_json(400) }
+        return match (try revoke_session(token, data.id)) {
+            .Ok(true) => http.Response.no_content()
+            .Ok(false) => http.Response.status_json(404)
+            .Err(.InvalidSession) => http.Response.status_json(401)
+            .Err(_) => http.Response.status_json(500)
+        }
+    }
     if path == "/api/auth/sign-up/email" {
         let .Ok(data) = try req.json<Registration>() else { return http.Response.status_json(400) }
-        return login_response(try sign_up(data.name, data.email, data.password))
+        return login_response(req, try sign_up(data.name, data.email, data.password))
     }
     if path == "/api/auth/change-password" {
         let .Ok(data) = try req.json<PasswordChange>() else { return http.Response.status_json(400) }
-        return login_response(try change_password(token, data.currentPassword, data.newPassword))
+        return login_response(req, try change_password(token, data.currentPassword, data.newPassword))
     }
     let .Ok(data) = try req.json<Credentials>() else { return http.Response.status_json(400) }
-    login_response(try sign_in(data.email, data.password))
+    login_response(req, try sign_in(data.email, data.password))
 }

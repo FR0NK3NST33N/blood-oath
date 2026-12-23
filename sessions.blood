@@ -57,3 +57,59 @@ pub fn purge_expired() -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error 
     let _ = sql"DELETE FROM oath_pending WHERE expires_at<=$time".exec()?
     sql"DELETE FROM oath_sessions WHERE expires_at<=$time".exec()?
 }
+
+/// Public session identifiers are neither bearer tokens nor stored token digests.
+@derive(std.Json)
+pub struct ActiveSession {
+    pub id: str,
+    pub current: bool,
+    pub device: str,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+@derive(sql.Row)
+priv struct ActiveRow {
+    pub digest: str,
+    pub device: str,
+    pub expires_at: i64,
+}
+
+priv fn active_rows(key: str) -> Vec<ActiveRow> needs { sql.Db, std.sys.Clock } fails { Error } {
+    let time = now()
+    let .Ok(rows) = try sql"SELECT s.digest,COALESCE(d.device,'Unknown device') AS device,s.expires_at FROM oath_sessions s LEFT JOIN oath_devices d ON d.digest=s.digest WHERE s.user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time) AND s.expires_at>$time ORDER BY s.expires_at DESC,s.digest".query_as<ActiveRow>() else { fail .Unavailable }
+    if rows.is_empty() { fail .InvalidSession }
+    rows
+}
+
+priv fn public_id(key: str) -> str {
+    digest("oath.session.id.$key")
+}
+
+pub fn list_sessions(token: str) -> Vec<ActiveSession> needs { sql.Db, std.sys.Clock } fails { Error } {
+    let key = digest(token)
+    let rows = active_rows(key)?
+    let sessions = Vec.with_capacity<ActiveSession>(rows.len())
+    for row in rows {
+        sessions.push(ActiveSession {
+            id: public_id(row.digest), current: row.digest == key, device: row.device.clone(),
+            created_at: row.expires_at - SESSION_SECONDS, expires_at: row.expires_at,
+        })
+    }
+    sessions
+}
+
+/// Only other sessions can be revoked here. Use sign_out for the caller.
+pub fn revoke_session(token: str, id: str) -> bool needs { sql.Db, std.sys.Clock } fails { Error } {
+    let key = digest(token)
+    let rows = active_rows(key)?
+    for row in rows {
+        if row.digest != key && public_id(row.digest) == id {
+            // Recheck both sessions and ownership at deletion time.
+            let time = now()
+            let .Ok(n) = try sql"DELETE FROM oath_sessions WHERE digest=${row.digest} AND expires_at>$time AND user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)".exec() else { fail .Unavailable }
+            return n == 1
+        }
+    }
+    false
+}

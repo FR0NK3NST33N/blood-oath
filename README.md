@@ -28,6 +28,7 @@ Run `mise run demo` and open [http://localhost:14317](http://localhost:14317). U
 - **Simulation** uses temporary SQLite and fixed test identities. Select Google or GitHub to exercise the callback, provider adapter and session cookie without leaving localhost. The page skips the provider consent screen and the HTTP client returns fixture data. Anyone using this mode can sign in as the fixtures. Restarting clears all accounts.
 - **Simulated inbox** works only in simulation. Create an account, select **Send verification email**, then **Verify email** in the inbox. Sign out, choose **Forgot password?**, and use the same address to try recovery. The inbox shows the latest active message for this tab. Anyone who can reach the demo can request a reset for any demo password account. Use disposable data only and never expose the demo to a network.
 - **Linked accounts** appear under **Sign-in methods**. Verify a password account in the simulated inbox, then select **Link** beside Google or GitHub. Sign out and sign in through that provider to check the user ID. Use **Unlink** to disconnect it. Start with a fresh simulation if another account already owns the fixture.
+- **Active sessions** lists each sign-in separately. Sign in to the same account in a second browser or private window. Open **Active sessions** in the first browser and choose **Sign out** beside the other session. Refresh the second window to confirm it has been signed out.
 - **Live OAuth** uses a separate persistent database at `example/oath.db`. Stop the demo first with Ctrl-C. Export one or both credential pairs in the server shell, then run `mise run example`. Only configured providers are enabled. Email registration, sign-in, session details and sign-out work in both modes.
 
 | Provider | Environment variables | Exact authorized callback |
@@ -57,6 +58,8 @@ Run `install()` at startup. It creates missing tables and indexes. Keep the data
 - `sign_up(name, email, password)` and `sign_in(email, password)` return a `Login`. Treat `login.token` as a secret. Only `login.session` is intended for JSON.
 - `get_session(token)` returns an optional session with a user and an absolute `expires_at` in Unix seconds. A missing, expired or revoked session returns `.None`.
 - `change_password(token, current, replacement)` checks the current password, revokes every existing session and returns a fresh login in one transaction after hashing.
+- `list_sessions(token)` returns the caller's unexpired sessions, newest first. Each entry has a public `id`, a `current` flag, a `device` label, and Unix timestamps `created_at` and `expires_at`. Public IDs cannot authenticate requests.
+- `revoke_session(token, id)` returns true when it removes another session belonging to the caller. It returns false for the current session, someone else's session or an inactive ID. Both functions require a live caller session.
 - `sign_out(token)` is idempotent. `revoke_sessions(token)` requires an active session and signs that user out everywhere.
 - Call `purge_expired()` periodically to reclaim storage. It also removes expired email tokens and OAuth attempts and returns the number of deleted sessions. Expiry is enforced even when cleanup has never run.
 
@@ -82,11 +85,17 @@ Pass the incoming `http.Request` to `oath.handle(req, "https://app.example.org")
 | POST `/sign-up/email` | `name`, `email`, `password` | 200, session and cookie |
 | POST `/sign-in/email` | `email`, `password` | 200, session and cookie |
 | GET `/get-session` | — | 200, session or `null` |
+| GET `/list-sessions` | — | 200, array of active sessions |
+| POST `/revoke-session` | `id` from the list | 204, keeps the current cookie |
 | POST `/change-password` | `currentPassword`, `newPassword` | 200, session and replacement cookie |
 | POST `/sign-out` | — | 204, clears cookie |
 | POST `/revoke-sessions` | — | 204, clears cookie |
 
 The `__Host-oath` cookie uses Secure, HttpOnly, SameSite=Lax and Path=/. Responses use `Cache-Control: no-store`. Invalid credentials return 401. Duplicate registration returns 409, which reveals whether an email is registered. See [http_tests.blood](http_tests.blood) for wire-format examples.
+
+Both session management endpoints return 401 for an invalid caller. Individual revocation returns 400 for a malformed ID and 404 when no other active session matches. Use `/sign-out` to end the current session.
+
+Run `install()` on existing databases to add the optional device labels. HTTP sign-ins derive a display hint from the User-Agent without storing the raw header or IP address. The label can be inaccurate or spoofed. Direct API logins and older sessions display “Unknown device”. Revocation applies to one sign-in, even if another session uses the same device. See [session tests](sessions_tests.blood).
 
 ### Optional email routes
 

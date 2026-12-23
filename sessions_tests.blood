@@ -1,0 +1,85 @@
+namespace oath
+
+test "session inventory isolates users, hides secrets and revokes just the selected session" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let first = sign_up("Ada", "ada@example.org", "correct horse")?
+        let other = sign_up("Grace", "grace@example.org", "correct horse")?
+        let second = sign_in("ada@example.org", "correct horse")?
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        let current = sign_in("ada@example.org", "correct horse")?
+        let rows = list_sessions(current.token)?
+        assert rows.len() == 3
+        assert rows[0].current && !rows[1].current && !rows[2].current
+        assert rows[0].device == "Unknown device"
+        assert rows[0].created_at == now()
+        assert rows[0].expires_at == current.session.expires_at
+        assert rows[1].id != rows[2].id
+        let json = std.json.encode(rows)
+        for token in [first.token.clone(), second.token.clone(), current.token.clone()] {
+            assert !json.contains(token) && !json.contains(digest(token))
+        }
+        let target = public_id(digest(first.token))
+        assert !revoke_session(other.token, target)?
+        assert !revoke_session(current.token, rows[0].id)?
+        assert revoke_session(current.token, target)?
+        assert !revoke_session(current.token, target)?
+        assert get_session(first.token)?.is_none()
+        assert get_session(second.token)?.is_some()
+        assert get_session(other.token)?.is_some()
+        assert list_sessions(current.token)?.len() == 2
+        assert (try list_sessions(first.token)) is .Err(Error.InvalidSession)
+        assert (try revoke_session(first.token, rows[0].id)) is .Err(Error.InvalidSession)
+    }
+}
+
+test "expired sessions disappear before cleanup and cannot revoke newer logins" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let old = sign_up("Ada", "ada@example.org", "correct horse")?
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        let new = sign_in("ada@example.org", "correct horse")?
+        std.sys.Clock.Test.advance(std.time.seconds(604799))
+        let rows = list_sessions(new.token)?
+        assert rows.len() == 1 && rows[0].current
+        assert (try revoke_session(old.token, rows[0].id)) is .Err(Error.InvalidSession)
+        assert !revoke_session(new.token, public_id(digest(old.token)))?
+    }
+}
+
+test "HTTP session management labels devices, protects origin and preserves the caller cookie" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\n"
+        let data = r#"{"email":"ada@example.org","password":"correct horse"}"#
+        let second = request("POST", "sign-in/email", "${headers}User-Agent: Mozilla (Macintosh) Chrome/124 Safari/537 private-data\r\n", data)
+        assert second.status == 200
+        let auth = "Cookie: __Host-oath=${login.token}\r\n"
+        assert request("GET", "list-sessions", "", "").status == 401
+        assert request("POST", "list-sessions", auth, "").status == 405
+        let response = request("GET", "list-sessions", auth, "")
+        assert response.status == 200
+        assert (response.header("Cache-Control") ?? "") == "no-store"
+        let body = std.text.from_utf8_slice(response.body.as_bytes())?
+        assert !body.contains("private-data")
+        let rows = std.json.decode<Vec<ActiveSession>>(body)?
+        assert rows.len() == 2
+        for row in rows {
+            if !row.current {
+                assert row.device == "Chrome on macOS"
+                let payload = std.json.encode(RevokeSession { id: row.id.clone() })
+                assert request("GET", "revoke-session", auth, "").status == 405
+                assert request("POST", "revoke-session", auth, payload).status == 403
+                assert request("POST", "revoke-session", headers, payload).status == 401
+                assert request("POST", "revoke-session", "$headers$auth", "{}").status == 400
+                let reply = request("POST", "revoke-session", "$headers$auth", payload)
+                assert reply.status == 204
+                assert reply.header("Set-Cookie").is_none()
+                assert request("POST", "revoke-session", "$headers$auth", payload).status == 404
+            }
+        }
+        assert list_sessions(login.token)?.len() == 1
+        assert sql"SELECT device,digest,0 AS expires_at FROM oath_devices".query_as<ActiveRow>()?.is_empty()
+    }
+}

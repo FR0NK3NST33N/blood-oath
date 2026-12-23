@@ -46,6 +46,8 @@ priv layer Site(page: str, config: oath.Providers, simulated: bool): http.App
         b.add(.Get, "/api/auth/list-accounts", 17)?
         b.add(.Post, "/api/auth/link-social", 18)?
         b.add(.Post, "/api/auth/unlink-account", 19)?
+        b.add(.Get, "/api/auth/list-sessions", 20)?
+        b.add(.Post, "/api/auth/revoke-session", 21)?
         if simulated {
             b.add(.Post, "/api/auth/send-verification-email", 11)?
             b.add(.Post, "/api/auth/verify-email", 12)?

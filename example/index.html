@@ -41,7 +41,15 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 #letter{margin:12px 0 0;border-top:1px solid var(--line);padding-top:12px}
 #inbox p{margin:4px 0 12px;font-size:13px}
 #verified{color:#366445;font-size:13px}
-#methods{margin-top:24px}
+#methods,#sessions{margin-top:24px}
+#sessions summary{cursor:pointer;font:normal 23px Georgia,serif;letter-spacing:-.5px}
+#sessionCount{color:var(--wine);font:600 13px ui-monospace,monospace;vertical-align:middle}
+#sessions .row{align-items:center;justify-content:space-between;margin:12px 0}
+#sessions p{font-size:13px;margin:0}
+#sessionList{max-height:320px;overflow:auto}
+#sessionList .method{justify-content:space-between}
+#sessionList small{display:block;margin:3px 0 0;font-size:12px}
+#sessionList .current{color:#366445;font-size:12px;white-space:nowrap}
 #methods h2{font:normal 23px Georgia,serif;letter-spacing:-.5px;margin:0 0 10px}
 #methods p{font-size:13px;margin:8px 0 0}
 .method{border-top:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:10px 0;font-weight:550}
@@ -98,6 +106,12 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 <div class="method" id="githubMethod">GitHub <small></small><button id="githubAction"></button></div>
 <p id="methodHint"></p>
 </div>
+<details id="sessions">
+<summary>Active sessions <span id="sessionCount"></span></summary>
+<div class="row"><p>Each sign-in creates a session.</p><button class="link" id="refreshSessions">Refresh</button></div>
+<div id="sessionList"></div>
+<p id="sessionStatus" role="status"></p>
+</details>
 <button class="primary" id="logout">Sign out</button>
 <footer><button class="link" id="revoke">Sign out on all devices</button></footer>
 </div>
@@ -190,6 +204,11 @@ async function api(path, data) {
       const error=await response.json()
       throw new Error(error.code==='INVALID_PASSWORD'?'Choose a different password.':'This message is invalid or expired. Request a new one.')
     }
+    if(response.status===401 && ['list-sessions','revoke-session'].includes(path)) {
+      await show(null)
+      throw new Error('This session has ended. Sign in again.')
+    }
+    if(path==='revoke-session' && response.status===404) return false
     if(response.status===401 && path!=='sign-in/email') throw new Error('Sign in to the matching account first.')
     if(path==='unlink-account' && response.status===409) throw new Error('Keep at least one sign-in method.')
     if(path==='link-social' && response.status===403) throw new Error('Verify your email before linking.')
@@ -210,6 +229,7 @@ async function show(session) {
   if(session) {
     el('methods').hidden=true
     await showMethods()
+    await showSessions()
     el('display').textContent=session.user.name
     el('address').textContent=session.user.email
     el('uid').textContent=session.user.id
@@ -269,6 +289,7 @@ async function showMethods() {
       if(!confirm('Unlink '+name+' and sign out on all other devices?')) return
       await api('unlink-account',{provider})
       await showMethods()
+      await showSessions()
       el('message').textContent=name+' unlinked. Other sessions signed out.'
     })
   }
@@ -277,6 +298,47 @@ async function showMethods() {
     'Keep at least one sign-in method. Unlinking signs out other devices.'
   el('methods').hidden=false
 }
+let sessionRequest=0
+async function showSessions() {
+  const request=++sessionRequest
+  const sessions=await api('list-sessions')
+  if(request!==sessionRequest) return
+  el('sessionCount').textContent='('+sessions.length+')'
+  el('sessionList').replaceChildren()
+  el('sessionStatus').textContent=''
+  sessions.sort((a,b)=>Number(b.current)-Number(a.current))
+  for(const session of sessions) {
+    const row=document.createElement('div')
+    row.className='method'
+    const info=document.createElement('div')
+    info.textContent=session.device
+    const time=document.createElement('small')
+    const started=new Date(session.created_at*1000).toLocaleString()
+    time.textContent='Signed in '+started
+    const expiry=document.createElement('small')
+    expiry.textContent='Expires '+new Date(session.expires_at*1000).toLocaleString()
+    info.append(time,expiry)
+    const control=document.createElement(session.current?'span':'button')
+    control.textContent=session.current?'This session':'Sign out'
+    if(session.current) control.className='current'
+    else {
+      control.setAttribute('aria-label','Sign out '+session.device+' signed in '+started)
+      control.onclick=()=>run(async()=>{
+        if(!confirm('Sign out '+session.device+' signed in '+started+'?')) return
+        control.disabled=true
+        try {
+          const result=await api('revoke-session',{id:session.id})
+          await showSessions()
+          el('sessionStatus').textContent=result===false?'Session already ended.':session.device+' signed out.'
+        } finally { control.disabled=false }
+      })
+    }
+    row.append(info,control)
+    el('sessionList').append(row)
+  }
+}
+el('refreshSessions').onclick=()=>run(showSessions)
+el('sessions').ontoggle=()=>{if(el('sessions').open) run(showSessions)}
 for(const [id,path] of [['logout','sign-out'],['revoke','revoke-sessions']]) {
   el(id).onclick=()=>run(async()=>{await api(path,{});location.replace('/')})
 }
