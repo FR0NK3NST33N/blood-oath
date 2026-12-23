@@ -1,0 +1,98 @@
+namespace oath
+
+/// Server-side delivery only. Never serialize this into an HTTP response.
+pub struct EmailToken {
+    pub email: str,
+    pub token: str,
+    pub expires_at: i64,
+}
+
+@derive(sql.Row)
+priv struct Recipient {
+    pub id: str,
+    pub email: str,
+}
+
+pub fn email_verified(user: User) -> bool needs { sql.Db } fails { sql.Error } {
+    let found = sql"SELECT user_id AS id,email FROM oath_verified WHERE user_id=${user.id} AND email=${user.email}".query_opt<Recipient>()?
+    found.is_some()
+}
+
+priv fn record_verified_email(id: str, email: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO oath_verified(user_id,email) VALUES($id,$email) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email".exec()?
+}
+
+priv fn issue_email_token(to: Recipient, purpose: str, ttl: i64) -> EmailToken
+    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
+    let token = random_hex(32)?
+    let key = digest(token)
+    let expiry = now() + ttl
+    let .Ok(_) = try sql"INSERT INTO oath_mail(digest,user_id,email,purpose,expires_at) VALUES($key,${to.id},${to.email},$purpose,$expiry) ON CONFLICT(user_id,purpose) DO UPDATE SET digest=excluded.digest,email=excluded.email,expires_at=excluded.expires_at".exec() else { fail .Unavailable }
+    EmailToken { email: to.email.clone(), token, expires_at: expiry }
+}
+
+pub fn request_verification(session_token: str) -> EmailToken
+    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
+    let .Ok(found) = try get_session(session_token) else { fail .Unavailable }
+    let .Some(session) = found else { fail .InvalidSession }
+    issue_email_token(Recipient { id: session.user.id.clone(), email: session.user.email.clone() }, "verify", 3600)?
+}
+
+priv fn claim_email(token: str, purpose: str, owner: str)
+    -> Recipient needs { sql.Db, std.sys.Clock } fails { sql.Error, Error } {
+    let key = digest(token)
+    let time = now()
+    let found = sql"DELETE FROM oath_mail WHERE digest=$key AND purpose=$purpose AND expires_at>$time AND user_id=$owner AND EXISTS (SELECT 1 FROM oath_users u WHERE u.id=oath_mail.user_id AND u.email=oath_mail.email) RETURNING user_id AS id,email".query_opt<Recipient>()?
+    let .Some(row) = found else { fail .InvalidToken }
+    row
+}
+
+/// Require the same account in the browser that presents the mailed secret.
+pub fn verify_email(session_token: str, token: str)
+    needs { sql.Db, std.sys.Clock } fails { Error } {
+    sql.tx_write(|mut tx: sql.Tx| {
+        provide { sql.InTx(tx.id()) } {
+            let .Some(session) = get_session(session_token)? else { fail .InvalidSession }
+            let row = claim_email(token, "verify", session.user.id)?
+            record_verified_email(row.id, row.email)?
+        }
+    }) catch {
+        Error.InvalidSession => { fail .InvalidSession }
+        Error.InvalidToken => { fail .InvalidToken }
+        _ => { fail .Unavailable }
+    }
+}
+
+/// The optional result is private to the delivery worker.
+pub fn request_password_reset(email: str) -> Option<EmailToken>
+    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
+    let .Ok(key) = try email_key(email) else { return .None }
+    let .Ok(found) = try sql"SELECT id,email FROM oath_users WHERE email=$key AND password_hash<>''".query_opt<Recipient>() else { fail .Unavailable }
+    let .Some(row) = found else { return .None }
+    .Some(issue_email_token(row, "reset", 900)?)
+}
+
+pub fn reset_password(token: str, replacement: str)
+    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
+    validate_password(replacement)?
+    if token.len() != 64 || !std.enc.is_lower_hex(token) { fail .InvalidToken }
+    let key = digest(token)
+    let time = now()
+    // Reject invalid tokens before spending Argon2 work. Claim again under the lock.
+    let .Ok(found) = try sql"SELECT user_id AS id,email FROM oath_mail WHERE digest=$key AND purpose='reset' AND expires_at>$time".query_opt<Recipient>() else { fail .Unavailable }
+    let .Some(expected) = found else { fail .InvalidToken }
+    let salt = random_hex(16)?
+    let hash = hash_password(replacement, salt)?
+    sql.tx_write(|mut tx: sql.Tx| {
+        provide { sql.InTx(tx.id()) } {
+            let row = claim_email(token, "reset", expected.id)?
+            let n = sql"UPDATE oath_users SET salt=$salt,password_hash=$hash WHERE id=${row.id} AND password_hash<>''".exec()?
+            if n != 1 { fail .InvalidToken }
+            let _ = sql"DELETE FROM oath_sessions WHERE user_id=${row.id}".exec()?
+            let _ = sql"DELETE FROM oath_mail WHERE user_id=${row.id}".exec()?
+        }
+    }) catch {
+        Error.InvalidToken => { fail .InvalidToken }
+        _ => { fail .Unavailable }
+    }
+}

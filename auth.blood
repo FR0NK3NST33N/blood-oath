@@ -10,6 +10,7 @@ pub enum Error {
     InvalidCredentials,
     InvalidSession,
     InvalidState,
+    InvalidToken,
     ProviderRejected,
     UnverifiedEmail,
 }
@@ -43,6 +44,19 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
             salt TEXT NOT NULL,
             password_hash TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS oath_verified (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            email TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oath_mail (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            email TEXT NOT NULL,
+            purpose TEXT NOT NULL,
+            expires_at BIGINT NOT NULL,
+            UNIQUE(user_id, purpose)
+        );
+        CREATE INDEX IF NOT EXISTS oath_mail_expiry ON oath_mail(expires_at);
         CREATE TABLE IF NOT EXISTS oath_accounts (
             provider TEXT NOT NULL,
             subject TEXT NOT NULL,
@@ -181,6 +195,7 @@ pub fn change_password(token: str, current: str, replacement: str) -> Login
         let time = now()
         let n = tx.exec(sql"UPDATE oath_users SET salt=$salt,password_hash=$hash WHERE id=${row.id} AND password_hash=${row.password_hash} AND id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
         if n != 1 { fail .InvalidSession }
+        let _ = tx.exec(sql"DELETE FROM oath_mail WHERE user_id=${row.id}")?
         let _ = tx.exec(sql"DELETE FROM oath_sessions WHERE user_id=${row.id}")?
         provide { sql.InTx(tx.id()) } {
             issue(session.user, fresh, hash)?

@@ -1,0 +1,60 @@
+namespace oath
+
+test "verification requires the right session and the latest unexpired token" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let a = sign_up("Ada", "Ada@example.org", "correct horse")?
+        let b = sign_up("Bob", "bob@example.org", "correct horse")?
+        assert !email_verified(a.session.user)?
+        let first = request_verification(a.token)?
+        assert first.email == "ada@example.org"
+        let next = request_verification(a.token)?
+        assert (try verify_email(a.token, first.token)) is .Err(Error.InvalidToken)
+        assert (try verify_email(b.token, next.token)) is .Err(Error.InvalidToken)
+        assert (try verify_email("", next.token)) is .Err(Error.InvalidSession)
+        assert (try reset_password(next.token, "other password")) is .Err(Error.InvalidToken)
+        verify_email(a.token, next.token)?
+        assert email_verified(a.session.user)?
+        assert !email_verified(b.session.user)?
+        assert (try verify_email(a.token, next.token)) is .Err(Error.InvalidToken)
+        let expired = request_verification(b.token)?
+        std.sys.Clock.Test.advance(std.time.seconds(3600))
+        assert (try verify_email(b.token, expired.token)) is .Err(Error.InvalidToken)
+    }
+}
+
+test "password reset consumes the token and revokes all sessions and pending mail" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let b = sign_in("ada@example.org", "correct horse")?
+        let verify = request_verification(a.token)?
+        assert request_password_reset("unknown@example.org")?.is_none()
+        let .Some(first) = request_password_reset("ADA@example.org")? else { assert false; return }
+        let .Some(next) = request_password_reset("ada@example.org")? else { assert false; return }
+        assert (try reset_password(first.token, "new password")) is .Err(Error.InvalidToken)
+        assert (try verify_email(a.token, next.token)) is .Err(Error.InvalidToken)
+        assert (try reset_password(next.token, "short")) is .Err(Error.InvalidPassword)
+        reset_password(next.token, "new password")?
+        assert get_session(a.token)?.is_none()
+        assert get_session(b.token)?.is_none()
+        assert (try reset_password(next.token, "other password")) is .Err(Error.InvalidToken)
+        assert (try sign_in("ada@example.org", "correct horse")) is .Err(Error.InvalidCredentials)
+        let fresh = sign_in("ada@example.org", "new password")?
+        assert (try verify_email(fresh.token, verify.token)) is .Err(Error.InvalidToken)
+    }
+}
+
+test "reset expires at deadline and password change cancels outstanding reset" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let .Some(first) = request_password_reset("ada@example.org")? else { assert false; return }
+        std.sys.Clock.Test.advance(std.time.seconds(900))
+        assert (try reset_password(first.token, "new password")) is .Err(Error.InvalidToken)
+        let _ = purge_expired()?
+        let .Some(next) = request_password_reset("ada@example.org")? else { assert false; return }
+        let _ = change_password(a.token, "correct horse", "other password")?
+        assert (try reset_password(next.token, "new password")) is .Err(Error.InvalidToken)
+    }
+}

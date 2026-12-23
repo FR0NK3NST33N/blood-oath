@@ -56,9 +56,20 @@ Run `install()` at startup. It creates missing tables and indexes. Keep the data
 - `get_session(token)` returns an optional session with a user and an absolute `expires_at` in Unix seconds. A missing, expired or revoked session returns `.None`.
 - `change_password(token, current, replacement)` checks the current password, revokes every existing session and returns a fresh login in one transaction after hashing.
 - `sign_out(token)` is idempotent. `revoke_sessions(token)` requires an active session and signs that user out everywhere.
-- Call `purge_expired()` periodically to reclaim storage. It also removes expired OAuth attempts and returns the number of deleted sessions. Expiry is enforced even when cleanup has never run.
+- Call `purge_expired()` periodically to reclaim storage. It also removes expired email tokens and OAuth attempts and returns the number of deleted sessions. Expiry is enforced even when cleanup has never run.
 
 See [auth_tests.blood](auth_tests.blood) for complete examples including error handling.
+
+## Email verification and recovery
+
+These are server-side APIs. The host application supplies mail delivery and routes. Keep each returned `EmailToken` inside the delivery worker. Send the secret only to its returned `email` address. Never log it or include it in a requester's API response.
+
+- Call `request_verification(session_token)` and mail the token. Within one hour, call `verify_email(session_token, token)` with an active session for the same account. Check `email_verified(session.user)` before granting access that requires ownership. Registration still signs the user in immediately.
+- New social accounts inherit the provider's verified email. Existing databases gain the new tables on `install()`. Older accounts can verify through the mail flow.
+- Queue `request_password_reset(email)` behind a uniform public response. Unknown addresses and social-only accounts return `.None` to the worker. Mail the token when present. Call `reset_password(token, replacement)` within 15 minutes. Success revokes every session and requires a fresh sign-in.
+- Only the latest token for each purpose works. The database stores digests. Password changes and resets cancel both types of pending token.
+
+Rate-limit requests and submissions. Build links from a trusted HTTPS origin, keep secrets out of access logs and use POST for confirmation. See [email_tests.blood](email_tests.blood) and the [OWASP recovery guidance](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
 ## HTTP
 
@@ -151,4 +162,4 @@ The workspace contains the library and an executable example. The underlying exa
 - Email addresses use a restricted ASCII format. The whole address is trimmed and lowercased. Names are trimmed and limited to 128 bytes. Passwords are preserved exactly and must be 8–1024 UTF-8 bytes.
 - Password hashes use Argon2id with a random 16-byte salt encoded as hex and a 32-byte output. The parameters follow the [OWASP baseline](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) of 19 MiB, two passes and one lane. The schema assumes these parameters. Changing them requires a migration.
 - Sessions use 32 random bytes, store only a SHA-256 digest of the token, and expire after seven days without sliding renewal.
-- The application must provide HTTPS, abuse controls and rate limits. Email ownership verification, password recovery, explicit account linking, MFA and plugins are outside this release.
+- The application must provide HTTPS, abuse controls and rate limits. Explicit account linking, MFA and plugins are outside this release.

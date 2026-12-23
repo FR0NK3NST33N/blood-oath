@@ -53,6 +53,7 @@ pub fn revoke_sessions(token: str) needs { sql.Db, std.sys.Clock } fails { Error
 
 pub fn purge_expired() -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let time = now()
+    let _ = sql"DELETE FROM oath_mail WHERE expires_at<=$time".exec()?
     let _ = sql"DELETE FROM oath_pending WHERE expires_at<=$time".exec()?
     sql"DELETE FROM oath_sessions WHERE expires_at<=$time".exec()?
 }

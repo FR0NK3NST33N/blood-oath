@@ -116,6 +116,7 @@ priv fn resolve_account(provider: str, identity: Identity, id: str) -> User
     // Never silently link an existing account by email.
     let n = sql"INSERT INTO oath_users(id,email,name,salt,password_hash) VALUES($id,$email,$name,'','') ON CONFLICT(email) DO NOTHING".exec()?
     if n != 1 { fail .EmailTaken }
+    record_verified_email(id, email)?
     let _ = sql"INSERT INTO oath_accounts(provider,subject,user_id) VALUES($provider,$subject,$id)".exec()?
     User { id: id.clone(), email, name }
 }

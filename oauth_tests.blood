@@ -161,6 +161,8 @@ test "provider IDs isolate identical subjects and email changes preserve identit
             complete_social(ORIGIN, callback_for(start))?
         }
         assert first.session.user.id != github.session.user.id
+        assert email_verified(first.session.user)?
+        assert request_password_reset("first@example.org")?.is_none()
         assert (try sign_in("first@example.org", "any password")) is .Err(Error.InvalidCredentials)
         provide { ExampleProvider("changed@example.org") } {
             let flow = begin_social(ORIGIN)?
