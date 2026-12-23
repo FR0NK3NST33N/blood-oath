@@ -13,6 +13,9 @@ priv struct ChallengeResponse { pub mfaRequired: bool }
 priv struct MfaStatus { pub enabled: bool }
 
 @derive(std.Json)
+priv struct SetupResponse { pub secret: str, pub uri: str, pub qr_svg: str }
+
+@derive(std.Json)
 priv struct FactorCode { pub code: str }
 
 priv fn password_response(req: http.Request, credentials: Credentials) -> http.Response
@@ -56,7 +59,9 @@ priv fn mfa_dispatch(req: http.Request, origin: str, key: MfaKey) -> http.Respon
     if std.text.ascii_lower_str(media[0].trim()) != "application/json" { return http.Response.status_json(415) }
     let .Ok(data) = try req.json<FactorCode>() else { return http.Response.status_json(400) }
     if path == "/api/auth/mfa/setup" {
-        return http.Response.json(200, begin_enrollment(key, token, data.code)?)
+        let setup = begin_enrollment(key, token, data.code)?
+        let svg = setup.qr_svg()
+        return http.Response.json(200, SetupResponse { secret: setup.secret.clone(), uri: setup.uri.clone(), qr_svg: svg })
     }
     if path == "/api/auth/mfa/confirm" {
         return http.Response.json(200, confirm_enrollment(key, token, data.code)?)

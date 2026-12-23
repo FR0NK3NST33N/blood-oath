@@ -136,13 +136,15 @@ All POST requests require the configured Origin and JSON. Keep codes as strings 
 | Route under `/api/auth` | Input | Response |
 | --- | --- | --- |
 | GET `/mfa/status` | Session cookie | 200 with `enabled` |
-| POST `/mfa/setup` | Session cookie and `{"code":""}` for first setup, or an existing proof for replacement | 200 with a Base32 `secret` and `otpauth` provisioning `uri` |
+| POST `/mfa/setup` | Session cookie and `{"code":""}` for first setup, or an existing proof for replacement | 200 with a Base32 `secret`, `otpauth` provisioning `uri` and `qr_svg` |
 | POST `/mfa/confirm` | Same session and `{"code":"012345"}` from the new authenticator | 200 with ten single-use recovery strings in `codes` |
 | POST `/mfa/verify` | Challenge cookie and `code` from the authenticator or a recovery code | 200 with a full session, a new session cookie and an expired challenge cookie |
 
 Start setup within five minutes of signing in. The pending setup lasts five minutes and is tied to that session. An existing authenticator stays active until confirmation. A replacement requires a fresh old-factor code or another unused recovery code at setup. A supplied recovery code is consumed immediately. Confirmation invalidates other sessions, pending challenges and previous recovery codes. Save the new codes before leaving the page. They cannot be retrieved later. There is no administrative reset or disable route.
 
 For enrolled users, a valid password returns 202 with `{"mfaRequired":true}`. OAuth redirects to `/?mfa=1`. Both issue only a five-minute HttpOnly `__Host-oath-mfa` challenge cookie. Preserve all Set-Cookie headers. Complete verification before treating sign-in as successful. Invalid or expired proofs return 401. After five failed attempts in a five-minute window, wait until the window expires and sign in again. Password recovery preserves the factor.
+
+The demo displays the QR code first, with an app link and a manual setup key for people who can’t scan. Blood callers can generate the same SVG with `setup.qr_svg()` on the enrollment returned by `begin_enrollment`. Render the SVG locally as an image, as in [the demo](example/index.html). All three representations contain the same secret. Keep them out of logs, caches and external QR services, and clear them after confirmation. The server still needs `OATH_MFA_KEY` to protect stored secrets.
 
 For direct use, `begin_sign_in` and `social_sign_in` return either `.SignedIn(login)` or `.Challenge(token)`. Keep the challenge private and call `complete_mfa(key, token, code)`. The older `sign_in` and `complete_social` functions fail with `MfaRequired` for enrolled users. Enrollment uses `begin_enrollment`, `confirm_enrollment` and `mfa_enabled`. See [MFA tests](mfa_tests.blood).
 

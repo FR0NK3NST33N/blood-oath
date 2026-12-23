@@ -1,0 +1,261 @@
+namespace oath
+
+// QR Model 2, byte mode, level L. Versions 8, 12 and 16 all use 24
+// Reed-Solomon parity bytes per block and cover our percent-encoded labels.
+priv struct QrSpec {
+    pub side: u64,
+    pub data: u64,
+    pub blocks: u64,
+    pub version_bits: u64,
+    pub centers: Vec<u64>,
+}
+
+priv fn qr_spec(length: u64) -> QrSpec {
+    if length <= 192 {
+        return QrSpec { side: 49, data: 194, blocks: 2, version_bits: 0x85bc, centers: [6,24,42] }
+    }
+    if length <= 367 {
+        return QrSpec { side: 65, data: 370, blocks: 4, version_bits: 0xc762, centers: [6,32,58] }
+    }
+    QrSpec { side: 81, data: 589, blocks: 6, version_bits: 0x10b78, centers: [6,26,50,74] }
+}
+
+priv fn qr_product(a: u8, b: u8) -> u8 {
+    let x = a.to_u64()
+    let y = b.to_u64()
+    let product: u64 = 0
+    while y != 0 {
+        if y & 1 != 0 { product = product ^ x }
+        y = y >> 1
+        x = x << 1
+        if x >= 256 { x = x ^ 0x11d }
+    }
+    product.to_u8()
+}
+
+priv fn qr_words(text: str, spec: QrSpec) -> Vec<u8> {
+    // Byte indicator 0100, an 8- or 16-bit byte count and a zero terminator.
+    let data = Vec.new<u8>()
+    if spec.side == 49 {
+        data.push((64 + (text.len() >> 4)).to_u8())
+    } else {
+        data.push(64)
+        data.push((text.len() >> 4).to_u8())
+    }
+    let tail = (text.len() & 15).to_u8()
+    for b in std.bytes.of_str(text) {
+        data.push(tail * 16 + (b >> 4))
+        tail = b & 15
+    }
+    data.push(tail * 16)
+    let pad: u8 = 236
+    while data.len() < spec.data {
+        data.push(pad)
+        pad = pad ^ 253
+    }
+
+    // Coefficients of the degree-24 generator over GF(256), leading 1 omitted.
+    let generator: [u8; 24] = [122,118,169,70,178,237,216,102,115,150,229,73,
+        130,72,61,43,206,1,237,247,127,217,144,117]
+    let words = Vec.new<u8>()
+    words.resize_u8(spec.data + spec.blocks * 24, 0)
+    let short = spec.data / spec.blocks
+    let short_count = spec.blocks - spec.data % spec.blocks
+    let pos: u64 = 0
+    for block in 0..spec.blocks {
+        let parity = [0u8; 24]
+        let size = if block < short_count { short } else { short + 1 }
+        for i in 0..size {
+            let byte = data[pos]
+            pos += 1
+            let index = if i < short { i * spec.blocks + block } else { i * spec.blocks + block - short_count }
+            words[index] = byte
+            let factor = byte ^ parity[0]
+            for j in 0..23 {
+                parity[j] = parity[j+1] ^ qr_product(factor, generator[j])
+            }
+            parity[23] = qr_product(factor, generator[23])
+        }
+        for j in 0..24 { words[spec.data + j * spec.blocks + block] = parity[j] }
+    }
+    words
+}
+
+priv fn qr_bit(value: u64, at: u64) -> u8 { ((value >> at) & 1).to_u8() }
+
+priv fn qr_format(mut cells: Vec<u8>, n: u64, mask: u64) {
+    // Level L has format indicator 01. Append BCH parity and apply the fixed XOR.
+    let info = 8 + mask
+    let rem = info
+    for _ in 0..10 {
+        rem = rem << 1
+        if rem >= 1024 { rem = rem ^ 0x537 }
+    }
+    let bits = ((info << 10) + rem) ^ 0x5412
+    for i in 0..15 {
+        let bit = qr_bit(bits, i)
+        if i <= 7 {
+            let y = if i < 6 { i } else { i + 1 }
+            cells[y*n+8] = bit
+            cells[8*n+n-1-i] = bit
+        } else {
+            let x = if i == 8 { 7 } else { 14-i }
+            cells[8*n+x] = bit
+            cells[(n-15+i)*n+8] = bit
+        }
+    }
+    cells[(n-8)*n+8] = 1
+}
+
+priv fn distance(a: u64, b: u64) -> u64 { if a > b { a-b } else { b-a } }
+
+priv fn qr_pattern(mut cells: Vec<u8>, n: u64, x: u64, y: u64, radius: u64) {
+    for j in 0..(2*radius+1) {
+        for i in 0..(2*radius+1) {
+            if x+i < radius || y+j < radius { continue }
+            let col = x+i-radius
+            let row = y+j-radius
+            if col >= n || row >= n { continue }
+            let dx = distance(i, radius)
+            let dy = distance(j, radius)
+            let ring = if dx > dy { dx } else { dy }
+            let white = if radius == 4 { ring == 4 || ring == 2 } else { ring == 1 }
+            cells[row*n+col] = if white { 0 } else { 1 }
+        }
+    }
+}
+
+// 0/1 are fixed modules. 2/3 mark data modules for the mask pass.
+priv fn qr_matrix(spec: QrSpec, words: Vec<u8>) -> Vec<u8> {
+    let n = spec.side
+    let cells = Vec.new<u8>()
+    cells.resize_u8(n*n, 2)
+    for i in 0..n {
+        let dark: u8 = if i % 2 == 0 { 1 } else { 0 }
+        cells[i*n+6] = dark
+        cells[6*n+i] = dark
+    }
+    qr_pattern(mut cells,n,3,3,4)
+    qr_pattern(mut cells,n,n-4,3,4)
+    qr_pattern(mut cells,n,3,n-4,4)
+    for y in spec.centers {
+        for x in spec.centers {
+            if (x == 6 && (y == 6 || y == n-7)) || (y == 6 && x == n-7) { continue }
+            qr_pattern(mut cells,n,x,y,2)
+        }
+    }
+    qr_format(mut cells,n,0)
+    for i in 0..18 {
+        let a = n-11+i%3
+        let b = i/3
+        let bit = qr_bit(spec.version_bits, i)
+        cells[b*n+a] = bit
+        cells[a*n+b] = bit
+    }
+    let offset: u64 = 0
+    let right = n-1
+    let up = true
+    while right > 0 {
+        if right == 6 { right = 5 }
+        for row in 0..n {
+            let y = if up { n-1-row } else { row }
+            for dx in 0..2 {
+                let index = y*n+right-dx
+                if cells[index] == 2 && offset < words.len()*8 {
+                    cells[index] = 2 + qr_bit(words[offset/8].to_u64(), 7-offset%8)
+                    offset += 1
+                }
+            }
+        }
+        if right == 1 { break }
+        right -= 2
+        up = !up
+    }
+    cells
+}
+
+priv fn qr_flip(mask: u64, x: u64, y: u64) -> bool {
+    let product = x*y
+    match mask {
+        0 => (x+y)%2 == 0
+        1 => y%2 == 0
+        2 => x%3 == 0
+        3 => (x+y)%3 == 0
+        4 => (y/2+x/3)%2 == 0
+        5 => product%2 + product%3 == 0
+        6 => (product%2 + product%3)%2 == 0
+        _ => (product%3 + (x+y)%2)%2 == 0
+    }
+}
+
+priv fn qr_penalty(cells: Vec<u8>, n: u64) -> u64 {
+    let score: u64 = 0
+    let dark: u64 = 0
+    for row in 0..n {
+        for vertical in [false, true] {
+            let run: u64 = 0
+            let previous: u8 = 2
+            let window: u64 = 0
+            for col in 0..n {
+                let index = if vertical { col*n+row } else { row*n+col }
+                let bit = cells[index]
+                if bit == previous { run += 1 } else { run = 1 }
+                previous = bit
+                if run == 5 { score += 3 }
+                if run > 5 { score += 1 }
+                window = ((window << 1) + bit.to_u64()) & 2047
+                if col >= 10 && (window == 0x5d0 || window == 0x05d) { score += 40 }
+                if !vertical {
+                    dark += bit.to_u64()
+                    if row > 0 && col > 0 && cells[index-1] == bit &&
+                        cells[index-n] == bit && cells[index-n-1] == bit { score += 3 }
+                }
+            }
+        }
+    }
+    score + distance(20*dark,10*n*n)/(n*n)*10
+}
+
+priv fn qr_masked(spec: QrSpec, base: Vec<u8>) -> Vec<u8> {
+    let n = spec.side
+    let cells = base.clone()
+    let best = Vec.new<u8>()
+    let lowest: u64 = 1000000
+    for mask in 0..8 {
+        qr_format(mut cells,n,mask)
+        for i in 0..(n*n) {
+            if base[i] >= 2 {
+                let flip: u8 = if qr_flip(mask,i%n,i/n) { 1 } else { 0 }
+                cells[i] = (base[i] - 2) ^ flip
+            }
+        }
+        let score = qr_penalty(cells,n)
+        if score < lowest {
+            lowest = score
+            best = cells.clone()
+        }
+    }
+    best
+}
+
+/// Render the provisioning URI locally. The SVG contains only fixed markup
+/// and numeric runs, never raw input. Treat the rendered image as a secret.
+pub fn Enrollment.qr_svg(setup: Enrollment) -> str {
+    if setup.uri.is_empty() || setup.uri.len() > 586 { return "" }
+    let spec = qr_spec(setup.uri.len())
+    let n = spec.side
+    let size = n+8
+    let cells = qr_masked(spec, qr_matrix(spec, qr_words(setup.uri, spec)))
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $size $size\" shape-rendering=\"crispEdges\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/><path d=\""
+    for y in 0..n {
+        let x: u64 = 0
+        while x < n {
+            if cells[y*n+x] == 0 { x += 1; continue }
+            let start = x
+            while x < n && cells[y*n+x] == 1 { x += 1 }
+            svg.push("M${start+4} ${y+4}h${x-start}v1H${start+4}z")
+        }
+    }
+    svg.push("\"/></svg>")
+    svg
+}

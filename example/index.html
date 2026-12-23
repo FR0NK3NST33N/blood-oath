@@ -57,6 +57,9 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 .method button{width:auto;min-height:36px;padding:6px 12px;color:var(--wine)}
 #forgot{margin-top:14px}
 #factor p{margin:12px 0;font-size:13px}
+#qr{width:min(100%,228px);aspect-ratio:1;margin:14px auto;border-radius:10px;box-shadow:0 0 0 1px #48212520}
+#qr:not([hidden]){display:block}
+#factor #manual summary{color:var(--wine);font:600 13px system-ui;letter-spacing:normal}
 #seed,#codes{display:block;margin:12px 0;padding:13px;background:#fcf7f3;border:1px dashed #cfafa8;border-radius:10px;overflow-wrap:anywhere;white-space:pre-wrap;user-select:all;color:var(--wine);font:13px/1.8 ui-monospace,monospace}
 #codes{font-size:clamp(10px,2.5vw,13px);line-height:2}
 #factorState{font:600 13px system-ui;color:#366445}
@@ -127,8 +130,13 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 <button id="startSetup">Set up authenticator</button>
 </form>
 <form id="enroll" hidden>
-<p>Add this setup key to your authenticator as a time-based account. Keep it private.</p>
+<p id="scanHint">Scan this QR code with your authenticator app. Keep it private.</p>
+<img id="qr" hidden alt="Authenticator setup QR code">
+<details id="manual">
+<summary>Can’t scan? Enter the setup key</summary>
+<p>Add a time-based account in your authenticator. Keep this key private.</p>
 <code id="seed"></code>
+</details>
 <p><a id="otpLink">Open authenticator app</a></p>
 <label>New six-digit code<input id="setupCode" required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"></label>
 <button>Confirm authenticator</button>
@@ -320,7 +328,16 @@ el('challenge').onsubmit=event=>{
     await show(session)
   })
 }
+function manualSetup(){
+  el('qr').hidden=true
+  el('scanHint').hidden=true
+  el('manual').open=true
+}
+el('qr').onerror=manualSetup
 function clearSetup(){
+  el('qr').removeAttribute('src')
+  el('qr').hidden=true
+  el('manual').open=false
   el('seed').textContent=''
   el('codes').textContent=''
   el('otpLink').removeAttribute('href')
@@ -341,13 +358,18 @@ async function showFactor(){
 el('setup').onsubmit=event=>{
   event.preventDefault()
   run(async()=>{
-    const {secret,uri}=await api('mfa/setup',{code:el('oldCode').value.trim()})
+    const {secret,uri,qr_svg}=await api('mfa/setup',{code:el('oldCode').value.trim()})
     el('oldCode').value=''
     el('setup').hidden=true
     el('seed').textContent=secret
     el('otpLink').href=uri
     el('enroll').hidden=false
-    el('setupCode').focus()
+    if(qr_svg){
+      el('scanHint').hidden=false
+      el('qr').hidden=false
+      el('qr').src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(qr_svg)
+    }else manualSetup()
+    el('enroll').scrollIntoView({block:'nearest'})
   })
 }
 el('enroll').onsubmit=event=>{

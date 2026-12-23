@@ -1,4 +1,5 @@
 """Exercise the compiled server with a fresh database and real HTTP requests."""
+import argparse
 import base64
 import hmac
 import json
@@ -63,7 +64,30 @@ def totp(secret, offset=0):
     return f"{value % 1000000:06d}"
 
 
-def smoke():
+def check_qr(port, setup):
+    # Optional test-only dependencies. Render at the demo's actual CSS width.
+    import io
+    import resvg_py
+    import zxingcpp
+    from PIL import Image
+
+    def scan(enrollment):
+        png = resvg_py.svg_to_bytes(svg_string=enrollment["qr_svg"], width=228, height=228)
+        with Image.open(io.BytesIO(png)) as image:
+            result = zxingcpp.read_barcode(image.convert("L"))
+            assert result and result.text == enrollment["uri"], "QR round trip failed"
+
+    scan(setup)
+    # Exercise the two larger symbols with long and percent-escaped labels.
+    for email in ["x" * 62 + "@example.org", "%" * 64 + "@" + ".".join(["b" * 60] * 3) + ".org"]:
+        cookie, _ = request(port, "/api/auth/sign-up/email", 200, data={
+            "name": "Ada", "email": email, "password": "sample password"})
+        _, body = request(port, "/api/auth/mfa/setup", 200, cookie, {"code": ""})
+        scan(json.loads(body))
+    print("All three QR sizes decoded to their provisioning URIs")
+
+
+def smoke(scan_qr=False):
     with tempfile.TemporaryDirectory() as directory:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -78,8 +102,13 @@ def smoke():
             assert cookie.startswith("__Host-oath=")
             user = json.loads(body)["user"]
             _, body = request(port, "/api/auth/mfa/setup", 200, cookie, {"code": ""})
-            secret = json.loads(body)["secret"]
+            setup = json.loads(body)
+            secret = setup["secret"]
+            assert setup["qr_svg"].startswith("<svg ") and secret not in setup["qr_svg"]
+            assert "secret=" + secret in setup["uri"]
             _, body = request(port, "/api/auth/mfa/confirm", 200, cookie, {"code": totp(secret)})
+            if scan_qr:
+                check_qr(port, setup)
             codes = json.loads(body)["codes"]
             assert len(set(codes)) == 10
         for key in [None, secrets.token_hex(32)]:
@@ -111,4 +140,6 @@ def smoke():
 
 
 if __name__ == "__main__":
-    smoke()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check-qr", action="store_true", help="requires resvg-py, Pillow and zxing-cpp")
+    smoke(parser.parse_args().check_qr)

@@ -51,7 +51,7 @@ priv layer Site(page: str, config: oath.Config, simulated: bool): http.App
         if req.route_id == 1 {
             return http.Response.text(200, page.clone()).with_content_type("text/html; charset=utf-8")
                 .with_header("Cache-Control", "no-store")
-                .with_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+                .with_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
         }
         if req.route_id == 2 {
             let flags = Settings { simulated, mfa: config.mfa.is_some(), google: config.providers.google.is_some(), github: config.providers.github.is_some() }
