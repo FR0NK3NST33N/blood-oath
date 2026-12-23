@@ -49,7 +49,7 @@ test "one handler selects both providers and limits HTTP origins to localhost" {
         install()?
         let providers = Providers { github: .Some(github_app()), google: .Some(google_app()) }
         for id in ["google", "github"] {
-            let origin = "http://localhost:4317"
+            let origin = "http://localhost:14317"
             let headers = "Origin: $origin\r\nContent-Type: application/json\r\n"
             let req = wire_request("POST", "sign-in/social", headers, "{\"provider\":\"$id\"}")?
             let response = handle_with_providers(req, origin, providers)
@@ -59,7 +59,7 @@ test "one handler selects both providers and limits HTTP origins to localhost" {
             assert handle_with_providers(req, origin, Providers {}).status == 400
         }
         provide { Google(google_app()) } {
-            for origin in ["http://example.org", "http://localhost.evil.org:4317", "http://localhost:4317@evil.org"] {
+            for origin in ["http://example.org", "http://localhost.evil.org:14317", "http://localhost:14317@evil.org"] {
                 assert (try begin_social(origin)) is .Err(Error.ProviderRejected)
             }
         }

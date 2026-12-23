@@ -1,0 +1,36 @@
+namespace demo
+
+// Only installed in the throwaway simulation database.
+priv layer Inbox(box: str): oath.Mailer needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    fn verification(message: oath.EmailToken) fails { oath.Error } {
+        deliver(box, "verify", message)?
+    }
+
+    fn queue_reset(email: str) fails { oath.Error } {
+        // The local demo runs the worker inline.
+        let .Ok(_) = try sql"DELETE FROM demo_inbox WHERE box=$box".exec() else { fail .Unavailable }
+        if oath.request_password_reset(email)? is .Some(message) {
+            deliver(box, "reset", message)?
+        }
+    }
+}
+
+priv fn deliver(box: str, kind: str, message: oath.EmailToken) needs { sql.Db } fails { oath.Error } {
+    let key = std.enc.hex_str(std.crypto.sha256(message.token))
+    let .Ok(_) = try sql"INSERT OR REPLACE INTO demo_inbox(box,kind,email,token,expires_at,digest) VALUES($box,$kind,${message.email},${message.token},${message.expires_at},$key)".exec() else { fail .Unavailable }
+}
+
+@derive(sql.Row, std.Json)
+priv struct Letter {
+    pub kind: str,
+    pub email: str,
+    pub token: str,
+    pub expires_at: i64,
+}
+
+priv fn inbox(req: http.Request, box: str) -> http.Response needs { sql.Db, std.sys.Clock } {
+    if req.method() != .Post || (req.header("Origin") ?? "") != ORIGIN { return http.Response.status_json(403) }
+    let time = std.sys.Clock.wall().ns / 1_000_000_000
+    let .Ok(found) = try sql"SELECT kind,email,token,expires_at FROM demo_inbox WHERE box=$box AND expires_at>$time AND digest IN (SELECT digest FROM oath_mail)".query_opt<Letter>() else { return http.Response.status_json(500) }
+    http.Response.json(200, found)
+}

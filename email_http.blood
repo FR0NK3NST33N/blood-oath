@@ -1,0 +1,68 @@
+namespace oath
+
+/// Queue every reset request before looking up the account. The worker calls
+/// request_password_reset and delivers only to the returned address.
+pub service Mailer {
+    fn verification(message: EmailToken) fails { Error };
+    fn queue_reset(email: str) fails { Error };
+}
+
+@derive(std.Json)
+priv struct ResetRequest { pub email: str }
+
+@derive(std.Json)
+priv struct Confirmation { pub token: str }
+
+@derive(std.Json)
+priv struct ResetConfirmation { pub token: str, pub newPassword: str }
+
+@derive(Copy, std.Json)
+priv struct VerificationStatus { pub verified: bool }
+
+/// Mount for the email verification and recovery routes only.
+pub fn handle_email(req: http.Request, origin: str) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock, Mailer } {
+    let response = email_dispatch(req, origin) catch {
+        Error.InvalidSession => http.Response.status_json(401)
+        Error.InvalidToken => http.Response.error_json(400, "INVALID_TOKEN", "Invalid or expired token")
+        Error.InvalidPassword => http.Response.error_json(400, "INVALID_PASSWORD", "Invalid password")
+        Error.Unavailable | Error.InvalidEmail | Error.InvalidName | Error.EmailTaken |
+        Error.InvalidCredentials | Error.InvalidState | Error.ProviderRejected | Error.UnverifiedEmail => http.Response.status_json(500)
+    }
+    response.with_header("Cache-Control", "no-store")
+}
+
+priv fn email_dispatch(req: http.Request, origin: str) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock, Mailer } fails { Error } {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let session = http.cookie_str_opt(req.wire(), req.rx.view_of(), COOKIE) ?? ""
+    if path == "/api/auth/email-status" {
+        if req.method() != .Get { return http.Response.wrong_method_json("GET") }
+        let .Ok(found) = try get_session(session) else { fail .Unavailable }
+        let .Some(current) = found else { fail .InvalidSession }
+        let .Ok(verified) = try email_verified(current.user) else { fail .Unavailable }
+        return http.Response.json(200, VerificationStatus { verified })
+    }
+    if path != "/api/auth/send-verification-email" && path != "/api/auth/verify-email" &&
+        path != "/api/auth/request-password-reset" && path != "/api/auth/reset-password" {
+        return http.Response.status_json(404)
+    }
+    if req.method() != .Post { return http.Response.wrong_method_json("POST") }
+    if !valid_origin(origin) || (req.header("Origin") ?? "") != origin { return http.Response.status_json(403) }
+    if req.body_bytes().len() > 8192 { return http.Response.status_json(413) }
+    let media = (req.header("Content-Type") ?? "").split(";")
+    if std.text.ascii_lower_str(media[0].trim()) != "application/json" { return http.Response.status_json(415) }
+    if path == "/api/auth/send-verification-email" {
+        Mailer.verification(request_verification(session)?)?
+    } else if path == "/api/auth/verify-email" {
+        let .Ok(data) = try req.json<Confirmation>() else { return http.Response.status_json(400) }
+        verify_email(session, data.token)?
+    } else if path == "/api/auth/request-password-reset" {
+        let .Ok(data) = try req.json<ResetRequest>() else { return http.Response.status_json(400) }
+        Mailer.queue_reset(data.email)?
+    } else {
+        let .Ok(data) = try req.json<ResetConfirmation>() else { return http.Response.status_json(400) }
+        reset_password(data.token, data.newPassword)?
+    }
+    http.Response.no_content()
+}

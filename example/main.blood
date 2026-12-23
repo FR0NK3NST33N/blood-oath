@@ -1,6 +1,6 @@
 namespace demo
 
-priv const ORIGIN: str = "http://localhost:4317"
+priv const ORIGIN: str = "http://localhost:14317"
 
 @derive(Copy, std.Json)
 priv struct Settings {
@@ -43,15 +43,23 @@ priv layer Site(page: str, config: oath.Providers, simulated: bool): http.App
         b.add(.Post, "/api/auth/sign-out", 8)?
         b.add(.Post, "/api/auth/revoke-sessions", 9)?
         b.add(.Post, "/api/auth/change-password", 10)?
+        if simulated {
+            b.add(.Post, "/api/auth/send-verification-email", 11)?
+            b.add(.Post, "/api/auth/verify-email", 12)?
+            b.add(.Post, "/api/auth/request-password-reset", 13)?
+            b.add(.Post, "/api/auth/reset-password", 14)?
+            b.add(.Get, "/api/auth/email-status", 15)?
+            b.add(.Post, "/demo/inbox", 16)?
+        }
     }
 
     fn handle(mut req: http.Request) -> http.Response {
         let host = req.header("Host") ?? ""
         // Keep cookies and OAuth callbacks on one origin, even from an IP-based port link.
-        if host == "127.0.0.1:4317" && req.route_id == 1 {
+        if host == "127.0.0.1:14317" && req.route_id == 1 {
             return http.Response.empty(303).with_header("Location", "$ORIGIN/")
         }
-        if host != "localhost:4317" { return http.Response.text(403, "Open $ORIGIN/ to use the demo.") }
+        if host != "localhost:14317" { return http.Response.text(403, "Open $ORIGIN/ to use the demo.") }
         if http.unmatched_response(req) is .Some(reply) { return reply }
         if req.route_id == 1 {
             return http.Response.text(200, page.clone()).with_content_type("text/html; charset=utf-8")
@@ -61,6 +69,14 @@ priv layer Site(page: str, config: oath.Providers, simulated: bool): http.App
         if req.route_id == 2 {
             let flags = Settings { simulated, google: config.google.is_some(), github: config.github.is_some() }
             return http.Response.json(200, flags).with_header("Cache-Control", "no-store")
+        }
+        if simulated && req.route_id >= 11 {
+            let box = req.header("X-Demo-Inbox") ?? ""
+            if box.len() != 64 || !std.enc.is_lower_hex(box) { return http.Response.status_json(400) }
+            if req.route_id == 16 {
+                return inbox(req, box).with_header("Cache-Control", "no-store")
+            }
+            provide { Inbox(box) } { return oath.handle_email(req, ORIGIN) }
         }
         let response = oath.handle_with_providers(req, ORIGIN, config)
         if req.route_id == 4 && response.status >= 400 {
@@ -75,6 +91,9 @@ priv layer Site(page: str, config: oath.Providers, simulated: bool): http.App
 priv fn serve(simulated: bool) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, http.Client }
     fails { sql.Error, std.sys.IoError, std.Malformed, http.RouteConflict } {
     oath.install()?
+    if simulated {
+        sql.exec_script("CREATE TABLE demo_inbox(box TEXT PRIMARY KEY,kind TEXT,email TEXT,token TEXT,expires_at BIGINT,digest TEXT)")?
+    }
     let _ = oath.purge_expired()?
     let page = std.sys.Fs.read_text("example/index.html")?
     let config = providers(simulated)
@@ -82,7 +101,7 @@ priv fn serve(simulated: bool) needs { sql.Db, std.sys.Clock, std.sys.Random, st
     std.sys.Stdio.write_out("Blood Oath · $ORIGIN · $mode\n")?
     provide { Site(page, config, simulated) } {
         let options = http.ServeOptions { config: http.Config { max_body: 8192 } }
-        http.serve_with(4317, options, |_ms: u64| -> http.TickAction { .Continue })?
+        http.serve_with(14317, options, |_ms: u64| -> http.TickAction { .Continue })?
     }
 }
 

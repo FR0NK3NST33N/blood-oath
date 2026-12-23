@@ -23,15 +23,16 @@ The initial fetch records package provenance on a new machine. `mise run verify`
 
 ## Try the example app
 
-Run `mise run demo` and open [http://localhost:4317](http://localhost:4317). Use the hostname `localhost` exactly. The server listens on IPv4 loopback and checks the Host header. Use a browser that supports Secure cookies on localhost, such as Chrome.
+Run `mise run demo` and open [http://localhost:14317](http://localhost:14317). Use the hostname `localhost` exactly. The server listens on IPv4 loopback and checks the Host header. Use a browser that supports Secure cookies on localhost, such as Chrome.
 
 - **Simulation** uses temporary SQLite and fixed test identities. Select Google or GitHub to exercise the callback, provider adapter and session cookie without leaving localhost. The page skips the provider consent screen and the HTTP client returns fixture data. Anyone using this mode can sign in as the fixtures. Restarting clears all accounts.
+- **Simulated inbox** works only in simulation. Create an account, select **Send verification email**, then **Verify email** in the inbox. Sign out, choose **Forgot password?**, and use the same address to try recovery. The inbox shows the latest active message for this tab. Anyone who can reach the demo can request a reset for any demo password account. Use disposable data only and never expose the demo to a network.
 - **Live OAuth** uses a separate persistent database at `example/oath.db`. Stop the demo first with Ctrl-C. Export one or both credential pairs in the server shell, then run `mise run example`. Only configured providers are enabled. Email registration, sign-in, session details and sign-out work in both modes.
 
 | Provider | Environment variables | Exact authorized callback |
 | --- | --- | --- |
-| [Google web application](https://developers.google.com/identity/protocols/oauth2/web-server) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `http://localhost:4317/api/auth/callback/google` |
-| [GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | `http://localhost:4317/api/auth/callback/github` |
+| [Google web application](https://developers.google.com/identity/protocols/oauth2/web-server) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `http://localhost:14317/api/auth/callback/google` |
+| [GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | `http://localhost:14317/api/auth/callback/github` |
 
 Keep client secrets on the server. Use test accounts. Two providers returning the same email will trigger an account conflict by design. See the [Blood server](example/main.blood) and [single-page UI](example/index.html).
 
@@ -62,7 +63,7 @@ See [auth_tests.blood](auth_tests.blood) for complete examples including error h
 
 ## Email verification and recovery
 
-These are server-side APIs. The host application supplies mail delivery and routes. Keep each returned `EmailToken` inside the delivery worker. Send the secret only to its returned `email` address. Never log it or include it in a requester's API response.
+The host application supplies a mailer and mounts the routes below. Keep each returned `EmailToken` inside the delivery worker. Send the secret only to its returned `email` address. Never log it or include it in a requester's API response.
 
 - Call `request_verification(session_token)` and mail the token. Within one hour, call `verify_email(session_token, token)` with an active session for the same account. Check `email_verified(session.user)` before granting access that requires ownership. Registration still signs the user in immediately.
 - New social accounts inherit the provider's verified email. Existing databases gain the new tables on `install()`. Older accounts can verify through the mail flow.
@@ -85,6 +86,22 @@ Pass the incoming `http.Request` to `oath.handle(req, "https://app.example.org")
 | POST `/revoke-sessions` | — | 204, clears cookie |
 
 The `__Host-oath` cookie uses Secure, HttpOnly, SameSite=Lax and Path=/. Responses use `Cache-Control: no-store`. Invalid credentials return 401. Duplicate registration returns 409, which reveals whether an email is registered. See [http_tests.blood](http_tests.blood) for wire-format examples.
+
+### Optional email routes
+
+Route the following paths to `oath.handle_email(req, origin)` with a layer implementing `oath.Mailer`. Continue using the regular handler for other requests.
+
+| Method and path under `/api/auth` | JSON body | Success |
+| --- | --- | --- |
+| POST `/send-verification-email` | `{}` | 204, requires a session |
+| POST `/verify-email` | `token` | 204, requires the matching session |
+| GET `/email-status` | — | 200, `{"verified":true}` or `{"verified":false}` for the current session |
+| POST `/request-password-reset` | `email` | 204 after queuing, regardless of account existence |
+| POST `/reset-password` | `token`, `newPassword` | 204, sign in again |
+
+Implement `verification(message: oath.EmailToken)` to send the verification message. Implement `queue_reset(email: str)` to enqueue every submission before looking up the account. Have the worker call `oath.request_password_reset(email)` as described above. Report delivery or queue failures with `oath.Error.Unavailable`. Missing sessions return 401. Invalid, expired or consumed tokens return 400.
+
+The [simulation layer](example/inbox.blood) runs the worker inline and stores readable mail in temporary SQLite. The demo's separate `POST /demo/inbox` requires the configured origin and a random `X-Demo-Inbox` key held in session storage. Only the example uses this key. Live mode omits these routes until you supply a mailer. See [HTTP tests](email_http_tests.blood) for a second implementation.
 
 ## Social sign-in
 
@@ -155,7 +172,7 @@ blood test --engine native replay_tests.blood
 
 The workspace contains the library and an executable example. The underlying example command is `blood run demo.main` from the root. Set `OATH_DEMO=1` for simulation.
 
-`mise run model` runs the [OAuth replay model](replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). It explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The model assumes a single atomic conditional delete. It does not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
+`mise run model` runs the [replay models](replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). The OAuth model explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The email model explores 8 verification states and 32 password reset states, including two password resets that both pass the initial lookup before either commits. It checks single use, expiry, replacement, owner and purpose. Both models assume atomic database claims. It does not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
 
 ## Defaults and limits
 

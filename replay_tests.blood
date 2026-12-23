@@ -66,3 +66,77 @@ test "model checks one-time OAuth state under competing callbacks" {
     assert space.is_exhausted()
     assert space.states_len() == 10
 }
+
+// Two reset requests can pass the inexpensive lookup before either finishes
+// hashing. Verification skips that lookup. Both must claim inside the write.
+@derive(Copy, Eq, Hash)
+priv struct MailState {
+    pub pending: bool = true,
+    pub expired: bool = false,
+    pub replaced: bool = false,
+    pub ready_a: bool = false,
+    pub ready_b: bool = false,
+    pub accepted: u8 = 0,
+    pub invalid: bool = false,
+}
+
+@derive(Copy, Eq)
+priv enum MailEvent { LookupA, LookupB, ResetA, ResetB, Verify, WrongOwner, WrongPurpose, Expire, Replace }
+
+@derive(Copy)
+priv struct MailModel { pub reset: bool }
+
+impl verify.Model<MailState, MailEvent> for MailModel {
+    fn init(_m: Self, mut out: Vec<MailState>) { out.push(MailState {}) }
+
+    fn actions(m: Self, _s: MailState, mut out: Vec<MailEvent>) {
+        if m.reset {
+            out.push(.LookupA)
+            out.push(.LookupB)
+            out.push(.ResetA)
+            out.push(.ResetB)
+        } else {
+            out.push(.Verify)
+        }
+        out.push(.WrongOwner)
+        out.push(.WrongPurpose)
+        out.push(.Expire)
+        out.push(.Replace)
+    }
+
+    fn step(_m: Self, s: MailState, event: MailEvent) -> Option<MailState> {
+        let next = s
+        let available = s.pending && !s.expired
+        match event {
+            .Expire => { next.expired = true }
+            .Replace => { next.pending = false; next.replaced = true }
+            .LookupA => { next.ready_a = available }
+            .LookupB => { next.ready_b = available }
+            _ => {
+                let eligible = event == .Verify || (event == .ResetA && s.ready_a) ||
+                    (event == .ResetB && s.ready_b)
+                if eligible && available {
+                    next.pending = false
+                    next.accepted += 1
+                    next.invalid = s.expired || s.replaced || event == .WrongOwner || event == .WrongPurpose
+                }
+            }
+        }
+        .Some(next)
+    }
+
+    fn check(_m: Self, s: MailState, mut broken: Vec<verify.FailureId>) {
+        if s.invalid || s.accepted > 1 || (s.accepted > 0 && s.pending) {
+            broken.push(verify.FailureId.invariant("one-time email token", .Custom("invalid claim")))
+        }
+    }
+}
+
+test "model checks competing resets and repeated verification after expiry or replacement" {
+    for reset in [false, true] {
+        let spec = verify.spec<MailModel, MailState, MailEvent>(MailModel { reset })
+        let space = spec.explore(verify.ExploreOptions {})
+        assert space.is_exhausted()
+        assert space.states_len() == (if reset { 32 } else { 8 })
+    }
+}

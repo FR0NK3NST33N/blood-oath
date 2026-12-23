@@ -36,6 +36,12 @@ footer{text-align:center;color:#756972;font-size:14px;margin-top:22px}
 #message:empty{display:none}
 dl{border:1px solid var(--line);border-radius:12px;padding:18px;margin:0 0 22px}
 dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:last-child{margin:2px 0 0}
+#inbox{margin-top:24px;padding:16px 18px;background:#fcf7f3;border:1px dashed #cfafa8;border-radius:12px;overflow-wrap:anywhere}
+#inbox summary{cursor:pointer;font:600 14px Georgia,serif;color:var(--wine)}
+#letter{margin:12px 0 0;border-top:1px solid var(--line);padding-top:12px}
+#inbox p{margin:4px 0 12px;font-size:13px}
+#verified{color:#366445;font-size:13px}
+#forgot{margin-top:14px}
 [hidden]{display:none!important}
 @media(max-width:720px){body{padding:14px}main{grid-template-columns:1fr;max-width:480px}aside{padding:22px;flex-direction:row;align-items:center}.brand{font-size:17px}.mode{font-size:10px}.art{display:none}section{padding:32px 24px;min-height:0}h1{font-size:34px}}
 </style>
@@ -64,14 +70,38 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 <label>Password<input id="password" type="password" autocomplete="current-password" required minlength="8" placeholder="At least 8 characters"></label>
 <button class="primary" id="submit">Sign in</button>
 </form>
+<button hidden class="link" id="forgot">Forgot password?</button>
 <footer><span id="question">New here?</span> <button class="link" id="toggle">Create account</button></footer>
 </div>
+<form id="recover" hidden>
+<h1>Reset password</h1>
+<p>Enter your account email to request a reset.</p>
+<label>Email<input id="recoveryEmail" type="email" required autocomplete="email"></label>
+<button class="primary">Send reset email</button>
+<footer><button class="link" type="button" id="back">Back to sign in</button></footer>
+</form>
 <div id="member" hidden>
 <h1>Signed in</h1><p>Your local session is active.</p>
 <dl><dt>Name</dt><dd id="display"></dd><dt>Email</dt><dd id="address"></dd><dt>User ID</dt><dd id="uid"></dd><dt>Session expires</dt><dd id="expiry"></dd></dl>
+<div id="verified" hidden>✓ Email verified</div>
+<button id="send" hidden>Send verification email</button>
 <button class="primary" id="logout">Sign out</button>
 <footer><button class="link" id="revoke">Sign out on all devices</button></footer>
 </div>
+<details hidden id="inbox">
+<summary>Simulated inbox</summary>
+<p>Latest message in this tab · No real email sent</p>
+<div id="letter" hidden>
+<strong id="subject"></strong>
+<p id="recipient"></p>
+<button id="confirm">Verify email</button>
+<form id="reset" hidden>
+<label>New password<input id="newPassword" required type="password" minlength="8" autocomplete="new-password"></label>
+<button>Reset password</button>
+</form>
+</div>
+<p id="empty">No messages yet.</p>
+</details>
 <p id="message" role="alert"></p>
 </section>
 </main>
@@ -84,11 +114,70 @@ for (let i=0;i<42;i++) {
   path.setAttribute('opacity',1-i/50)
   el('lines').append(path)
 }
-let settings, signup=false
+let settings, signup=false, letter, box
+async function readInbox() {
+  const response=await fetch('/demo/inbox',{method:'POST',headers:{'X-Demo-Inbox':box}})
+  if(!response.ok) throw new Error('Could not load the simulated inbox.')
+  letter=await response.json()
+  el('letter').hidden=!letter
+  el('empty').hidden=!!letter
+  if(!letter) return
+  const verify=letter.kind==='verify'
+  el('subject').textContent=verify?'Confirm your email':'Reset your password'
+  el('recipient').textContent=letter.email+' · Expires '+new Date(letter.expires_at*1000).toLocaleTimeString()
+  el('confirm').hidden=!verify
+  el('reset').hidden=verify
+  el('newPassword').value=''
+}
+async function deliver(path,data) {
+  await api(path,data)
+  await readInbox()
+  el('inbox').open=true
+  el('inbox').scrollIntoView({block:'nearest'})
+}
+el('forgot').onclick=()=>{
+  el('guest').hidden=true
+  el('recover').hidden=false
+  el('recoveryEmail').value=el('email').value
+  el('message').textContent=''
+  el('recoveryEmail').focus()
+}
+el('back').onclick=()=>{el('recover').hidden=true;show(null);el('message').textContent=''}
+el('recover').onsubmit=event=>{
+  event.preventDefault()
+  run(async()=>{
+    await deliver('request-password-reset',{email:el('recoveryEmail').value})
+    el('message').textContent='If a password account exists, check the simulated inbox.'
+  })
+}
+el('send').onclick=()=>run(()=>deliver('send-verification-email',{}))
+el('confirm').onclick=()=>run(async()=>{
+  await api('verify-email',{token:letter.token})
+  location.replace('/')
+})
+el('reset').onsubmit=event=>{
+  event.preventDefault()
+  run(async()=>{
+    await api('reset-password',{token:letter.token,newPassword:el('newPassword').value})
+    el('email').value=letter.email
+    el('newPassword').value=''
+    el('recover').hidden=true
+    el('inbox').open=false
+    await readInbox()
+    await show(await api('get-session'))
+    el('message').textContent='Password updated. Sign in with your new password.'
+  })
+}
 async function api(path, data) {
   const options = data ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)} : {}
+  if(box) options.headers={...options.headers,'X-Demo-Inbox':box}
   const response=await fetch('/api/auth/'+path,options)
   if(!response.ok) {
+    if(response.status===400 && ['verify-email','reset-password'].includes(path)) {
+      const error=await response.json()
+      throw new Error(error.code==='INVALID_PASSWORD'?'Choose a different password.':'This message is invalid or expired. Request a new one.')
+    }
+    if(response.status===401 && path!=='sign-in/email') throw new Error('Sign in to the matching account first.')
     const messages={400:'Check your name, email and password.',401:'Incorrect email or password.',409:'This email is already registered. Try signing in.'}
     throw new Error(messages[response.status] || 'Request failed ('+response.status+'). Please try again.')
   }
@@ -98,11 +187,17 @@ async function run(action) {
   el('message').textContent=''
   try { await action() } catch(e) { el('message').textContent=e.message }
 }
-function show(session) {
+async function show(session) {
+  el('forgot').hidden=signup || !settings.simulated
   el('guest').hidden=!!session
   el('member').hidden=!session
   el('password').value=''
   if(session) {
+    if(settings.simulated) {
+      const {verified}=await api('email-status')
+      el('verified').hidden=!verified
+      el('send').hidden=verified
+    }
     el('display').textContent=session.user.name
     el('address').textContent=session.user.email
     el('uid').textContent=session.user.id
@@ -111,6 +206,7 @@ function show(session) {
 }
 el('toggle').onclick=()=>{
   signup=!signup
+  el('forgot').hidden=signup || !settings.simulated
   el('heading').textContent=signup?'Create account':'Welcome back'
   el('submit').textContent=signup?'Create account':'Sign in'
   el('question').textContent=signup?'Already registered?':'New here?'
@@ -127,8 +223,8 @@ el('auth').onsubmit=event=>{
     if(signup) data.name=el('name').value
     await api(signup?'sign-up/email':'sign-in/email',data)
     const session=await api('get-session')
-    if(!session) throw new Error('Session cookie unavailable. Open http://localhost:4317 in Chrome.')
-    show(session)
+    if(!session) throw new Error('Session cookie unavailable. Open http://localhost:14317 in Chrome.')
+    await show(session)
   })
 }
 for (const provider of ['google','github']) {
@@ -148,7 +244,12 @@ run(async()=>{
   el('hint').textContent=settings.simulated?'Try a simulated provider or use a test email.':
     settings.github && settings.google?'Choose a provider or use email.':'Set OAuth credentials to enable unavailable providers.'
   for(const id of ['google','github']) el(id).disabled=!settings[id]
-  show(await api('get-session'))
+  if(settings.simulated) {
+    box=sessionStorage.demoInbox ||= Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('')
+    el('inbox').hidden=false
+    await readInbox()
+  }
+  await show(await api('get-session'))
   const error=new URLSearchParams(location.search).get('error')
   if(error) {
     history.replaceState(null,'','/')
