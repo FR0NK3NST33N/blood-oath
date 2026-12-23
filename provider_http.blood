@@ -1,0 +1,37 @@
+namespace oath
+
+priv fn component(value: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, value)
+    out
+}
+
+priv fn provider_json<T: std.Json>(move req: http.ClientRequest) -> T needs { http.Client } fails { Error } {
+    let bounded = req.with_timeout(http.ClientTimeout { total_ms: 10000 }).with_max_response_bytes(262144)
+    let .Ok(client) = try bounded.with_header("User-Agent", "blood-oath") else { fail .Unavailable }
+    let .Ok(request) = try client.with_header("Accept", "application/json") else { fail .Unavailable }
+    let .Ok(response) = try http.Client.execute(request) else { fail .Unavailable }
+    if response.status != 200 { fail .ProviderRejected }
+    let .Ok(value) = try response.json<T>() else { fail .ProviderRejected }
+    value
+}
+
+@derive(std.Json)
+priv struct AccessToken { pub access_token: str }
+
+priv struct CodeExchange {
+    pub callback: str,
+    pub code: str,
+    pub verifier: str,
+}
+
+priv fn exchange_code(endpoint: str, client_id: str, secret: str, grant_data: CodeExchange) -> str
+    needs { http.Client } fails { Error } {
+    let form = "grant_type=authorization_code&client_id=${component(client_id)}&client_secret=${component(secret)}"
+    form.push("&code=${component(grant_data.code)}&redirect_uri=${component(grant_data.callback)}&code_verifier=${component(grant_data.verifier)}")
+    let post = http.ClientRequest.post(endpoint).with_bytes_body(std.bytes.of_str(form))
+    let .Ok(req) = try post.with_header("Content-Type", "application/x-www-form-urlencoded") else { fail .Unavailable }
+    let grant = provider_json<AccessToken>(move req)?
+    if grant.access_token.is_empty() { fail .ProviderRejected }
+    grant.access_token.clone()
+}

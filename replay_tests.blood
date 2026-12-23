@@ -1,0 +1,68 @@
+namespace oath
+
+// Abstract one pending row and two competing callbacks. A claim models the
+// conditional DELETE as one atomic step. Network responses may arrive later.
+@derive(Copy, Eq, Hash)
+priv struct Flow {
+    pub pending: bool = true,
+    pub expired: bool = false,
+    pub active: u8 = 0,
+    pub issued: u8 = 0,
+    pub invalid_claim: bool = false,
+}
+
+@derive(Copy, Eq)
+priv enum Event { ClaimA, ClaimB, Mismatch, Expire, AcceptA, AcceptB, RejectA, RejectB }
+
+@derive(Copy)
+priv struct ReplayModel {}
+
+impl verify.Model<Flow, Event> for ReplayModel {
+    fn init(_m: Self, mut out: Vec<Flow>) { out.push(Flow {}) }
+
+    fn actions(_m: Self, _s: Flow, mut out: Vec<Event>) {
+        out.push(.ClaimA)
+        out.push(.ClaimB)
+        out.push(.Mismatch)
+        out.push(.Expire)
+        out.push(.AcceptA)
+        out.push(.AcceptB)
+        out.push(.RejectA)
+        out.push(.RejectB)
+    }
+
+    fn step(_m: Self, s: Flow, event: Event) -> Option<Flow> {
+        let next = s
+        match event {
+            .Expire => { next.expired = true }
+            .ClaimA | .ClaimB | .Mismatch => {
+                if s.pending && !s.expired && event != .Mismatch {
+                    next.pending = false
+                    next.active = if event == .ClaimA { 1 } else { 2 }
+                    next.invalid_claim = s.expired || event == .Mismatch
+                }
+            }
+            _ => {
+                let actor: u8 = if event == .AcceptA || event == .RejectA { 1 } else { 2 }
+                if s.active == actor {
+                    next.active = 0
+                    if event == .AcceptA || event == .AcceptB { next.issued += 1 }
+                }
+            }
+        }
+        .Some(next)
+    }
+
+    fn check(_m: Self, s: Flow, mut broken: Vec<verify.FailureId>) {
+        if s.invalid_claim || s.issued > 1 || (s.active != 0 && (s.pending || s.issued != 0)) {
+            broken.push(verify.FailureId.invariant("one-time state", .Custom("invalid callback")))
+        }
+    }
+}
+
+test "model checks one-time OAuth state under competing callbacks" {
+    let spec = verify.spec<ReplayModel, Flow, Event>(ReplayModel {})
+    let space = spec.explore(verify.ExploreOptions {})
+    assert space.is_exhausted()
+    assert space.states_len() == 10
+}

@@ -1,0 +1,29 @@
+[tools]
+"github:anomalyco/blood" = "0.0.20"
+
+[tasks.test]
+description = "Run the native authentication and HTTP tests"
+run = "blood test --engine native"
+
+[tasks.verify]
+description = "Check the locked dependencies, source, and optimized native tests"
+run = [
+  "blood pkg fetch --frozen",
+  "blood check",
+  "blood lint *.blood example/*.blood",
+  "blood test --engine native --release",
+]
+
+[tasks.model]
+description = "Exhaustively check the OAuth callback replay model"
+run = "blood test --engine native replay_tests.blood"
+
+[tasks.demo]
+description = "Local app with simulated Google and GitHub and temporary SQLite"
+env = { OATH_DEMO = "1" }
+run = "blood run demo.main"
+
+[tasks.example]
+description = "Local app with live OAuth providers and persistent SQLite"
+env = { OATH_DEMO = "0" }
+run = "blood run demo.main"

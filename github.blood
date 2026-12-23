@@ -1,0 +1,40 @@
+namespace oath
+
+pub struct GitHubConfig {
+    pub client_id: str,
+    pub client_secret: str,
+}
+
+@derive(std.Json)
+priv struct GitHubUser { pub id: u64, pub login: str }
+
+@derive(std.Json)
+priv struct GitHubEmail { pub email: str, pub primary: bool, pub verified: bool }
+
+pub layer GitHub(p: GitHubConfig): Provider needs { http.Client } {
+    fn id() -> str { "github" }
+
+    fn authorize(callback: str, state: str, challenge: str) -> str fails { Error } {
+        if p.client_id.is_empty() || p.client_secret.is_empty() { fail .ProviderRejected }
+        let url = "https://github.com/login/oauth/authorize?client_id=${component(p.client_id)}"
+        url.push("&redirect_uri=${component(callback)}&scope=read%3Auser%20user%3Aemail")
+        url.push("&state=$state&code_challenge=$challenge&code_challenge_method=S256")
+        url
+    }
+
+    fn fetch_user(callback: str, code: str, verifier: str) -> Identity
+        fails { Error } {
+        let token = exchange_code("https://github.com/login/oauth/access_token", p.client_id, p.client_secret, CodeExchange { callback: callback.clone(), code: code.clone(), verifier: verifier.clone() })?
+        let .Ok(profile) = try http.ClientRequest.get("https://api.github.com/user").with_bearer(token) else { fail .ProviderRejected }
+        let user = provider_json<GitHubUser>(move profile)?
+        if user.id == 0 { fail .ProviderRejected }
+        let .Ok(list) = try http.ClientRequest.get("https://api.github.com/user/emails").with_bearer(token) else { fail .ProviderRejected }
+        let emails = provider_json<Vec<GitHubEmail>>(move list)?
+        for item in emails {
+            if item.primary && item.verified {
+                return Identity { subject: "${user.id}", email: item.email.clone(), verified: true, name: user.login.clone() }
+            }
+        }
+        fail .UnverifiedEmail
+    }
+}

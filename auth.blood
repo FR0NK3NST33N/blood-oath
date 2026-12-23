@@ -1,0 +1,192 @@
+namespace oath
+
+@derive(Copy, Eq)
+pub enum Error {
+    Unavailable,
+    InvalidEmail,
+    InvalidName,
+    InvalidPassword,
+    EmailTaken,
+    InvalidCredentials,
+    InvalidSession,
+    InvalidState,
+    ProviderRejected,
+    UnverifiedEmail,
+}
+
+@derive(std.Json)
+pub struct User {
+    pub id: str,
+    pub email: str,
+    pub name: str,
+}
+
+/// Safe to serialize. Times are UTC Unix seconds.
+@derive(std.Json)
+pub struct Session {
+    pub user: User,
+    pub expires_at: i64,
+}
+
+/// The token is a bearer secret. Only send it to the authenticating client.
+pub struct Login {
+    pub token: str,
+    pub session: Session,
+}
+
+pub fn install() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("""
+        CREATE TABLE IF NOT EXISTS oath_users (
+            id TEXT PRIMARY KEY NOT NULL,
+            email TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            salt TEXT NOT NULL,
+            password_hash TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oath_accounts (
+            provider TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            PRIMARY KEY(provider, subject)
+        );
+        CREATE TABLE IF NOT EXISTS oath_pending (
+            digest TEXT PRIMARY KEY NOT NULL,
+            challenge TEXT NOT NULL,
+            callback TEXT NOT NULL,
+            expires_at BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_pending_expiry ON oath_pending(expires_at);
+        CREATE TABLE IF NOT EXISTS oath_sessions (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            expires_at BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_user_sessions ON oath_sessions(user_id);
+        CREATE INDEX IF NOT EXISTS oath_expiry ON oath_sessions(expires_at);
+        """)?
+}
+
+priv fn email_key(input: str) -> str fails { Error } {
+    if input.len() > 254 { fail .InvalidEmail }
+    let email = std.text.ascii_lower_str(input.trim())
+    let parts = email.split("@")
+    if parts.len() != 2 || parts[0].is_empty() || parts[0].len() > 64 ||
+        !parts[1].contains(".") || email.contains("..") ||
+        parts[0].starts_with(".") || parts[0].ends_with(".") {
+        fail .InvalidEmail
+    }
+    let punctuation = std.bytes.of_str(".!#$%&'*+/=?^_`{|}~-")
+    for b in std.bytes.of_str(parts[0]) {
+        if !std.text.is_ascii_alnum(b) && !punctuation.contains(b) {
+            fail .InvalidEmail
+        }
+    }
+    for label in parts[1].split(".") {
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") {
+            fail .InvalidEmail
+        }
+        for b in std.bytes.of_str(label) {
+            if !std.text.is_ascii_alnum(b) && b != 45 { fail .InvalidEmail }
+        }
+    }
+    email
+}
+
+priv fn random_hex(size: u64) -> str needs { std.sys.Random } fails { Error } {
+    let .Ok(bytes) = try std.sys.Random.bytes(size) else { fail .Unavailable }
+    std.enc.hex_str(bytes)
+}
+
+priv fn validate_password(password: str) fails { Error } {
+    if password.len() < 8 || password.len() > 1024 { fail .InvalidPassword }
+}
+
+priv fn hash_password(password: str, salt: str) -> str fails { Error } {
+    let .Ok(hash) = try std.crypto.argon2id(password, salt, 19456, 2, 1, 32) else { fail .Unavailable }
+    std.enc.hex_str(hash)
+}
+
+pub fn sign_up(name: str, email: str, password: str) -> Login
+    needs { sql.Db, std.sys.Random, std.sys.Clock }
+    fails { Error } {
+    let key = email_key(email)?
+    let display = name.trim()
+    if display.is_empty() || display.len() > 128 { fail .InvalidName }
+    validate_password(password)?
+    let id = random_hex(16)?
+    let salt = random_hex(16)?
+    let hash = hash_password(password, salt)?
+    let token = random_hex(32)?
+    sql.tx_write(|mut tx: sql.Tx| -> Login {
+        let n = tx.exec(sql"INSERT INTO oath_users(id,email,name,salt,password_hash) VALUES($id,$key,$display,$salt,$hash) ON CONFLICT(email) DO NOTHING")?
+        if n == 0 { fail .EmailTaken }
+        let user = User { id: id.clone(), email: key.clone(), name: display.clone() }
+        provide { sql.InTx(tx.id()) } {
+            issue(user, token, hash)?
+        }
+    }) catch {
+        Error.EmailTaken => { fail .EmailTaken }
+        _ => { fail .Unavailable }
+    }
+}
+
+@derive(sql.Row)
+priv struct Credential {
+    pub id: str,
+    pub name: str,
+    pub salt: str,
+    pub password_hash: str,
+}
+
+priv fn verify(key: str, password: str) -> Credential needs { sql.Db } fails { Error } {
+    if password.len() > 1024 { fail .InvalidCredentials }
+    let .Ok(found) = try sql"SELECT id,name,salt,password_hash FROM oath_users WHERE email=$key".query_opt<Credential>() else { fail .Unavailable }
+    let .Some(row) = found else {
+        // Spend the same password-hashing work for unknown accounts.
+        let _ = hash_password(password, "00000000000000000000000000000000")?
+        fail .InvalidCredentials
+    }
+    // Social-only users have no password credential.
+    if row.password_hash.is_empty() {
+        let _ = hash_password(password, "00000000000000000000000000000000")?
+        fail .InvalidCredentials
+    }
+    let hash = hash_password(password, row.salt)?
+    if !std.crypto.ct_eq(hash, row.password_hash) { fail .InvalidCredentials }
+    row
+}
+
+pub fn sign_in(email: str, password: str) -> Login
+    needs { sql.Db, std.sys.Random, std.sys.Clock }
+    fails { Error } {
+    let .Ok(key) = try email_key(email) else { fail .InvalidCredentials }
+    let row = verify(key, password)?
+    let user = User { id: row.id.clone(), email: key, name: row.name.clone() }
+    issue(user, random_hex(32)?, row.password_hash)?
+}
+
+/// Replace all sessions with one fresh login, atomically with the password update.
+pub fn change_password(token: str, current: str, replacement: str) -> Login
+    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
+    let .Ok(found) = try get_session(token) else { fail .Unavailable }
+    let .Some(session) = found else { fail .InvalidSession }
+    validate_password(replacement)?
+    let row = verify(session.user.email, current)?
+    let salt = random_hex(16)?
+    let hash = hash_password(replacement, salt)?
+    let fresh = random_hex(32)?
+    let key = digest(token)
+    sql.tx_write(|mut tx: sql.Tx| -> Login {
+        // Recheck both credentials under the write lock after the expensive hashes.
+        let time = now()
+        let n = tx.exec(sql"UPDATE oath_users SET salt=$salt,password_hash=$hash WHERE id=${row.id} AND password_hash=${row.password_hash} AND id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
+        if n != 1 { fail .InvalidSession }
+        let _ = tx.exec(sql"DELETE FROM oath_sessions WHERE user_id=${row.id}")?
+        provide { sql.InTx(tx.id()) } {
+            issue(session.user, fresh, hash)?
+        }
+    }) catch {
+        Error.InvalidSession => { fail .InvalidSession }
+        _ => { fail .Unavailable }
+    }
+}

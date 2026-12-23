@@ -1,0 +1,85 @@
+namespace oath
+
+priv const ORIGIN: str = "https://app.example.org"
+
+priv fn request(method: str, path: str, headers: str, body: str) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock } {
+    let .Ok(req) = try wire_request(method, path, headers, body) else { assert false; return http.Response.empty(500) }
+    handle(req, ORIGIN)
+}
+
+priv fn wire_request(method: str, path: str, headers: str, body: str) -> http.Request fails { std.Malformed } {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("$method /api/auth/$path HTTP/1.1\r\nHost: app.example.org\r\n$headers")
+    bytes.push_str("Content-Length: ${body.len()}\r\n\r\n$body")
+    let scan: u64 = 0
+    let .Whole { req } = http.next_request(bytes.view_of(), mut scan, 65536) else {
+        fail std.Malformed { at: scan }
+    }
+    http.Request.from_wire(req, move bytes)
+}
+
+test "cookie authenticates a request and is invalid after sign-out" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\n"
+        let body = r#"{"name":"Ada","email":"ada@example.org","password":"correct horse"}"#
+        let response = request("POST", "sign-up/email", headers, body)
+        assert response.status == 200
+        let set = response.header("Set-Cookie") ?? ""
+        assert set.starts_with("__Host-oath=")
+        assert set.contains("Secure")
+        assert set.contains("HttpOnly")
+        assert set.contains("SameSite=Lax")
+        assert set.contains("Path=/")
+        let pair = set.split(";")[0].clone()
+        let auth = "Cookie: other=1; $pair\r\n"
+        let current = request("GET", "get-session", auth, "")
+        assert current.status == 200
+        assert (current.header("Cache-Control") ?? "") == "no-store"
+        let json = std.text.from_utf8_slice(current.body.as_bytes())?
+        assert json.contains("ada@example.org")
+        assert !json.contains("password")
+        assert !json.contains(pair.split("=")[1])
+        let logout = request("POST", "sign-out", "$headers$auth", "")
+        assert logout.status == 204
+        assert (logout.header("Set-Cookie") ?? "").contains("Max-Age=0")
+        let after = request("GET", "get-session", auth, "")
+        assert std.text.from_utf8_slice(after.body.as_bytes())? == "null"
+        let credentials = r#"{"email":"ada@example.org","password":"correct horse"}"#
+        let again = request("POST", "sign-in/email", headers, credentials)
+        assert again.status == 200
+        assert (again.header("Set-Cookie") ?? "") != set
+    }
+}
+
+test "HTTP rejects wrong methods, origins and malformed requests" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let origin = "Origin: $ORIGIN\r\n"
+        let json = "Content-Type: application/json\r\n"
+        assert request("GET", "sign-out", "", "").status == 405
+        assert request("POST", "sign-out", "", "").status == 403
+        assert request("POST", "sign-in/email", "Origin: $ORIGIN.evil\r\n$json", "{}").status == 403
+        assert request("POST", "sign-in/email", origin, "").status == 415
+        assert request("POST", "sign-in/email", "$origin$json", "{").status == 400
+        assert request("POST", "revoke-sessions", origin, "").status == 401
+        assert request("GET", "unknown", "", "").status == 404
+    }
+}
+
+test "HTTP password changes replace the cookie and revoke the old one" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\nCookie: __Host-oath=${login.token}\r\n"
+        let body = r#"{"currentPassword":"correct horse","newPassword":"new password"}"#
+        let changed = request("POST", "change-password", headers, body)
+        assert changed.status == 200
+        assert get_session(login.token)?.is_none()
+        let set = changed.header("Set-Cookie") ?? ""
+        let auth = "Origin: $ORIGIN\r\nCookie: ${set.split(";")[0]}\r\n"
+        assert request("POST", "revoke-sessions", auth, "").status == 204
+        assert request("POST", "revoke-sessions", auth, "").status == 401
+    }
+}

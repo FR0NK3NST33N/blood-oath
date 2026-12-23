@@ -1,0 +1,104 @@
+namespace oath
+
+test "registration signs in and normalizes the email" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        install()?
+        let login = sign_up(" Ada ", " ADA@example.org ", "correct horse")?
+        let .Some(session) = get_session(login.token)? else { assert false; return }
+        assert session.user.name == "Ada"
+        assert session.user.email == "ada@example.org"
+        assert session.user.id == login.session.user.id
+        assert login.token.len() == 64
+        assert !std.json.encode(session).contains(login.token)
+    }
+}
+
+test "duplicate registration cannot replace the credentials" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let first = sign_up("Ada", "ada@example.org", "correct horse")?
+        let duplicate = try sign_up("Eve", "ADA@example.org", "other password")
+        assert duplicate is .Err(Error.EmailTaken)
+        assert (try sign_in("ada@example.org", "other password")) is .Err(Error.InvalidCredentials)
+        assert (try sign_in("other@example.org", "correct horse")) is .Err(Error.InvalidCredentials)
+        let second = sign_in("Ada@example.org", "correct horse")?
+        assert second.session.user.id == first.session.user.id
+        assert second.token != first.token
+        sign_out(first.token)?
+        sign_out(first.token)?
+        assert get_session(first.token)?.is_none()
+        assert get_session(second.token)?.is_some()
+    }
+}
+
+test "invalid input fails before creating an account" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        for email in ["", "@a.com", "a@b", "a@-b.net", "a@@b.net", "a b@c.net", "ö@example.org"] {
+            assert (try sign_up("Ada", email, "correct horse")) is .Err(Error.InvalidEmail)
+        }
+        assert (try sign_up(" ", "a@b.co", "correct horse")) is .Err(Error.InvalidName)
+        assert (try sign_up("Ada", "a@b.co", "short")) is .Err(Error.InvalidPassword)
+    }
+}
+
+test "sessions expire at the deadline independently of cleanup" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        std.sys.Clock.Test.advance(std.time.seconds(604799))
+        assert get_session(login.token)?.is_some()
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert get_session(login.token)?.is_none()
+        assert (try revoke_sessions(login.token)) is .Err(Error.InvalidSession)
+        assert purge_expired()? == 1
+        assert purge_expired()? == 0
+    }
+}
+
+test "revoking all sessions is scoped to the authenticated user" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let b = sign_in("ada@example.org", "correct horse")?
+        let c = sign_up("Grace", "grace@example.org", "correct horse")?
+        revoke_sessions(a.token)?
+        assert get_session(a.token)?.is_none()
+        assert get_session(b.token)?.is_none()
+        assert get_session(c.token)?.is_some()
+    }
+}
+
+test "password change requires the current password and rotates every session" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let b = sign_in("ada@example.org", "correct horse")?
+        assert (try change_password(a.token, "incorrect", "new password")) is .Err(Error.InvalidCredentials)
+        assert get_session(a.token)?.is_some()
+        let replacement = change_password(a.token, "correct horse", "new password")?
+        assert get_session(a.token)?.is_none()
+        assert get_session(b.token)?.is_none()
+        assert get_session(replacement.token)?.is_some()
+        assert (try sign_in("ada@example.org", "correct horse")) is .Err(Error.InvalidCredentials)
+        let fresh = sign_in("ada@example.org", "new password")?
+        assert fresh.session.user.id == a.session.user.id
+    }
+}
+
+test "sessions survive reopening a file database" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("oath")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(std.r#test.TempDir.path(dir), "oath.db")
+        let login = provide { sql.sqlite.Open(path, .{}) } {
+            install()?
+            sign_up("Grace", "grace@example.org", "correct horse")?
+        }
+        provide { sql.sqlite.Open(path, .{}) } {
+            let .Some(session) = get_session(login.token)? else { assert false; return }
+            assert session.user.id == login.session.user.id
+        }
+    }
+}

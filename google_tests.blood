@@ -1,0 +1,67 @@
+namespace oath
+
+priv fn google_app() -> GoogleConfig {
+    GoogleConfig { client_id: "app.example", client_secret: "server&only" }
+}
+
+test "Google exchanges the code with PKCE and uses the verified UserInfo subject" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), Google(google_app()) } {
+        install()?
+        http.ClientStubCtrl.on_post("/token", 200, r#"{"access_token":"temp-token","id_token":"ignored"}"#)
+        http.ClientStubCtrl.on_get("/v1/userinfo", 200, r#"{"sub":"abc","email":"Ada@example.org","email_verified":true,"name":"Ada Lovelace"}"#)
+        let start = begin_social(ORIGIN)?
+        assert start.url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?")
+        let query = start.url.split("?")[1].clone()
+        assert std.url.query_param(query, "scope")? == "openid email profile"
+        assert std.url.query_param(query, "response_type")? == "code"
+        assert std.url.query_param(query, "redirect_uri")? == "$ORIGIN/api/auth/callback/google"
+        assert !start.url.contains("server")
+        let login = complete_social(ORIGIN, callback_for(start))?
+        assert login.session.user.name == "Ada Lovelace"
+        assert login.session.user.email == "ada@example.org"
+        assert get_session(login.token)?.is_some()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2
+        assert sent[0].url == "https://oauth2.googleapis.com/token"
+        assert sent[1].url == "https://openidconnect.googleapis.com/v1/userinfo"
+        assert (sent[1].headers.get("Authorization") ?? "") == "Bearer temp-token"
+        let .Bytes { data } = sent[0].body else { assert false; return }
+        let form = std.text.from_utf8_slice(data)?
+        assert std.url.query_param(form, "grant_type")? == "authorization_code"
+        assert std.url.query_param(form, "code_verifier")? == start.verifier
+        assert std.url.query_param(form, "client_secret")? == "server&only"
+        assert std.url.query_param(form, "redirect_uri")? == "$ORIGIN/api/auth/callback/google"
+    }
+}
+
+test "Google denies unverified email even when UserInfo has a subject" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), Google(google_app()) } {
+        install()?
+        http.ClientStubCtrl.on_post("/token", 200, r#"{"access_token":"temp-token"}"#)
+        http.ClientStubCtrl.on_get("/v1/userinfo", 200, r#"{"sub":"abc","email":"ada@example.org","email_verified":false}"#)
+        let start = begin_social(ORIGIN)?
+        assert (try complete_social(ORIGIN, callback_for(start))) is .Err(Error.UnverifiedEmail)
+    }
+}
+
+test "one handler selects both providers and limits HTTP origins to localhost" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        install()?
+        let providers = Providers { github: .Some(github_app()), google: .Some(google_app()) }
+        for id in ["google", "github"] {
+            let origin = "http://localhost:4317"
+            let headers = "Origin: $origin\r\nContent-Type: application/json\r\n"
+            let req = wire_request("POST", "sign-in/social", headers, "{\"provider\":\"$id\"}")?
+            let response = handle_with_providers(req, origin, providers)
+            assert response.status == 200
+            let result = std.json.decode<Redirect>(std.text.from_utf8_slice(response.body.as_bytes())?)?
+            assert std.url.query_param(result.url.split("?")[1], "redirect_uri")? == "$origin/api/auth/callback/$id"
+            assert handle_with_providers(req, origin, Providers {}).status == 400
+        }
+        provide { Google(google_app()) } {
+            for origin in ["http://example.org", "http://localhost.evil.org:4317", "http://localhost:4317@evil.org"] {
+                assert (try begin_social(origin)) is .Err(Error.ProviderRejected)
+            }
+        }
+    }
+}

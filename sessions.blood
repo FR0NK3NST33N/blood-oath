@@ -1,0 +1,58 @@
+namespace oath
+
+pub const SESSION_SECONDS: i64 = 604800
+
+priv fn now() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000_000
+}
+
+priv fn digest(token: str) -> str {
+    std.enc.hex_str(std.crypto.sha256(token))
+}
+
+priv fn issue(user: User, token: str, hash: str) -> Login needs { sql.Db, std.sys.Clock } fails { Error } {
+    let expires_at = now() + SESSION_SECONDS
+    let key = digest(token)
+    // A concurrent password change must not leave an old-password login alive.
+    let .Ok(n) = try sql"INSERT INTO oath_sessions(digest,user_id,expires_at) SELECT $key,id,$expires_at FROM oath_users WHERE id=${user.id} AND password_hash=$hash".exec() else { fail .Unavailable }
+    if n != 1 { fail .InvalidCredentials }
+    Login { token: token.clone(), session: Session { user: user.clone(), expires_at } }
+}
+
+@derive(sql.Row)
+priv struct SessionRow {
+    pub id: str,
+    pub name: str,
+    pub email: str,
+    pub expires_at: i64,
+}
+
+pub fn get_session(token: str) -> Option<Session> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if token.len() != 64 || !std.enc.is_lower_hex(token) { return .None }
+    let key = digest(token)
+    let time = now()
+    let found = sql"SELECT u.id,u.name,u.email,s.expires_at FROM oath_sessions s JOIN oath_users u ON u.id=s.user_id WHERE s.digest=$key AND s.expires_at>$time".query_opt<SessionRow>()?
+    let .Some(row) = found else { return .None }
+    let user = User { id: row.id.clone(), name: row.name.clone(), email: row.email.clone() }
+    .Some(Session { user, expires_at: row.expires_at })
+}
+
+pub fn sign_out(token: str) needs { sql.Db } fails { sql.Error } {
+    if token.len() != 64 { return }
+    let key = digest(token)
+    let _ = sql"DELETE FROM oath_sessions WHERE digest=$key".exec()?
+}
+
+pub fn revoke_sessions(token: str) needs { sql.Db, std.sys.Clock } fails { Error } {
+    if token.len() != 64 { fail .InvalidSession }
+    let key = digest(token)
+    let time = now()
+    let .Ok(n) = try sql"DELETE FROM oath_sessions WHERE user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)".exec() else { fail .Unavailable }
+    if n == 0 { fail .InvalidSession }
+}
+
+pub fn purge_expired() -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let time = now()
+    let _ = sql"DELETE FROM oath_pending WHERE expires_at<=$time".exec()?
+    sql"DELETE FROM oath_sessions WHERE expires_at<=$time".exec()?
+}

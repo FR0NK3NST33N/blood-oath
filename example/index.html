@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blood Oath · Local sign-in</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#291f24;--wine:#94213b;--line:#e4dcda}
+body{margin:0;background:#f6f3ef;color:var(--ink);font:15px/1.5 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:32px}
+main{display:grid;grid-template-columns:44% 56%;width:min(940px,100%);background:#fff;border-radius:24px;overflow:hidden;box-shadow:0 18px 65px #48212512;border:1px solid #48212512}
+aside{background:radial-gradient(ellipse at 80% 60%,#972741,transparent 65%),linear-gradient(145deg,#2e0c1a,#611326);color:#fff6ed;padding:38px;display:flex;flex-direction:column;justify-content:space-between;position:relative;isolation:isolate;overflow:hidden}
+.brand{display:flex;gap:11px;align-items:center;font-size:21px;letter-spacing:-.7px;font-weight:650}
+.art{position:absolute;width:128%;height:100%;left:-14%;top:0;z-index:-1}
+.mode{display:flex;align-items:center;gap:9px;font:12px ui-monospace,monospace;color:#ffdfdf}
+.mode:before{content:"";width:7px;height:7px;border-radius:50%;background:#ffa2a8;box-shadow:0 0 0 4px #ffffff12}
+section{padding:50px clamp(28px,6vw,76px);min-height:590px;display:flex;flex-direction:column;justify-content:center}
+h1{font:normal 40px/1.1 Georgia,serif;letter-spacing:-1.6px;margin:0 0 10px}
+p{margin:0 0 24px;color:#756972;font-size:14px}
+button,input{font:inherit;border:1px solid var(--line);border-radius:10px;width:100%;padding:11px 14px;color:inherit;background:white}
+button{font-weight:550;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:10px;font-size:14px;min-height:46px}
+button:hover{background:#faf6f5;border-color:#c6aeaf}
+button:disabled{opacity:.48;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid #bf698255;outline-offset:2px}
+.row{display:flex;gap:12px}
+label{display:block;font-size:13px;font-weight:550;margin:0 0 16px}
+input{margin-top:6px;font-size:16px;font-weight:400}
+.primary{background:var(--wine);border-color:var(--wine);color:white;margin-top:22px}
+.primary:hover{background:#78142d}
+.divider{display:flex;gap:14px;align-items:center;color:#86787e;font-size:12px;margin:21px 0}
+.divider:before,.divider:after{content:"";flex:1;height:1px;background:var(--line)}
+.link{border:0;background:none;color:var(--wine);padding:0;display:inline;width:auto;min-height:0}
+.link:hover{text-decoration:underline;background:none}
+footer{text-align:center;color:#756972;font-size:14px;margin-top:22px}
+#message{color:#9e1b38;margin:14px 0 0;overflow-wrap:anywhere}
+#message:empty{display:none}
+dl{border:1px solid var(--line);border-radius:12px;padding:18px;margin:0 0 22px}
+dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:last-child{margin:2px 0 0}
+[hidden]{display:none!important}
+@media(max-width:720px){body{padding:14px}main{grid-template-columns:1fr;max-width:480px}aside{padding:22px;flex-direction:row;align-items:center}.brand{font-size:17px}.mode{font-size:10px}.art{display:none}section{padding:32px 24px;min-height:0}h1{font-size:34px}}
+</style>
+</head>
+<body>
+<main>
+<aside>
+<div class="brand"><svg width="22" height="28" viewBox="0 0 22 28" fill="currentColor" aria-hidden="true"><path d="M11 0C9 7 1 13 1 18a10 10 0 0 0 20 0C21 13 13 7 11 0M5 17q2 5 7 7Q4 24 5 17" fill-rule="evenodd"/></svg>Blood Oath</div>
+<svg class="art" viewBox="0 0 450 580" aria-hidden="true">
+<defs><linearGradient id="shine" x2="1" y2="1"><stop stop-color="#ffd8b0"/><stop offset=".55" stop-color="#ff7389"/><stop offset="1" stop-color="#f99575"/></linearGradient></defs>
+<g id="lines" stroke="url(#shine)" fill="none" stroke-width="1.15"></g></svg>
+<div class="mode" id="mode">Connecting…</div>
+</aside>
+<section>
+<div id="guest" hidden>
+<h1 id="heading">Welcome back</h1>
+<p id="hint">Sign in to your local account.</p>
+<div class="row">
+<button id="google" disabled><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#ea4335" d="M12 5.4c1.6 0 3 .6 4.1 1.6l3.2-3.1A11 11 0 0 0 2.2 7l3.7 2.9A6.5 6.5 0 0 1 12 5.4"/><path fill="#fbbc05" d="M5.9 9.9 2.2 7a11 11 0 0 0 0 10l3.7-2.9a6.5 6.5 0 0 1 0-4.2"/><path fill="#34a853" d="M5.9 14.1 2.2 17a11 11 0 0 0 17.1 3.5l-3.6-2.8a6.5 6.5 0 0 1-9.8-3.6"/><path fill="#4285f4" d="M22.6 12.2q0-1.1-.2-2.2H12v4.3h6a5.2 5.2 0 0 1-2.3 3.4l3.6 2.8c2.1-2 3.3-4.8 3.3-8.3"/></svg>Google</button>
+<button id="github" disabled><svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .7a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.2.8-.6v-2.2c-3.2.7-3.9-1.4-3.9-1.4-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0C17.2 4.9 18 5.2 18 5.2c.7 1.6.3 2.8.2 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .4.2.7.8.6A11.5 11.5 0 0 0 12 .7"/></svg>GitHub</button>
+</div>
+<div class="divider">or use email</div>
+<form id="auth">
+<label id="nameField" hidden>Name<input id="name" autocomplete="name"></label>
+<label>Email<input id="email" type="email" required autocomplete="email" placeholder="you@example.com"></label>
+<label>Password<input id="password" type="password" autocomplete="current-password" required minlength="8" placeholder="At least 8 characters"></label>
+<button class="primary" id="submit">Sign in</button>
+</form>
+<footer><span id="question">New here?</span> <button class="link" id="toggle">Create account</button></footer>
+</div>
+<div id="member" hidden>
+<h1>Signed in</h1><p>Your local session is active.</p>
+<dl><dt>Name</dt><dd id="display"></dd><dt>Email</dt><dd id="address"></dd><dt>User ID</dt><dd id="uid"></dd><dt>Session expires</dt><dd id="expiry"></dd></dl>
+<button class="primary" id="logout">Sign out</button>
+<footer><button class="link" id="revoke">Sign out on all devices</button></footer>
+</div>
+<p id="message" role="alert"></p>
+</section>
+</main>
+<script>
+const el = id => document.getElementById(id)
+for (let i=0;i<42;i++) {
+  const path = document.createElementNS('http://www.w3.org/2000/svg','path')
+  path.setAttribute('d','M0 -170 C-22 -93 -120 -20 -120 57 A120 120 0 0 0 120 57 C120 -20 22 -93 0 -170Z')
+  path.setAttribute('transform','translate(225 284) rotate('+(i-15)*1.35+') scale('+(0.14+i*0.036)+')')
+  path.setAttribute('opacity',1-i/50)
+  el('lines').append(path)
+}
+let settings, signup=false
+async function api(path, data) {
+  const options = data ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)} : {}
+  const response=await fetch('/api/auth/'+path,options)
+  if(!response.ok) {
+    const messages={400:'Check your name, email and password.',401:'Incorrect email or password.',409:'This email is already registered. Try signing in.'}
+    throw new Error(messages[response.status] || 'Request failed ('+response.status+'). Please try again.')
+  }
+  return response.status===204 ? null : response.json()
+}
+async function run(action) {
+  el('message').textContent=''
+  try { await action() } catch(e) { el('message').textContent=e.message }
+}
+function show(session) {
+  el('guest').hidden=!!session
+  el('member').hidden=!session
+  el('password').value=''
+  if(session) {
+    el('display').textContent=session.user.name
+    el('address').textContent=session.user.email
+    el('uid').textContent=session.user.id
+    el('expiry').textContent=new Date(session.expires_at*1000).toLocaleString()
+  }
+}
+el('toggle').onclick=()=>{
+  signup=!signup
+  el('heading').textContent=signup?'Create account':'Welcome back'
+  el('submit').textContent=signup?'Create account':'Sign in'
+  el('question').textContent=signup?'Already registered?':'New here?'
+  el('toggle').textContent=signup?'Sign in':'Create account'
+  el('nameField').hidden=!signup
+  el('name').required=signup
+  el('password').autocomplete=signup?'new-password':'current-password'
+  el('message').textContent=''
+}
+el('auth').onsubmit=event=>{
+  event.preventDefault()
+  run(async()=>{
+    const data={email:el('email').value,password:el('password').value}
+    if(signup) data.name=el('name').value
+    await api(signup?'sign-up/email':'sign-in/email',data)
+    const session=await api('get-session')
+    if(!session) throw new Error('Session cookie unavailable. Open http://localhost:4317 in Chrome.')
+    show(session)
+  })
+}
+for (const provider of ['google','github']) {
+  el(provider).onclick=()=>run(async()=>{
+    const {url}=await api('sign-in/social',{provider})
+    if(!settings.simulated) return location.assign(url)
+    const state=new URL(url).searchParams.get('state')
+    location.assign('/api/auth/callback/'+provider+'?code=demo&state='+encodeURIComponent(state))
+  })
+}
+for(const [id,path] of [['logout','sign-out'],['revoke','revoke-sessions']]) {
+  el(id).onclick=()=>run(async()=>{await api(path,{});location.replace('/')})
+}
+run(async()=>{
+  settings=await (await fetch('/settings')).json()
+  el('mode').textContent=settings.simulated?'Simulation':'Live OAuth'
+  el('hint').textContent=settings.simulated?'Try a simulated provider or use a test email.':
+    settings.github && settings.google?'Choose a provider or use email.':'Set OAuth credentials to enable unavailable providers.'
+  for(const id of ['google','github']) el(id).disabled=!settings[id]
+  show(await api('get-session'))
+  const error=new URLSearchParams(location.search).get('error')
+  if(error) {
+    history.replaceState(null,'','/')
+    const messages={400:'Sign-in expired or the browser cookie was missing. Start again.',401:'Provider sign-in was declined or your email could not be verified.',409:'That email already has an account. Use the original sign-in method.',503:'The provider is unavailable. Try again later.'}
+    el('message').textContent=messages[error] || 'Sign-in failed. Please try again.'
+  }
+})
+</script>
+</body>
+</html>

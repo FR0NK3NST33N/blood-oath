@@ -2,4 +2,153 @@
 
 # blood-oath
 
-Created in [T3 Code](https://t3.codes).
+A [Better Auth](https://better-auth.com/docs/authentication/email-password)-inspired authentication library with email/password, Google and GitHub OAuth for Blood. Call the `oath` API directly or mount its JSON handler under `/api/auth`. This first release has its own response format and does not implement the Better Auth client protocol.
+
+> **Experimental.** [Blood](https://github.com/anomalyco/blood) is pre-alpha. Its cryptography and TLS are unaudited. Use test accounts and keep this out of production.
+
+## Run locally
+
+From this checkout, with mise and the [Blood platform prerequisites](https://github.com/anomalyco/blood#get-started) installed, run
+
+```sh
+mise trust
+mise install
+mise exec -- blood pkg fetch
+mise run verify
+```
+
+The project pins Blood 0.0.20 through mise's GitHub backend. On this Mac, mise 2026.5.15 failed GitHub attestation verification with a TSA timestamp error. Mise 2026.12.16 verified the release successfully. Upgrade mise if you see that error.
+
+The initial fetch records package provenance on a new machine. `mise run verify` verifies locked dependencies, checks the package, lints project files and runs optimized native tests. Use `mise run test` during development. SQLite runs in process, including a test that closes and reopens a temporary database. No database service or Docker container is required.
+
+## Try the example app
+
+Run `mise run demo` and open [http://localhost:4317](http://localhost:4317). Use the hostname `localhost` exactly. The server listens on IPv4 loopback and checks the Host header. Use a browser that supports Secure cookies on localhost, such as Chrome.
+
+- **Simulation** uses temporary SQLite and fixed test identities. Select Google or GitHub to exercise the callback, provider adapter and session cookie without leaving localhost. The page skips the provider consent screen and the HTTP client returns fixture data. Anyone using this mode can sign in as the fixtures. Restarting clears all accounts.
+- **Live OAuth** uses a separate persistent database at `example/oath.db`. Stop the demo first with Ctrl-C. Export one or both credential pairs in the server shell, then run `mise run example`. Only configured providers are enabled. Email registration, sign-in, session details and sign-out work in both modes.
+
+| Provider | Environment variables | Exact authorized callback |
+| --- | --- | --- |
+| [Google web application](https://developers.google.com/identity/protocols/oauth2/web-server) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `http://localhost:4317/api/auth/callback/google` |
+| [GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | `http://localhost:4317/api/auth/callback/github` |
+
+Keep client secrets on the server. Use test accounts. Two providers returning the same email will trigger an account conflict by design. See the [Blood server](example/main.blood) and [single-page UI](example/index.html).
+
+## Library API
+
+Provide a clock, random source and `sql.Db`. The package uses Blood's `sql` and `http` packages. SQLite is a test dependency here. Add `sql.sqlite` to your app to use the same adapter. Only SQLite has been tested.
+
+```blood
+provide { std.sys.Host, sql.sqlite.Open("accounts.db", .{}) } {
+    oath.install()?
+    let login = oath.sign_up("Ada", "ada@example.org", "example passphrase")?
+    if oath.get_session(login.token)? is .Some(session) {
+        std.sys.Stdio.write_out("Hello, ${session.user.name}\n")?
+    }
+    oath.sign_out(login.token)?
+}
+```
+
+Run `install()` at startup. It creates missing tables and indexes. Keep the database layer open while serving requests.
+
+- `sign_up(name, email, password)` and `sign_in(email, password)` return a `Login`. Treat `login.token` as a secret. Only `login.session` is intended for JSON.
+- `get_session(token)` returns an optional session with a user and an absolute `expires_at` in Unix seconds. A missing, expired or revoked session returns `.None`.
+- `change_password(token, current, replacement)` checks the current password, revokes every existing session and returns a fresh login in one transaction after hashing.
+- `sign_out(token)` is idempotent. `revoke_sessions(token)` requires an active session and signs that user out everywhere.
+- Call `purge_expired()` periodically to reclaim storage. It also removes expired OAuth attempts and returns the number of deleted sessions. Expiry is enforced even when cleanup has never run.
+
+See [auth_tests.blood](auth_tests.blood) for complete examples including error handling.
+
+## HTTP
+
+Pass the incoming `http.Request` to `oath.handle(req, "https://app.example.org")` with the same services in scope. Configure a canonical HTTPS origin without a trailing slash. HTTP is allowed only for localhost development. Never derive it from request headers. Every POST requires an exact matching Origin. Send JSON with `Content-Type: application/json` for requests with credentials. The handler accepts up to 8 KiB of JSON. Limit request sizes before buffering in the server too.
+
+| Method and path under `/api/auth` | JSON fields | Success |
+| --- | --- | --- |
+| POST `/sign-up/email` | `name`, `email`, `password` | 200, session and cookie |
+| POST `/sign-in/email` | `email`, `password` | 200, session and cookie |
+| GET `/get-session` | — | 200, session or `null` |
+| POST `/change-password` | `currentPassword`, `newPassword` | 200, session and replacement cookie |
+| POST `/sign-out` | — | 204, clears cookie |
+| POST `/revoke-sessions` | — | 204, clears cookie |
+
+The `__Host-oath` cookie uses Secure, HttpOnly, SameSite=Lax and Path=/. Responses use `Cache-Control: no-store`. Invalid credentials return 401. Duplicate registration returns 409, which reveals whether an email is registered. See [http_tests.blood](http_tests.blood) for wire-format examples.
+
+## Social sign-in
+
+Use `oath.handle_with_providers(req, origin, providers)` to mount both built-in adapters alongside the email routes. Each configuration is optional. The request body selects `google` or `github` and the callback path selects the same adapter.
+
+```blood
+let providers = oath.Providers {
+    google: .Some(oath.GoogleConfig { client_id: google_id, client_secret: google_secret }),
+    github: .Some(oath.GitHubConfig { client_id: github_id, client_secret: github_secret }),
+}
+oath.handle_with_providers(req, "https://app.example.org", providers)
+```
+
+### Google
+
+The [Google adapter](google.blood) requests `openid email profile` using the authorization code flow and PKCE. It queries [Google UserInfo](https://developers.google.com/identity/openid-connect/openid-connect) with the resulting access token, requires `email_verified` and uses the stable `sub` identifier. It ignores the ID token. Register the callback path `/api/auth/callback/google` and start with `{"provider":"google"}`.
+
+### GitHub
+
+Register a [GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) with the exact callback URL `https://app.example.org/api/auth/callback/github`, replacing the origin with yours. Run `oath.install()` again for an existing database. It adds the account and pending authorization tables.
+
+Use the following handler in the application with a live HTTP client, a clock, secure randomness and a database. Load the client ID and secret from server-side configuration. Use a plain client without redirect, retry or default authorization middleware for the exchange.
+
+```blood
+priv fn auth_route(req: http.Request, config: oath.GitHubConfig) -> http.Response
+    needs { sql.Db, std.sys.Clock, std.sys.Random, http.Client } {
+    provide { oath.GitHub(config) } {
+        oath.handle_with_social(req, "https://app.example.org")
+    }
+}
+```
+
+The social handler also serves the email and session routes. To start from the same origin, send a JSON POST and navigate to the returned URL.
+
+```js
+const response = await fetch("/api/auth/sign-in/social", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ provider: "github" }),
+})
+if (!response.ok) throw new Error("Unable to start GitHub sign-in")
+const { url } = await response.json()
+window.location.assign(url)
+```
+
+The browser carries the PKCE verifier in a ten-minute `__Host-oath-oauth` HttpOnly cookie. Starting a second sign-in replaces that cookie. The GET callback binds the state to the verifier and the configured callback URL. It consumes the pending row before exchanging the code. A failed exchange requires starting again. The successful response sets the normal session cookie, clears the verifier cookie and redirects to `/` with 303. Preserve both Set-Cookie headers. Avoid recording callback queries, cookies or provider request bodies in logs.
+
+The GitHub adapter requests `read:user` and `user:email`. It requires a [verified primary email](https://docs.github.com/en/rest/users/emails) and identifies returning users by provider ID and stable numeric GitHub ID. Provider tokens are never persisted. A different identity with the same email gets 409. Social-only accounts cannot use password login. Provider profile changes do not overwrite local account details.
+
+### Other providers
+
+The [Provider service](oauth.blood) borrows the provider boundary from [Goth](https://github.com/markbates/goth/blob/master/provider.go). Implement a Blood layer with a stable `id`, an `authorize` URL builder using the supplied state and S256 challenge, and `fetch_user` to redeem the code using the verifier and return a verified identity. The layer owns its credentials and outbound requests. Bind one provider per handler scope. [GitHub](github.blood) and [Google](google.blood) are the bundled adapters. [ExampleProvider](oauth_tests.blood) shows a second layer used only in tests.
+
+For a custom transport, call `oath.begin_social(origin)`, keep the verifier bound to the initiating browser and navigate to the returned URL. Pass the returned state, browser verifier and authorization code to `oath.complete_social(origin, oath.Callback { state, verifier, code })`. It returns the same `Login` as password sign-in.
+
+## Verification
+
+The mise tasks wrap these Blood commands. Run them inside a mise-enabled shell or prefix each with `mise exec --`.
+
+```sh
+blood pkg fetch --frozen
+blood check
+blood lint *.blood example/*.blood
+blood test --engine native
+blood test --engine native --release
+blood test --engine native replay_tests.blood
+```
+
+The workspace contains the library and an executable example. The underlying example command is `blood run demo.main` from the root. Set `OATH_DEMO=1` for simulation.
+
+`mise run model` runs the [OAuth replay model](replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). It explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The model assumes a single atomic conditional delete. It does not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
+
+## Defaults and limits
+
+- Email addresses use a restricted ASCII format. The whole address is trimmed and lowercased. Names are trimmed and limited to 128 bytes. Passwords are preserved exactly and must be 8–1024 UTF-8 bytes.
+- Password hashes use Argon2id with a random 16-byte salt encoded as hex and a 32-byte output. The parameters follow the [OWASP baseline](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) of 19 MiB, two passes and one lane. The schema assumes these parameters. Changing them requires a migration.
+- Sessions use 32 random bytes, store only a SHA-256 digest of the token, and expire after seven days without sliding renewal.
+- The application must provide HTTPS, abuse controls and rate limits. Email ownership verification, password recovery, explicit account linking, MFA and plugins are outside this release.

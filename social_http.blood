@@ -1,0 +1,128 @@
+namespace oath
+
+priv const FLOW_COOKIE: str = "__Host-oath-oauth"
+
+@derive(std.Json)
+priv struct SocialRequest { pub provider: str }
+
+@derive(std.Json)
+priv struct Redirect { pub url: str, pub redirect: bool }
+
+priv fn flow_cookie(verifier: str, ttl: i64) -> str {
+    "$FLOW_COOKIE=$verifier; Path=/; Max-Age=$ttl; HttpOnly; Secure; SameSite=Lax"
+}
+
+priv fn social_headers(move response: http.Response) -> http.Response {
+    response.with_header("Cache-Control", "no-store").with_header("Referrer-Policy", "no-referrer")
+}
+
+priv fn requested_provider(req: http.Request, origin: str) -> Result<str, http.Response> {
+    if req.method() != .Post { return .Err(http.Response.wrong_method_json("POST")) }
+    if (req.header("Origin") ?? "") != origin { return .Err(http.Response.status_json(403)) }
+    if req.body_bytes().len() > 8192 { return .Err(http.Response.status_json(413)) }
+    let media = (req.header("Content-Type") ?? "").split(";")
+    if std.text.ascii_lower_str(media[0].trim()) != "application/json" { return .Err(http.Response.status_json(415)) }
+    let .Ok(data) = try req.json<SocialRequest>() else { return .Err(http.Response.status_json(400)) }
+    .Ok(data.provider.clone())
+}
+
+/// Mount in place of handle when a Provider layer is in scope.
+pub fn handle_with_social(req: http.Request, origin: str) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock, Provider } {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if path == "/api/auth/sign-in/social" {
+        let response = match requested_provider(req, origin) {
+            .Ok(id) => social_start(origin, id)
+            .Err(reply) => reply
+        }
+        return social_headers(move response)
+    }
+    if path == "/api/auth/callback/${Provider.id()}" {
+        return social_headers(social_callback(req, origin))
+    }
+    handle(req, origin)
+}
+
+priv fn social_start(origin: str, id: str) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock, Provider } {
+    if id != Provider.id() { return http.Response.status_json(400) }
+    let .Ok(flow) = try begin_social(origin) else { return http.Response.status_json(500) }
+    http.Response.json(200, Redirect { url: flow.url.clone(), redirect: true })
+        .with_header("Set-Cookie", flow_cookie(flow.verifier, FLOW_SECONDS))
+}
+
+priv fn social_callback(req: http.Request, origin: str) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock, Provider } {
+    if req.method() != .Get { return http.Response.wrong_method_json("GET") }
+    if req.query().len() > 8192 { return http.Response.status_json(400) }
+    let query = std.text.from_utf8_slice(req.query()) ?? ""
+    let verifier = http.cookie_str_opt(req.wire(), req.rx.view_of(), FLOW_COOKIE) ?? ""
+    let state = ""
+    let code = ""
+    let denied = false
+    let at: u64 = 0
+    while at < query.len() {
+        let next: Option<std.url.Param> = try std.url.next_param(query, mut at)
+        let .Some(param) = next else { return http.Response.status_json(400) }
+        if param.key == "state" {
+            if !state.is_empty() || param.value.is_empty() { return http.Response.status_json(400) }
+            state = param.value.clone()
+        } else if param.key == "code" {
+            if !code.is_empty() || param.value.is_empty() { return http.Response.status_json(400) }
+            code = param.value.clone()
+        } else if param.key == "error" {
+            denied = true
+        }
+    }
+    if denied { code = "" }
+    let reply = match (try complete_social(origin, Callback { state, verifier, code })) {
+        .Ok(login) => http.Response.empty(303).with_header("Location", "/")
+            .with_header("Set-Cookie", cookie(login.token, SESSION_SECONDS))
+        .Err(.InvalidState) => { return http.Response.status_json(400) }
+        .Err(.EmailTaken) => http.Response.error_json(409, "ACCOUNT_CONFLICT", "Use the original sign-in method")
+        .Err(.Unavailable) => http.Response.status_json(503)
+        .Err(_) => http.Response.status_json(401)
+    }
+    reply.with_added_header("Set-Cookie", flow_cookie("", 0))
+}
+
+/// Configure either or both built-in providers. Custom layers can use handle_with_social.
+pub struct Providers {
+    pub google: Option<GoogleConfig> = .None,
+    pub github: Option<GitHubConfig> = .None,
+}
+
+pub fn handle_with_providers(req: http.Request, origin: str, providers: Providers) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock, http.Client } {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let starting = path == "/api/auth/sign-in/social"
+    let id = if starting {
+        match requested_provider(req, origin) {
+            .Ok(name) => name
+            .Err(reply) => { return social_headers(move reply) }
+        }
+    } else if path == "/api/auth/callback/google" {
+        "google"
+    } else if path == "/api/auth/callback/github" {
+        "github"
+    } else {
+        return handle(req, origin)
+    }
+    if id == "google" {
+        if providers.google is .Some(config) {
+            provide { Google(config) } { return run_provider(req, origin, starting) }
+        }
+    }
+    if id == "github" {
+        if providers.github is .Some(config) {
+            provide { GitHub(config) } { return run_provider(req, origin, starting) }
+        }
+    }
+    social_headers(http.Response.error_json(400, "UNKNOWN_PROVIDER", "Provider is not configured"))
+}
+
+priv fn run_provider(req: http.Request, origin: str, starting: bool) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock, Provider } {
+    if starting { return social_headers(social_start(origin, Provider.id())) }
+    social_headers(social_callback(req, origin))
+}

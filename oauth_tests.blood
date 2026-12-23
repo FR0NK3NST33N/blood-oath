@@ -1,0 +1,172 @@
+namespace oath
+
+priv fn github_app() -> GitHubConfig {
+    GitHubConfig { client_id: "app-id", client_secret: "private&secret" }
+}
+
+priv fn github_replies() needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_post("/login/oauth/access_token", 200, r#"{"access_token":"provider-token","token_type":"bearer"}"#)
+    http.ClientStubCtrl.on_get("/user", 200, r#"{"id":77,"login":"ada","name":null}"#)
+    http.ClientStubCtrl.on_get("/user/emails", 200, r#"[{"email":"ada@example.org","primary":true,"verified":true}]"#)
+}
+
+test "GitHub returns a regular session and binds repeat login to the provider subject" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), GitHub(github_app()) } {
+        install()?
+        github_replies()
+        let start = begin_social(ORIGIN)?
+        assert start.url.starts_with("https://github.com/login/oauth/authorize?")
+        assert start.url.contains("code_challenge_method=S256")
+        assert !start.url.contains(start.verifier)
+        assert !start.url.contains("secret")
+        let login = complete_social(ORIGIN, Callback { state: start.state.clone(), verifier: start.verifier.clone(), code: "code" })?
+        assert login.session.user.email == "ada@example.org"
+        assert get_session(login.token)?.is_some()
+        let next = begin_social(ORIGIN)?
+        let again = complete_social(ORIGIN, Callback { state: next.state.clone(), verifier: next.verifier.clone(), code: "second" })?
+        assert again.session.user.id == login.session.user.id
+        assert again.token != login.token
+    }
+}
+
+test "social HTTP login requires the browser cookie and only allows a single callback" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), GitHub(github_app()) } {
+        install()?
+        github_replies()
+        let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\n"
+        let body = r#"{"provider":"github"}"#
+        let start = handle_with_social(wire_request("POST", "sign-in/social", headers, body)?, ORIGIN)
+        assert start.status == 200
+        let set = start.header("Set-Cookie") ?? ""
+        assert set.contains("HttpOnly")
+        assert set.contains("Secure")
+        let auth = "Cookie: ${set.split(";")[0]}\r\n"
+        let redirect = std.json.decode<Redirect>(std.text.from_utf8_slice(start.body.as_bytes())?)?
+        assert redirect.redirect
+        let state = std.url.query_param(redirect.url.split("?")[1], "state")?
+        let path = "callback/github?code=some%26code&state=$state"
+        assert handle_with_social(wire_request("GET", path, "", "")?, ORIGIN).status == 400
+        assert http.ClientStubCtrl.requests().is_empty()
+        let result = handle_with_social(wire_request("GET", path, auth, "")?, ORIGIN)
+        assert result.status == 303
+        assert (result.header("Location") ?? "") == "/"
+        assert result.headers.contains("__Host-oath-oauth=;")
+        let session = result.header("Set-Cookie") ?? ""
+        let cookie_header = "Cookie: ${session.split(";")[0]}\r\n"
+        let current = request("GET", "get-session", cookie_header, "")
+        assert std.text.from_utf8_slice(current.body.as_bytes())?.contains("ada@example.org")
+        assert handle_with_social(wire_request("GET", path, auth, "")?, ORIGIN).status == 400
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3
+        let .Bytes { data } = sent[0].body else { assert false; return }
+        let form = std.text.from_utf8_slice(data)?
+        assert std.url.query_param(form, "code")? == "some&code"
+        assert std.url.query_param(form, "client_secret")? == "private&secret"
+        let verifier = std.url.query_param(form, "code_verifier")?
+        assert std.url.query_param(redirect.url.split("?")[1], "code_challenge")? == std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad)
+    }
+}
+
+test "state is bound to the verifier and origin and expires after ten minutes" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), GitHub(github_app()) } {
+        install()?
+        let first = begin_social(ORIGIN)?
+        let other = begin_social(ORIGIN)?
+        assert (try complete_social(ORIGIN, Callback { state: first.state.clone(), verifier: other.verifier.clone(), code: "code" })) is .Err(Error.InvalidState)
+        assert (try complete_social("https://another.example.org", Callback { state: first.state.clone(), verifier: first.verifier.clone(), code: "code" })) is .Err(Error.InvalidState)
+        std.sys.Clock.Test.advance(std.time.seconds(600))
+        assert (try complete_social(ORIGIN, Callback { state: first.state.clone(), verifier: first.verifier.clone(), code: "code" })) is .Err(Error.InvalidState)
+        assert http.ClientStubCtrl.requests().is_empty()
+        assert purge_expired()? == 0
+    }
+}
+
+test "provider refusal consumes state and cannot issue a session on retry" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), GitHub(github_app()) } {
+        install()?
+        http.ClientStubCtrl.on_post("/login/oauth/access_token", 200, r#"{"error":"bad_verification_code"}"#)
+        let start = begin_social(ORIGIN)?
+        assert (try complete_social(ORIGIN, Callback { state: start.state.clone(), verifier: start.verifier.clone(), code: "bad" })) is .Err(Error.ProviderRejected)
+        assert (try complete_social(ORIGIN, Callback { state: start.state.clone(), verifier: start.verifier.clone(), code: "retry" })) is .Err(Error.InvalidState)
+        assert http.ClientStubCtrl.requests().len() == 1
+    }
+}
+
+test "GitHub requires the primary email itself to be verified" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), GitHub(github_app()) } {
+        install()?
+        http.ClientStubCtrl.on_post("/login/oauth/access_token", 200, r#"{"access_token":"access"}"#)
+        http.ClientStubCtrl.on_get("/user", 200, r#"{"id":77,"login":"ada"}"#)
+        http.ClientStubCtrl.on_get("/user/emails", 200, r#"[{"email":"ada@example.org","primary":true,"verified":false},{"email":"other@example.org","primary":false,"verified":true}]"#)
+        let start = begin_social(ORIGIN)?
+        assert (try complete_social(ORIGIN, Callback { state: start.state.clone(), verifier: start.verifier.clone(), code: "code" })) is .Err(Error.UnverifiedEmail)
+    }
+}
+
+test "a matching email never grants access to a password account" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), GitHub(github_app()) } {
+        install()?
+        github_replies()
+        let original = sign_up("Original", "ADA@example.org", "example password")?
+        let start = begin_social(ORIGIN)?
+        assert (try complete_social(ORIGIN, Callback { state: start.state.clone(), verifier: start.verifier.clone(), code: "code" })) is .Err(Error.EmailTaken)
+        assert get_session(original.token)?.is_some()
+    }
+}
+
+test "social HTTP validates origin provider and denial before exchange" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), GitHub(github_app()) } {
+        install()?
+        let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\n"
+        let body = r#"{"provider":"github"}"#
+        assert handle_with_social(wire_request("POST", "sign-in/social", "", body)?, ORIGIN).status == 403
+        assert handle_with_social(wire_request("POST", "sign-in/social", headers, r#"{"provider":"other"}"#)?, ORIGIN).status == 400
+        let start = begin_social(ORIGIN)?
+        let auth = "Cookie: __Host-oath-oauth=${start.verifier}\r\n"
+        let path = "callback/github?state=${start.state}"
+        assert handle_with_social(wire_request("GET", "$path&state=again&code=x", auth, "")?, ORIGIN).status == 400
+        assert handle_with_social(wire_request("GET", "$path&error=access_denied&code=x", auth, "")?, ORIGIN).status == 401
+        assert handle_with_social(wire_request("GET", "$path&code=x", auth, "")?, ORIGIN).status == 400
+        assert http.ClientStubCtrl.requests().is_empty()
+    }
+}
+
+priv layer ExampleProvider(email: str): Provider {
+    fn id() -> str { "example" }
+    fn authorize(_callback: str, state: str, challenge: str) -> str fails { Error } {
+        "https://example.org/authorize?state=$state&code_challenge=$challenge"
+    }
+    fn fetch_user(_callback: str, _code: str, _verifier: str) -> Identity fails { Error } {
+        Identity { subject: "77", email: email.clone(), verified: true, name: "Example" }
+    }
+}
+
+priv fn callback_for(flow: Authorization) -> Callback {
+    Callback { state: flow.state.clone(), verifier: flow.verifier.clone(), code: "code" }
+}
+
+test "provider IDs isolate identical subjects and email changes preserve identity" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let start = provide { ExampleProvider("first@example.org") } {
+            begin_social(ORIGIN)?
+        }
+        let github = provide { http.Client.Stub(.empty()), GitHub(github_app()) } {
+            github_replies()
+            assert (try complete_social(ORIGIN, callback_for(start))) is .Err(Error.InvalidState)
+            let flow = begin_social(ORIGIN)?
+            complete_social(ORIGIN, callback_for(flow))?
+        }
+        let first = provide { ExampleProvider("first@example.org") } {
+            complete_social(ORIGIN, callback_for(start))?
+        }
+        assert first.session.user.id != github.session.user.id
+        assert (try sign_in("first@example.org", "any password")) is .Err(Error.InvalidCredentials)
+        provide { ExampleProvider("changed@example.org") } {
+            let flow = begin_social(ORIGIN)?
+            let next = complete_social(ORIGIN, callback_for(flow))?
+            assert next.session.user.id == first.session.user.id
+            assert next.session.user.email == "first@example.org"
+        }
+    }
+}

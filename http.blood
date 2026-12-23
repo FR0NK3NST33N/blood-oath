@@ -1,0 +1,94 @@
+namespace oath
+
+priv const COOKIE: str = "__Host-oath"
+
+@derive(std.Json)
+priv struct Registration {
+    pub name: str,
+    pub email: str,
+    pub password: str,
+}
+
+@derive(std.Json)
+priv struct Credentials {
+    pub email: str,
+    pub password: str,
+}
+
+@derive(std.Json)
+priv struct PasswordChange {
+    pub currentPassword: str,
+    pub newPassword: str,
+}
+
+priv fn cookie(token: str, seconds: i64) -> str {
+    "$COOKIE=$token; Path=/; Max-Age=$seconds; HttpOnly; Secure; SameSite=Lax"
+}
+
+priv fn login_response(result: Result<Login, Error>) -> http.Response {
+    match result {
+        .Ok(login) => http.Response.json(200, login.session)
+            .with_header("Set-Cookie", cookie(login.token, SESSION_SECONDS))
+        .Err(.InvalidCredentials) => http.Response.error_json(401, "INVALID_CREDENTIALS", "Invalid email or password")
+        .Err(.InvalidSession) => http.Response.status_json(401)
+        .Err(.EmailTaken) => http.Response.error_json(409, "EMAIL_TAKEN", "Email already registered")
+        .Err(.Unavailable) => http.Response.status_json(500)
+        .Err(_) => http.Response.status_json(400)
+    }
+}
+
+/// Mount at /api/auth. Pass a fixed HTTPS or localhost origin from trusted configuration.
+pub fn handle(req: http.Request, origin: str) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock } {
+    let response = match (try dispatch(req, origin)) {
+        .Ok(reply) => reply
+        .Err(_) => http.Response.status_json(500)
+    }
+    response.with_header("Cache-Control", "no-store")
+}
+
+priv fn dispatch(req: http.Request, origin: str) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { sql.Error } {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), COOKIE) ?? ""
+    if path == "/api/auth/get-session" {
+        if req.method() != .Get { return http.Response.wrong_method_json("GET") }
+        return http.Response.json(200, get_session(token)?)
+    }
+    if path != "/api/auth/sign-up/email" && path != "/api/auth/sign-in/email" &&
+        path != "/api/auth/sign-out" && path != "/api/auth/revoke-sessions" &&
+        path != "/api/auth/change-password" {
+        return http.Response.status_json(404)
+    }
+    if req.method() != .Post { return http.Response.wrong_method_json("POST") }
+    if !valid_origin(origin) || (req.header("Origin") ?? "") != origin {
+        return http.Response.status_json(403)
+    }
+    if path == "/api/auth/sign-out" || path == "/api/auth/revoke-sessions" {
+        if path == "/api/auth/sign-out" {
+            sign_out(token)?
+        } else {
+            match (try revoke_sessions(token)) {
+                .Ok(_) => ()
+                .Err(.InvalidSession) => { return http.Response.status_json(401) }
+                .Err(_) => { return http.Response.status_json(500) }
+            }
+        }
+        return http.Response.no_content().with_header("Set-Cookie", cookie("", 0))
+    }
+    if req.body_bytes().len() > 8192 { return http.Response.status_json(413) }
+    let media = (req.header("Content-Type") ?? "").split(";")
+    if std.text.ascii_lower_str(media[0].trim()) != "application/json" {
+        return http.Response.status_json(415)
+    }
+    if path == "/api/auth/sign-up/email" {
+        let .Ok(data) = try req.json<Registration>() else { return http.Response.status_json(400) }
+        return login_response(try sign_up(data.name, data.email, data.password))
+    }
+    if path == "/api/auth/change-password" {
+        let .Ok(data) = try req.json<PasswordChange>() else { return http.Response.status_json(400) }
+        return login_response(try change_password(token, data.currentPassword, data.newPassword))
+    }
+    let .Ok(data) = try req.json<Credentials>() else { return http.Response.status_json(400) }
+    login_response(try sign_in(data.email, data.password))
+}

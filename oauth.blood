@@ -1,0 +1,121 @@
+namespace oath
+
+/// Implementations authenticate the subject and report email verification from the provider.
+pub service Provider {
+    fn id() -> str;
+    fn authorize(callback: str, state: str, challenge: str) -> str fails { Error };
+    fn fetch_user(callback: str, code: str, verifier: str) -> Identity
+        fails { Error };
+}
+
+pub struct Identity {
+    pub subject: str,
+    pub email: str,
+    pub verified: bool,
+    pub name: str,
+}
+
+/// Only url goes to browser JavaScript. Keep verifier in a secure HttpOnly cookie.
+pub struct Authorization {
+    pub url: str,
+    pub state: str,
+    pub verifier: str,
+}
+
+priv const FLOW_SECONDS: i64 = 600
+
+priv fn valid_origin(origin: str) -> bool {
+    let .Ok(url) = try std.url.parse(origin) else { return false }
+    url.origin() == origin && (origin.starts_with("https://") ||
+        origin == "http://localhost" || origin.starts_with("http://localhost:"))
+}
+
+priv fn callback_url(origin: str, id: str) -> str fails { Error } {
+    if !valid_origin(origin) || id.is_empty() { fail .ProviderRejected }
+    for b in std.bytes.of_str(id) {
+        if !std.text.is_ascii_alnum(b) && b != 45 && b != 95 { fail .ProviderRejected }
+    }
+    "$origin/api/auth/callback/$id"
+}
+
+priv fn pkce(verifier: str) -> str {
+    std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad)
+}
+
+pub fn begin_social(origin: str) -> Authorization
+    needs { sql.Db, std.sys.Clock, std.sys.Random, Provider } fails { Error } {
+    let callback = callback_url(origin, Provider.id())?
+    let state = random_hex(32)?
+    let verifier = random_hex(32)?
+    let challenge = pkce(verifier)
+    let url = Provider.authorize(callback, state, challenge)?
+    if !url.starts_with("https://") { fail .ProviderRejected }
+    let key = digest(state)
+    let expires = now() + FLOW_SECONDS
+    let .Ok(_) = try sql"INSERT INTO oath_pending(digest,challenge,callback,expires_at) VALUES($key,$challenge,$callback,$expires)".exec() else { fail .Unavailable }
+    Authorization { url, state, verifier }
+}
+
+pub struct Callback {
+    pub state: str,
+    pub verifier: str,
+    pub code: str,
+}
+
+pub fn complete_social(origin: str, input: Callback) -> Login
+    needs { sql.Db, std.sys.Clock, std.sys.Random, Provider } fails { Error } {
+    if input.state.len() != 64 || input.verifier.len() != 64 { fail .InvalidState }
+    let callback = callback_url(origin, Provider.id())?
+    let key = digest(input.state)
+    let challenge = pkce(input.verifier)
+    let time = now()
+    // Claim before network I/O. A failed exchange also consumes the attempt.
+    let .Ok(n) = try sql"DELETE FROM oath_pending WHERE digest=$key AND challenge=$challenge AND callback=$callback AND expires_at>$time".exec() else { fail .Unavailable }
+    if n != 1 { fail .InvalidState }
+    if input.code.is_empty() || input.code.len() > 4096 { fail .ProviderRejected }
+    let identity = Provider.fetch_user(callback, input.code, input.verifier)?
+    if !identity.verified { fail .UnverifiedEmail }
+    if identity.subject.is_empty() || identity.subject.len() > 255 { fail .ProviderRejected }
+    social_login(Provider.id(), identity)?
+}
+
+@derive(sql.Row)
+priv struct Account {
+    pub id: str,
+    pub email: str,
+    pub name: str,
+}
+
+priv fn social_login(provider: str, identity: Identity) -> Login
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { Error } {
+    let token = random_hex(32)?
+    let new_id = random_hex(16)?
+    sql.tx_write(|mut tx: sql.Tx| -> Login {
+        provide { sql.InTx(tx.id()) } {
+            let user = resolve_account(provider, identity, new_id)?
+            issue(user, token, "")?
+        }
+    }) catch {
+        Error.EmailTaken => { fail .EmailTaken }
+        Error.InvalidEmail => { fail .InvalidEmail }
+        Error.InvalidName => { fail .InvalidName }
+        _ => { fail .Unavailable }
+    }
+}
+
+priv fn resolve_account(provider: str, identity: Identity, id: str) -> User
+    needs { sql.Db } fails { sql.Error, Error } {
+    let subject = identity.subject.clone()
+    let found = sql"SELECT u.id,u.email,u.name FROM oath_accounts a JOIN oath_users u ON a.user_id=u.id WHERE a.provider=$provider AND a.subject=$subject".query_opt<Account>()?
+    if found is .Some(row) {
+        return User { id: row.id.clone(), email: row.email.clone(), name: row.name.clone() }
+    }
+    let email = email_key(identity.email)?
+    let name = identity.name.trim()
+    if name.is_empty() || name.len() > 128 { fail .InvalidName }
+    // Never silently link an existing account by email.
+    let n = sql"INSERT INTO oath_users(id,email,name,salt,password_hash) VALUES($id,$email,$name,'','') ON CONFLICT(email) DO NOTHING".exec()?
+    if n != 1 { fail .EmailTaken }
+    let _ = sql"INSERT INTO oath_accounts(provider,subject,user_id) VALUES($provider,$subject,$id)".exec()?
+    User { id: id.clone(), email, name }
+}

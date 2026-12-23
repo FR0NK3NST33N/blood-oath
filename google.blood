@@ -1,0 +1,35 @@
+namespace oath
+
+pub struct GoogleConfig {
+    pub client_id: str,
+    pub client_secret: str,
+}
+
+@derive(std.Json)
+priv struct GoogleProfile {
+    pub sub: str,
+    pub email: str,
+    pub email_verified: bool,
+    pub name: Option<str>,
+}
+
+/// Use Google's authenticated UserInfo response. No ID token is decoded or trusted.
+pub layer Google(p: GoogleConfig): Provider needs { http.Client } {
+    fn id() -> str { "google" }
+
+    fn authorize(callback: str, state: str, challenge: str) -> str fails { Error } {
+        if p.client_id.is_empty() || p.client_secret.is_empty() { fail .ProviderRejected }
+        let url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=${component(p.client_id)}"
+        url.push("&redirect_uri=${component(callback)}&response_type=code&scope=openid%20email%20profile")
+        url.push("&state=$state&code_challenge=$challenge&code_challenge_method=S256")
+        url
+    }
+
+    fn fetch_user(callback: str, code: str, verifier: str) -> Identity fails { Error } {
+        let token = exchange_code("https://oauth2.googleapis.com/token", p.client_id, p.client_secret, CodeExchange { callback: callback.clone(), code: code.clone(), verifier: verifier.clone() })?
+        let .Ok(req) = try http.ClientRequest.get("https://openidconnect.googleapis.com/v1/userinfo").with_bearer(token) else { fail .ProviderRejected }
+        let profile = provider_json<GoogleProfile>(move req)?
+        let name = profile.name ?? profile.email.split("@")[0].clone()
+        Identity { subject: profile.sub.clone(), email: profile.email.clone(), verified: profile.email_verified, name }
+    }
+}
