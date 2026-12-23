@@ -1,0 +1,67 @@
+namespace projects
+
+priv const HOST: str = "Host: localhost:14318\r\n"
+priv const JSON: str = "Origin: http://localhost:14318\r\nContent-Type: application/json\r\n"
+
+priv fn register(email: str) -> str needs { http.App } {
+    let data = "{\"name\":\"Test\",\"email\":\"$email\",\"password\":\"example passphrase\"}"
+    let response = http.call(.Post, "/api/auth/sign-up/email", "$HOST$JSON", data)
+    assert response.status == 200
+    let set = response.header("Set-Cookie") ?? ""
+    "${HOST}Cookie: ${set.split(";")[0]}\r\n"
+}
+
+test "projects are private even when another user knows the ID" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, Api } {
+        install()?
+        assert http.call(.Get, "/api/projects", HOST).status == 401
+        assert http.call(.Post, "/api/projects", "$HOST$JSON", "{}").status == 401
+        let ada = register("ada@example.org")
+        let grace = register("grace@example.org")
+        let created = http.call(.Post, "/api/projects", "$ada$JSON", r#"{"name":" Bridge "}"#)
+        assert created.status == 201
+        let project = std.json.decode<Project>(std.text.from_utf8_slice(created.body.as_bytes())?)?
+        assert project.name == "Bridge"
+        let path = "/api/projects/${project.id}"
+        assert http.call(.Get, path, ada).status == 200
+        assert http.call(.Get, path, grace).status == 404
+        assert http.call(.Get, "/api/projects/missing", ada).status == 404
+        let mine = http.call(.Get, "/api/projects", ada)
+        assert std.text.from_utf8_slice(mine.body.as_bytes())?.contains(project.id)
+        assert (mine.header("Cache-Control") ?? "") == "no-store"
+        let theirs = http.call(.Get, "/api/projects", grace)
+        assert std.text.from_utf8_slice(theirs.body.as_bytes())? == "[]"
+        assert http.call(.Post, "/api/auth/revoke-sessions", "$ada$JSON", "{}").status == 204
+        assert http.call(.Get, path, ada).status == 401
+        assert http.call(.Get, "/api/projects", grace).status == 200
+        std.sys.Clock.Test.advance(std.time.seconds(oath.SESSION_SECONDS))
+        assert http.call(.Get, "/api/projects", grace).status == 401
+    }
+}
+
+test "projects reject forged requests and invalid input" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, Api } {
+        install()?
+        let headers = register("ada@example.org")
+        let path = "/api/projects"
+        let body = r#"{"name":"Bridge"}"#
+        assert http.call(.Post, path, "${headers}Origin: https://other.example.org\r\nContent-Type: application/json", body).status == 403
+        assert http.call(.Post, path, "${headers}Origin: $ORIGIN", body).status == 415
+        assert http.call(.Post, path, "$headers$JSON", "{").status == 400
+        assert http.call(.Post, path, "$headers$JSON", r#"{"name":" "}"#).status == 400
+        assert http.call(.Post, "/api/projects/1", "$headers$JSON", body).status == 405
+        assert http.call(.Get, path, "Host: other.example.org").status == 403
+        assert http.call(.Get, "/api/auth/list-accounts", headers).status == 200
+        assert http.call(.Post, "/api/auth/sign-in/social", "$headers$JSON", "{}").status == 404
+        assert http.call(.Get, "/api/auth/email-status", headers).status == 404
+    }
+}
+
+test "auth storage failures do not grant access" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, Api } {
+        install()?
+        let headers = register("ada@example.org")
+        sql.exec_script("DROP TABLE oath_devices; DROP TABLE oath_sessions;")?
+        assert http.call(.Get, "/api/projects", headers).status == 503
+    }
+}

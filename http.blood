@@ -82,6 +82,10 @@ priv fn dispatch(req: http.Request, origin: str) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock } fails { sql.Error } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), COOKIE) ?? ""
+    if path == "/api/auth/list-accounts" || path == "/api/auth/unlink-account" {
+        let enabled = EnabledProviders { google: false, github: false }
+        return account_request(req, origin, path, .Some(enabled))
+    }
     if path == "/api/auth/get-session" {
         if req.method() != .Get { return http.Response.wrong_method_json("GET") }
         return http.Response.json(200, get_session(token)?)

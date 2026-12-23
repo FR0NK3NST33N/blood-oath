@@ -1,0 +1,69 @@
+namespace oath
+
+/// Use a trusted canonical origin. Route IDs 1000–1017 are reserved for Oath.
+pub struct Config {
+    pub origin: str,
+    pub providers: Providers = Providers {},
+    pub mail: bool = false,
+}
+
+pub const CALLBACK_ROUTE: u32 = 1012
+
+pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= 1017 }
+
+pub fn is_mail_route(id: u32) -> bool { id >= 1013 && id <= 1017 }
+
+/// Mount at the root of the application's router, before compiling it.
+pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConflict } {
+    if !valid_origin(config.origin) {
+        fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/api/auth", reason: "Expected an HTTPS or localhost origin" }
+    }
+    b.add(.Get, "/api/auth/get-session", 1000)?
+    b.add(.Post, "/api/auth/sign-in/email", 1001)?
+    b.add(.Post, "/api/auth/sign-up/email", 1002)?
+    b.add(.Post, "/api/auth/sign-out", 1003)?
+    b.add(.Post, "/api/auth/revoke-sessions", 1004)?
+    b.add(.Post, "/api/auth/change-password", 1005)?
+    b.add(.Get, "/api/auth/list-sessions", 1006)?
+    b.add(.Post, "/api/auth/revoke-session", 1007)?
+    b.add(.Get, "/api/auth/list-accounts", 1008)?
+    b.add(.Post, "/api/auth/unlink-account", 1009)?
+    if config.providers.google.is_some() || config.providers.github.is_some() {
+        b.add(.Post, "/api/auth/link-social", 1010)?
+        b.add(.Post, "/api/auth/sign-in/social", 1011)?
+        b.add(.Get, "/api/auth/callback/{provider}", CALLBACK_ROUTE)?
+    }
+    if config.mail {
+        b.add(.Post, "/api/auth/send-verification-email", 1013)?
+        b.add(.Post, "/api/auth/verify-email", 1014)?
+        b.add(.Post, "/api/auth/request-password-reset", 1015)?
+        b.add(.Post, "/api/auth/reset-password", 1016)?
+        b.add(.Get, "/api/auth/email-status", 1017)?
+    }
+}
+
+/// Optional session lookup for pages that also accept anonymous visitors.
+pub fn session(req: http.Request) -> Option<Session> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    get_session(session_cookie(req))?
+}
+
+pub struct Principal {
+    priv session: Session,
+}
+
+/// Authenticate at the request boundary. Application code still owns resource authorization.
+pub fn authenticate(req: http.Request) -> Principal needs { sql.Db, std.sys.Clock } fails { Error } {
+    let .Ok(found) = try session(req) else { fail .Unavailable }
+    let .Some(current) = found else { fail .InvalidSession }
+    Principal { session: current }
+}
+
+pub service CurrentUser {
+    fn id() -> str;
+    fn session() -> Session;
+}
+
+pub layer Authenticated(principal: Principal): CurrentUser {
+    fn id() -> str { principal.session.user.id.clone() }
+    fn session() -> Session { principal.session.clone() }
+}

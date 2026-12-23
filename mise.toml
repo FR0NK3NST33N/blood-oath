@@ -10,7 +10,7 @@ description = "Check the locked dependencies, source, and optimized native tests
 run = [
   "blood pkg fetch --frozen",
   "blood check",
-  "blood lint *.blood example/*.blood",
+  "blood lint *.blood example/*.blood projects/*.blood",
   "blood test --engine native --release",
 ]
 
@@ -27,3 +27,7 @@ run = "blood run demo.main"
 description = "Local app with live OAuth providers and persistent SQLite"
 env = { OATH_DEMO = "0" }
 run = "blood run demo.main"
+
+[tasks.projects]
+description = "Run the protected projects API with temporary SQLite"
+run = "blood run projects.main"

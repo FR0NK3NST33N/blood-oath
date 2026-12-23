@@ -23,6 +23,23 @@ The project pins Blood 0.0.20 through mise's GitHub backend. On this Mac, mise 2
 
 The initial fetch records package provenance on a new machine. `mise run verify` verifies locked dependencies, checks the package, lints project files and runs optimized native tests. Use `mise run test` during development. SQLite runs in process, including a test that closes and reopens a temporary database. No database service or Docker container is required.
 
+## Embed Oath in a Blood service
+
+Run `mise run projects` for a [protected projects API and curl walkthrough](projects/README.md). The [application](projects/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](example/main.blood) adds OAuth and optional mail delivery.
+
+In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1017 for Oath.
+
+```blood
+fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    oath.mount(mut b, oath.Config { origin: "https://app.example.org" })?
+    b.add(.Get, "/api/projects", 1)?
+}
+```
+
+Handle unmatched requests first. Use `oath.is_auth_route(req.route_id)` to dispatch matched Oath routes to `oath.handle(req, origin)`. For configured providers use `oath.handle_with_providers(req, config.origin, config.providers)`. Set `mail: true` only when you can dispatch `oath.is_mail_route(req.route_id)` to `oath.handle_email` with a mailer in scope.
+
+Use `oath.session(req)` for optional login. For protected requests, `oath.authenticate(req)` returns a principal or fails with `InvalidSession` or `Unavailable`. Provide `oath.Authenticated(principal)` only for that request. Helpers requiring `oath.CurrentUser` can access the user ID and session without receiving a bearer secret. The application controls which layer it supplies and must enforce its own authorization rules.
+
 ## Try the example app
 
 Run `mise run demo` and open [http://localhost:14317](http://localhost:14317). Use the hostname `localhost` exactly. The server listens on IPv4 loopback and checks the Host header. Use a browser that supports Secure cookies on localhost, such as Chrome.
@@ -198,7 +215,7 @@ blood test --engine native --release
 blood test --engine native replay_tests.blood
 ```
 
-The workspace contains the library and an executable example. The underlying example command is `blood run demo.main` from the root. Set `OATH_DEMO=1` for simulation.
+The workspace contains the library, the projects API and the OAuth demo. The underlying example command is `blood run demo.main` from the root. Set `OATH_DEMO=1` for simulation.
 
 `mise run model` runs the [replay models](replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). The OAuth model explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The email model explores 8 verification states and 32 password reset states, including two password resets that both pass the initial lookup before either commits. It checks single use, expiry, replacement, owner and purpose. Both models assume atomic database claims. It does not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
 

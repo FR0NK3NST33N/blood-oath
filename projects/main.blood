@@ -1,0 +1,90 @@
+namespace projects
+
+priv const ORIGIN: str = "http://localhost:14318"
+
+@derive(std.Json)
+priv struct CreateProject { pub name: str }
+
+@derive(sql.Row, std.Json)
+priv struct Project { pub id: str, pub name: str }
+
+priv fn install() needs { sql.Db } fails { sql.Error } {
+    oath.install()?
+    sql.exec_script("""
+        CREATE TABLE IF NOT EXISTS projects (
+            id TEXT PRIMARY KEY NOT NULL,
+            owner_id TEXT NOT NULL,
+            name TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS projects_owner ON projects(owner_id);
+        """)?
+}
+
+priv fn projects(req: http.Request) -> http.Response
+    needs { oath.CurrentUser, sql.Db, std.sys.Random } fails { sql.Error } {
+    let owner = oath.CurrentUser.id()
+    if req.route_id == 1 {
+        let rows = sql"SELECT id,name FROM projects WHERE owner_id=$owner ORDER BY name,id".query_as<Project>()?
+        return http.Response.json(200, rows)
+    }
+    if req.route_id == 2 {
+        let id = req.param(0) ?? ""
+        let found = sql"SELECT id,name FROM projects WHERE id=$id AND owner_id=$owner".query_opt<Project>()?
+        let .Some(project) = found else { return http.Response.status_json(404) }
+        return http.Response.json(200, project)
+    }
+    if req.route_id != 3 { return http.Response.status_json(404) }
+    if (req.header("Origin") ?? "") != ORIGIN { return http.Response.status_json(403) }
+    if req.body_bytes().len() > 8192 { return http.Response.status_json(413) }
+    let media = (req.header("Content-Type") ?? "").split(";")
+    if std.text.ascii_lower_str(media[0].trim()) != "application/json" {
+        return http.Response.status_json(415)
+    }
+    let .Ok(data) = try req.json<CreateProject>() else { return http.Response.status_json(400) }
+    let name = data.name.trim()
+    if name.is_empty() || name.len() > 128 { return http.Response.status_json(400) }
+    let .Ok(bytes) = try std.sys.Random.bytes(16) else { return http.Response.status_json(500) }
+    let id = std.enc.hex_str(bytes)
+    let _ = sql"INSERT INTO projects(id,owner_id,name) VALUES($id,$owner,$name)".exec()?
+    http.Response.json(201, Project { id, name })
+}
+
+priv fn protected_request(req: http.Request) -> http.Response
+    needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    let result = try oath.authenticate(req)
+    if result is .Err(oath.Error.InvalidSession) { return http.Response.status_json(401) }
+    let .Ok(principal) = result else { return http.Response.status_json(503) }
+    provide { oath.Authenticated(principal) } {
+        match (try projects(req)) {
+            .Ok(response) => response
+            .Err(_) => http.Response.status_json(500)
+        }
+    }
+}
+
+priv layer Api: http.App needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        oath.mount(mut b, oath.Config { origin: ORIGIN })?
+        b.add(.Get, "/api/projects", 1)?
+        b.add(.Get, "/api/projects/{id}", 2)?
+        b.add(.Post, "/api/projects", 3)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if (req.header("Host") ?? "") != "localhost:14318" { return http.Response.status_json(403) }
+        if http.unmatched_response(req) is .Some(reply) { return reply }
+        if oath.is_auth_route(req.route_id) { return oath.handle(req, ORIGIN) }
+        protected_request(req).with_header("Cache-Control", "no-store")
+    }
+}
+
+pub fn main() fails { sql.Error, std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        install()?
+        std.sys.Stdio.write_out("Projects API · $ORIGIN/api/projects · temporary database\n")?
+        provide { Api } {
+            let options = http.ServeOptions { config: http.Config { max_body: 8192 } }
+            http.serve_with(14318, options, |_ms: u64| -> http.TickAction { .Continue })?
+        }
+    }
+}

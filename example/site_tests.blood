@@ -1,0 +1,26 @@
+namespace demo
+
+test "mounted demo routes include OAuth callbacks and isolate simulated mail" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        oath.install()?
+        let host = "Host: localhost:14317\r\n"
+        let headers = "${host}Origin: $ORIGIN\r\nContent-Type: application/json\r\n"
+        let google = oath.GoogleConfig { client_id: "demo", client_secret: "demo" }
+        let config = oath.Config { origin: ORIGIN, providers: oath.Providers { google: .Some(google) }, mail: true }
+        provide { Site("page", config, true) } {
+            let start = http.call(.Post, "/api/auth/sign-in/social", headers, r#"{"provider":"google"}"#)
+            assert start.status == 200
+            let callback = http.call(.Get, "/api/auth/callback/google?state=invalid", host)
+            assert callback.status == 303
+            assert (callback.header("Location") ?? "") == "/?error=400"
+            let box = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            assert http.call(.Get, "/api/auth/email-status", "${host}X-Demo-Inbox: $box").status == 401
+            assert http.call(.Post, "/demo/inbox", headers, "{}").status == 400
+        }
+        provide { Site("page", oath.Config { origin: ORIGIN }, false) } {
+            assert http.call(.Get, "/api/auth/email-status", host).status == 404
+            assert http.call(.Post, "/demo/inbox", headers, "{}").status == 404
+            assert http.call(.Get, "/api/auth/get-session", host).status == 200
+        }
+    }
+}

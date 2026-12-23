@@ -1,6 +1,7 @@
 Package {
     name: "demo"
     entry: "demo.main"
+    test_caps: [.Fs, .Stdio, .Env, .Scheduler]
     deps: [
         Dep { name: "oath", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

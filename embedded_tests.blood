@@ -1,0 +1,39 @@
+namespace oath
+
+test "mount validates the origin and registers only configured route groups" {
+    let invalid = http.RouterBuilder.new()
+    assert (try mount(mut invalid, Config { origin: "http://public.example.org" })) is .Err(_)
+    assert invalid.len() == 0
+    let base = http.RouterBuilder.new()
+    mount(mut base, Config { origin: ORIGIN })?
+    let basic = base.compile()?
+    assert basic.len() == 10
+    assert basic.route_pattern(CALLBACK_ROUTE).is_none()
+    let full = http.RouterBuilder.new()
+    mount(mut full, Config { origin: ORIGIN, providers: Providers { google: .Some(google_app()) }, mail: true })?
+    let router = full.compile()?
+    assert router.len() == 18
+    assert (router.route_pattern(CALLBACK_ROUTE) ?? "") == "/api/auth/callback/{provider}"
+    assert is_auth_route(CALLBACK_ROUTE) && !is_mail_route(CALLBACK_ROUTE)
+    assert is_mail_route(1013) && is_mail_route(1017)
+    assert !is_auth_route(1018)
+}
+
+test "authenticated identity is scoped to a validated request" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let anonymous = wire_request("GET", "get-session", "", "")?
+        assert session(anonymous)?.is_none()
+        assert (try authenticate(anonymous)) is .Err(Error.InvalidSession)
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let req = wire_request("GET", "get-session", "Cookie: __Host-oath=${login.token}\r\n", "")?
+        let principal = authenticate(req)?
+        provide { Authenticated(principal) } {
+            assert CurrentUser.id() == login.session.user.id
+            assert CurrentUser.session().user.email == "ada@example.org"
+            assert !std.json.encode(CurrentUser.session()).contains(login.token)
+        }
+        sign_out(login.token)?
+        assert (try authenticate(req)) is .Err(Error.InvalidSession)
+    }
+}

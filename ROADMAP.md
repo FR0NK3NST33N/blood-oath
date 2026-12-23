@@ -12,6 +12,10 @@ The [README](README.md) documents what works today. This plan describes intended
 - Keep clients thin. Document the HTTP contract and test it across implementations. Defer a full OpenID Connect identity provider, independent client registration and signing-key management until there is a concrete SSO use case.
 - Separate the core, HTTP adapter, storage, providers, server, clients and examples as consumers need them. Avoid a package split before the interfaces have proved useful.
 
+## Progress
+
+The [embedded adapter](embedded.blood) and [private projects API](projects/README.md) implement milestones 1 and 2. The standalone service is next.
+
 ## Milestones in order
 
 1. **Embedded developer experience.** Provide trusted configuration, reusable route registration, session extraction and request-scoped authenticated identity. Exercise the API in the existing demo. Keep optional providers and mail delivery explicit.
