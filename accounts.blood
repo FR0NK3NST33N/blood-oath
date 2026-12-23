@@ -82,6 +82,7 @@ priv fn unlink_with_providers(token: str, provider: str, configured: Option<Enab
             let remaining = list_accounts(token)?
             if !usable_method(remaining, configured) { fail .LastMethod }
             let keep = digest(token)
+            let _ = sql"DELETE FROM oath_challenges WHERE user_id=${user.id}".exec()?
             let _ = sql"DELETE FROM oath_sessions WHERE user_id=${user.id} AND digest<>$keep".exec()?
         }
     }) catch {

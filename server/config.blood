@@ -14,6 +14,7 @@ priv struct Settings {
 pub enum ConfigError {
     Usage,
     InvalidConfig,
+    InvalidMfaKey,
     InvalidOrigin,
     InvalidListener,
     InvalidDatabase,

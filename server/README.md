@@ -46,6 +46,12 @@ Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitl
 
 Enabled providers require both values at startup. Register the public origin plus `/api/auth/callback/google` or `/api/auth/callback/github`. A successful OAuth callback returns to `/` on the public origin. Serve your frontend there. Keep credentials out of the JSON file and the image.
 
+## Authenticator key
+
+Set `OATH_MFA_KEY` to a cryptographically random 32-byte value encoded as 64 hexadecimal characters. Generate it once, for example with `openssl rand -hex 32`, and keep it in a secret manager separate from SQLite. Supply the same value at each launch. Compose passes through the variable when set. The key stays out of the JSON file. The standalone server has no enrollment UI. Use the [MFA HTTP endpoints](../README.md#two-step-sign-in) from your application.
+
+Without a key, MFA routes are disabled on an unenrolled database. After enrollment the server checks the configured key against a stored factor on startup and refuses a missing or mismatched key. Back up the key separately. There is no automatic key rotation. Never run older server versions against an MFA-enabled database.
+
 ## Docker Compose
 
 Stop the native listener first. From the workspace root, run
@@ -80,4 +86,4 @@ An application backend can check `GET /api/auth/get-session` over that private c
 
 - `GET /healthz` returns 204 while the server is responding. `GET /readyz` returns 204 when it can read the users table and 503 on failure. These probes accept an internal Host and return no account data.
 - Expiry checks apply on access. Cleanup runs on startup and every minute. A failed periodic cleanup emits a warning and retries on the next tick.
-- `mise run verify` includes [configuration and route tests](server_tests.blood). `mise run smoke-server` requires Python 3 and exercises the compiled CLI with a temporary database, three process launches, revocation and graceful shutdown.
+- `mise run verify` includes [configuration and route tests](server_tests.blood). `mise run smoke-server` requires Python 3 and exercises the compiled CLI with a temporary database, process restarts, TOTP interoperability, recovery codes, key mismatch rejection, revocation and graceful shutdown.

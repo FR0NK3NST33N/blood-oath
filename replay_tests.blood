@@ -140,3 +140,64 @@ test "model checks competing resets and repeated verification after expiry or re
         assert space.states_len() == (if reset { 32 } else { 8 })
     }
 }
+
+// Two live first-factor challenges compete for one proof (one TOTP step or
+// one recovery code). The database commits proof use and session issue together.
+@derive(Copy, Eq, Hash)
+priv struct MfaState {
+    pub pending_a: bool = true,
+    pub pending_b: bool = true,
+    pub proof_used: bool = false,
+    pub issued: u8 = 0,
+    pub invalid: bool = false,
+}
+
+@derive(Copy, Eq)
+priv enum MfaEvent { ProveA, ProveB, InvalidCode, ExpireA, RevokeAll }
+
+@derive(Copy)
+priv struct MfaModel {}
+
+impl verify.Model<MfaState, MfaEvent> for MfaModel {
+    fn init(_m: Self, mut out: Vec<MfaState>) { out.push(MfaState {}) }
+
+    fn actions(_m: Self, _s: MfaState, mut out: Vec<MfaEvent>) {
+        out.push(.ProveA)
+        out.push(.ProveB)
+        out.push(.InvalidCode)
+        out.push(.ExpireA)
+        out.push(.RevokeAll)
+    }
+
+    fn step(_m: Self, s: MfaState, event: MfaEvent) -> Option<MfaState> {
+        let next = s
+        match event {
+            .ExpireA => { next.pending_a = false }
+            .RevokeAll => { next.pending_a = false; next.pending_b = false }
+            _ => {
+                let a = event == .ProveA
+                let pending = if a { s.pending_a } else { s.pending_b }
+                if pending && !s.proof_used && event != .InvalidCode {
+                    if a { next.pending_a = false } else { next.pending_b = false }
+                    next.proof_used = true
+                    next.issued += 1
+                    next.invalid = !pending || event == .InvalidCode
+                }
+            }
+        }
+        .Some(next)
+    }
+
+    fn check(_m: Self, s: MfaState, mut broken: Vec<verify.FailureId>) {
+        if s.invalid || s.issued > 1 || (s.issued == 1 && !s.proof_used) {
+            broken.push(verify.FailureId.invariant("single-use MFA proof", .Custom("invalid sign-in")))
+        }
+    }
+}
+
+test "model checks two sign-in challenges competing for one MFA proof" {
+    let spec = verify.spec<MfaModel, MfaState, MfaEvent>(MfaModel {})
+    let space = spec.explore(verify.ExploreOptions {})
+    assert space.is_exhausted()
+    assert space.states_len() == 6
+}

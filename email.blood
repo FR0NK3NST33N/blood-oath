@@ -88,6 +88,7 @@ pub fn reset_password(token: str, replacement: str)
             let row = claim_email(token, "reset", expected.id)?
             let n = sql"UPDATE oath_users SET salt=$salt,password_hash=$hash WHERE id=${row.id} AND password_hash<>''".exec()?
             if n != 1 { fail .InvalidToken }
+            let _ = sql"DELETE FROM oath_challenges WHERE user_id=${row.id}".exec()?
             let _ = sql"DELETE FROM oath_sessions WHERE user_id=${row.id}".exec()?
             let _ = sql"DELETE FROM oath_mail WHERE user_id=${row.id}".exec()?
         }

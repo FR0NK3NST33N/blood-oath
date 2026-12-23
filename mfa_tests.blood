@@ -1,0 +1,197 @@
+namespace oath
+
+priv fn test_key() -> MfaKey fails { Error } {
+    mfa_key("1111111111111111111111111111111111111111111111111111111111111111")?
+}
+
+priv fn current_code(setup: Enrollment) -> str needs { std.sys.Clock } fails { std.Malformed } {
+    let seed = [0u8; 20]
+    let _ = std.enc.base32_decode_into(setup.secret, .StandardNoPad, mut seed)?
+    totp(seed, now() / 30)
+}
+
+test "six digit RFC 6238 SHA1 vectors preserve leading zeroes" {
+    let seed = "12345678901234567890"
+    assert totp(seed, 59 / 30) == "287082"
+    assert totp(seed, 1111111109 / 30) == "081804"
+    assert totp(seed, 20000000000 / 30) == "353130"
+}
+
+test "enrollment requires confirmation and a password alone cannot create a session" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let key = test_key()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let other = sign_in("ada@example.org", "correct horse")?
+        let setup = begin_enrollment(key, a.token, "")?
+        assert !mfa_enabled(a.token)?
+        let code = current_code(setup)?
+        assert (try confirm_enrollment(key, other.token, code)) is .Err(Error.InvalidCode)
+        assert (try confirm_enrollment(key, a.token, "wrong")) is .Err(Error.InvalidCode)
+        let recovery = confirm_enrollment(key, a.token, code)?
+        assert recovery.codes.len() == 10
+        assert mfa_enabled(a.token)?
+        assert get_session(other.token)?.is_none()
+        assert (try sign_in("ada@example.org", "correct horse")) is .Err(Error.MfaRequired)
+        let .Challenge(ch) = begin_sign_in("ada@example.org", "correct horse")? else { assert false; return }
+        assert get_session(ch)?.is_none()
+        assert list_sessions(a.token)?.len() == 1
+        assert (try complete_mfa(key, ch, code)) is .Err(Error.InvalidCode)
+        std.sys.Clock.Test.advance(std.time.seconds(30))
+        let login = complete_mfa(key, ch, current_code(setup)?)?
+        assert login.session.user.id == a.session.user.id
+        assert (try complete_mfa(key, ch, recovery.codes[0])) is .Err(Error.InvalidCode)
+    }
+}
+
+priv fn challenge_for_ada() -> str needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
+    let .Challenge(token) = begin_sign_in("ada@example.org", "correct horse")? else { fail .InvalidState }
+    token
+}
+
+test "single-use proofs cannot issue sessions for competing challenges" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let key = test_key()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let setup = begin_enrollment(key, a.token, "")?
+        let recovery = confirm_enrollment(key, a.token, current_code(setup)?)?
+        let first = challenge_for_ada()?
+        let second = challenge_for_ada()?
+        std.sys.Clock.Test.advance(std.time.seconds(30))
+        let code = current_code(setup)?
+        let _ = complete_mfa(key, first, code)?
+        assert (try complete_mfa(key, second, code)) is .Err(Error.InvalidCode)
+        let _ = complete_mfa(key, second, recovery.codes[0])?
+        let third = challenge_for_ada()?
+        assert (try complete_mfa(key, third, recovery.codes[0])) is .Err(Error.InvalidCode)
+        std.sys.Clock.Test.advance(std.time.seconds(300))
+        assert (try complete_mfa(key, third, recovery.codes[1])) is .Err(Error.InvalidCode)
+        assert (try begin_enrollment(key, a.token, recovery.codes[1])) is .Err(Error.InvalidSession)
+        let fourth = challenge_for_ada()?
+        revoke_sessions(a.token)?
+        assert (try complete_mfa(key, fourth, recovery.codes[1])) is .Err(Error.InvalidCode)
+    }
+}
+
+test "new challenges do not reset the guess limit" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let key = test_key()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let setup = begin_enrollment(key, a.token, "")?
+        let recovery = confirm_enrollment(key, a.token, current_code(setup)?)?
+        let challenge = challenge_for_ada()?
+        for _ in 0..5 {
+            assert (try complete_mfa(key, challenge, "wrong")) is .Err(Error.InvalidCode)
+        }
+        assert (try complete_mfa(key, challenge_for_ada()?, recovery.codes[0])) is .Err(Error.InvalidCode)
+        std.sys.Clock.Test.advance(std.time.seconds(300))
+        let _ = complete_mfa(key, challenge_for_ada()?, recovery.codes[0])?
+    }
+}
+
+test "replacement preserves the active factor until confirmed and rotates backup codes" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let key = test_key()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let setup = begin_enrollment(key, a.token, "")?
+        let codes = confirm_enrollment(key, a.token, current_code(setup)?)?
+        let wrong = mfa_key("2222222222222222222222222222222222222222222222222222222222222222")?
+        let .Some(factor) = factor_for(a.session.user.id)? else { assert false; return }
+        assert (try open_seed(wrong, a.session.user.id, factor)) is .Err(Error.Unavailable)
+        assert (try begin_enrollment(key, a.token, "")) is .Err(Error.InvalidCode)
+        let next = begin_enrollment(key, a.token, codes.codes[0])?
+        let other = complete_mfa(key, challenge_for_ada()?, codes.codes[1])?
+        let stale = challenge_for_ada()?
+        let fresh = confirm_enrollment(key, a.token, current_code(next)?)?
+        assert get_session(other.token)?.is_none()
+        assert (try complete_mfa(key, stale, fresh.codes[0])) is .Err(Error.InvalidCode)
+        let active = challenge_for_ada()?
+        assert (try complete_mfa(key, active, codes.codes[2])) is .Err(Error.InvalidCode)
+        let _ = complete_mfa(key, active, fresh.codes[0])?
+    }
+}
+
+test "password recovery preserves MFA and cancels outstanding challenges" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let key = test_key()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let setup = begin_enrollment(key, a.token, "")?
+        let codes = confirm_enrollment(key, a.token, current_code(setup)?)?
+        let stale = challenge_for_ada()?
+        let .Some(reset) = request_password_reset("ada@example.org")? else { assert false; return }
+        reset_password(reset.token, "replacement password")?
+        assert (try complete_mfa(key, stale, codes.codes[0])) is .Err(Error.InvalidCode)
+        assert (try sign_in("ada@example.org", "replacement password")) is .Err(Error.MfaRequired)
+    }
+}
+
+test "social login requires MFA before issuing any session cookie" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, ExampleProvider("ada@example.org") } {
+        install()?
+        let key = test_key()?
+        let a = complete_social(ORIGIN, callback_for(begin_social(ORIGIN)?))?
+        let setup = begin_enrollment(key, a.token, "")?
+        let codes = confirm_enrollment(key, a.token, current_code(setup)?)?
+        sign_out(a.token)?
+        assert (try complete_social(ORIGIN, callback_for(begin_social(ORIGIN)?))) is .Err(Error.MfaRequired)
+        let flow = begin_social(ORIGIN)?
+        let auth = "Cookie: __Host-oath-oauth=${flow.verifier}\r\n"
+        let path = "callback/example?state=${flow.state}&code=demo"
+        let reply = handle_with_social(wire_request("GET", path, auth, "")?, ORIGIN)
+        assert reply.status == 303
+        assert (reply.header("Location") ?? "") == "/?mfa=1"
+        assert !reply.headers.contains("__Host-oath=")
+        let set = reply.header("Set-Cookie") ?? ""
+        assert set.starts_with("__Host-oath-mfa=")
+        let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\nCookie: ${set.split(";")[0]}\r\n"
+        let body = std.json.encode(FactorCode { code: codes.codes[0].clone() })
+        let req = wire_request("POST", "mfa/verify", headers, body)?
+        let result = handle_mfa(req, ORIGIN, key)
+        assert result.status == 200 && result.headers.contains("__Host-oath=")
+        assert handle_mfa(req, ORIGIN, key).status == 401
+    }
+}
+
+test "MFA routes enforce origin, cookie scope, setup expiry and no-store" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let key = test_key()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\n"
+        let auth = "Cookie: __Host-oath=${a.token}\r\n"
+        let body = r#"{"code":""}"#
+        for path in ["mfa/setup", "mfa/confirm", "mfa/verify"] {
+            assert handle_mfa(wire_request("GET", path, auth, "")?, ORIGIN, key).status == 405
+            assert handle_mfa(wire_request("POST", path, auth, body)?, ORIGIN, key).status == 403
+            assert handle_mfa(wire_request("POST", path, headers, body)?, ORIGIN, key).status == 401
+        }
+        let response = handle_mfa(wire_request("POST", "mfa/setup", "$headers$auth", body)?, ORIGIN, key)
+        assert response.status == 200
+        assert (response.header("Cache-Control") ?? "") == "no-store"
+        let setup = std.json.decode<Enrollment>(std.text.from_utf8_slice(response.body.as_bytes())?)?
+        std.sys.Clock.Test.advance(std.time.seconds(300))
+        assert (try confirm_enrollment(key, a.token, current_code(setup)?)) is .Err(Error.InvalidCode)
+        assert !mfa_enabled(a.token)?
+        let _ = purge_expired()?
+    }
+}
+
+test "a valid recovery code and challenge survive a rolled-back session insert" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let key = test_key()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let setup = begin_enrollment(key, a.token, "")?
+        let codes = confirm_enrollment(key, a.token, current_code(setup)?)?
+        let token = challenge_for_ada()?
+        sql.exec_script("CREATE TRIGGER refuse_session BEFORE INSERT ON oath_sessions BEGIN SELECT RAISE(ABORT, 'test failure'); END;")?
+        assert (try complete_mfa(key, token, codes.codes[0])) is .Err(Error.Unavailable)
+        sql.exec_script("DROP TRIGGER refuse_session;")?
+        let success = complete_mfa(key, token, codes.codes[0])?
+        assert success.session.user.id == a.session.user.id
+    }
+}

@@ -14,7 +14,7 @@ The [README](README.md) documents what works today. This plan describes intended
 
 ## Progress
 
-The [embedded adapter](embedded.blood) and [private projects API](projects/README.md) implement milestones 1 and 2. The [standalone server](server/README.md) implements milestone 3. The [TypeScript client and notes API](clients/typescript/README.md) consume the [v1 session contract](contracts/v1/README.md) for milestone 4. MFA is next.
+The [embedded adapter](embedded.blood) and [private projects API](projects/README.md) implement milestones 1 and 2. The [standalone server](server/README.md) implements milestone 3. The [TypeScript client and notes API](clients/typescript/README.md) consume the [v1 session contract](contracts/v1/README.md) for milestone 4. Milestone 5 adds [TOTP, recovery codes and two-step sign-in](README.md#two-step-sign-in). Broader hardening is next.
 
 ## Milestones in order
 

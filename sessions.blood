@@ -47,12 +47,21 @@ pub fn revoke_sessions(token: str) needs { sql.Db, std.sys.Clock } fails { Error
     if token.len() != 64 { fail .InvalidSession }
     let key = digest(token)
     let time = now()
-    let .Ok(n) = try sql"DELETE FROM oath_sessions WHERE user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)".exec() else { fail .Unavailable }
-    if n == 0 { fail .InvalidSession }
+    sql.tx_write(|mut tx: sql.Tx| {
+        let _ = tx.exec(sql"DELETE FROM oath_challenges WHERE user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
+        let n = tx.exec(sql"DELETE FROM oath_sessions WHERE user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
+        if n == 0 { fail .InvalidSession }
+    }) catch {
+        Error.InvalidSession => { fail .InvalidSession }
+        _ => { fail .Unavailable }
+    }
 }
 
 pub fn purge_expired() -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let time = now()
+    let _ = sql"DELETE FROM oath_setup WHERE expires_at<=$time".exec()?
+    let _ = sql"DELETE FROM oath_challenges WHERE expires_at<=$time".exec()?
+    let _ = sql"DELETE FROM oath_attempts WHERE expires_at<=$time".exec()?
     let _ = sql"DELETE FROM oath_mail WHERE expires_at<=$time".exec()?
     let _ = sql"DELETE FROM oath_pending WHERE expires_at<=$time".exec()?
     sql"DELETE FROM oath_sessions WHERE expires_at<=$time".exec()?

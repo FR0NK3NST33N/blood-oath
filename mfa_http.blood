@@ -1,0 +1,67 @@
+namespace oath
+
+priv const MFA_COOKIE: str = "__Host-oath-mfa"
+
+priv fn challenge_cookie(token: str, seconds: i64) -> str {
+    "$MFA_COOKIE=$token; Path=/; Max-Age=$seconds; HttpOnly; Secure; SameSite=Lax"
+}
+
+@derive(Copy, std.Json)
+priv struct ChallengeResponse { pub mfaRequired: bool }
+
+@derive(Copy, std.Json)
+priv struct MfaStatus { pub enabled: bool }
+
+@derive(std.Json)
+priv struct FactorCode { pub code: str }
+
+priv fn password_response(req: http.Request, credentials: Credentials) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock } {
+    match (try begin_sign_in(credentials.email, credentials.password)) {
+        .Ok(.SignedIn(login)) => login_response(req, .Ok(login))
+        .Ok(.Challenge(token)) => http.Response.json(202, ChallengeResponse { mfaRequired: true })
+            .with_header("Set-Cookie", challenge_cookie(token, CHALLENGE_SECONDS))
+        .Err(error) => login_response(req, .Err(error))
+    }
+}
+
+pub fn handle_mfa(req: http.Request, origin: str, key: MfaKey) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock } {
+    let reply = mfa_dispatch(req, origin, key) catch {
+        Error.InvalidSession => http.Response.error_json(401, "FRESH_LOGIN_REQUIRED", "Sign in again before setup")
+        Error.InvalidCode => http.Response.error_json(401, "INVALID_CODE", "Invalid code or expired challenge")
+        Error.InvalidEmail | Error.InvalidPassword | Error.InvalidName | Error.EmailTaken |
+        Error.MfaRequired | Error.InvalidToken | Error.InvalidCredentials | Error.Unavailable |
+        Error.ProviderRejected | Error.UnverifiedEmail | Error.InvalidState | Error.AccountConflict |
+        Error.LastMethod | Error.NotLinked => http.Response.status_json(500)
+    }
+    reply.with_header("Cache-Control", "no-store").with_header("Referrer-Policy", "no-referrer")
+}
+
+priv fn mfa_dispatch(req: http.Request, origin: str, key: MfaKey) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let token = session_cookie(req)
+    if path == "/api/auth/mfa/status" {
+        if req.method() != .Get { return http.Response.wrong_method_json("GET") }
+        return http.Response.json(200, MfaStatus { enabled: mfa_enabled(token)? })
+    }
+    if path != "/api/auth/mfa/setup" && path != "/api/auth/mfa/confirm" && path != "/api/auth/mfa/verify" {
+        return http.Response.status_json(404)
+    }
+    if req.method() != .Post { return http.Response.wrong_method_json("POST") }
+    if !valid_origin(origin) || (req.header("Origin") ?? "") != origin { return http.Response.status_json(403) }
+    if req.body_bytes().len() > 8192 { return http.Response.status_json(413) }
+    let media = (req.header("Content-Type") ?? "").split(";")
+    if std.text.ascii_lower_str(media[0].trim()) != "application/json" { return http.Response.status_json(415) }
+    let .Ok(data) = try req.json<FactorCode>() else { return http.Response.status_json(400) }
+    if path == "/api/auth/mfa/setup" {
+        return http.Response.json(200, begin_enrollment(key, token, data.code)?)
+    }
+    if path == "/api/auth/mfa/confirm" {
+        return http.Response.json(200, confirm_enrollment(key, token, data.code)?)
+    }
+    let challenge = http.cookie_str_opt(req.wire(), req.rx.view_of(), MFA_COOKIE) ?? ""
+    let login = complete_mfa(key, challenge, data.code)?
+    login_response(req, .Ok(login)).with_added_header("Set-Cookie", challenge_cookie("", 0))
+}

@@ -11,6 +11,8 @@ pub enum Error {
     LastMethod,
     NotLinked,
     InvalidCredentials,
+    MfaRequired,
+    InvalidCode,
     InvalidSession,
     InvalidState,
     InvalidToken,
@@ -78,6 +80,30 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
             digest TEXT PRIMARY KEY NOT NULL,
             user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             expires_at BIGINT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oath_mfa (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            nonce TEXT NOT NULL, sealed TEXT NOT NULL, last_step BIGINT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oath_setup (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            session_digest TEXT NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
+            nonce TEXT NOT NULL, sealed TEXT NOT NULL, expires_at BIGINT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oath_recovery (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_mfa(user_id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS oath_challenges (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_mfa(user_id) ON DELETE CASCADE,
+            expires_at BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_challenge_user ON oath_challenges(user_id);
+        CREATE INDEX IF NOT EXISTS oath_challenge_expiry ON oath_challenges(expires_at);
+        CREATE TABLE IF NOT EXISTS oath_attempts (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            attempts BIGINT NOT NULL, expires_at BIGINT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS oath_devices (
             digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
@@ -181,10 +207,24 @@ priv fn verify(key: str, password: str) -> Credential needs { sql.Db } fails { E
 pub fn sign_in(email: str, password: str) -> Login
     needs { sql.Db, std.sys.Random, std.sys.Clock }
     fails { Error } {
+    let .SignedIn(login) = begin_sign_in(email, password)? else { fail .MfaRequired }
+    login
+}
+
+pub fn begin_sign_in(email: str, password: str) -> SignIn
+    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
     let .Ok(key) = try email_key(email) else { fail .InvalidCredentials }
     let row = verify(key, password)?
     let user = User { id: row.id.clone(), email: key, name: row.name.clone() }
-    issue(user, random_hex(32)?, row.password_hash)?
+    let token = random_hex(32)?
+    sql.tx_write(|mut tx: sql.Tx| -> SignIn {
+        provide { sql.InTx(tx.id()) } {
+            first_factor(user, token, row.password_hash)?
+        }
+    }) catch {
+        Error.InvalidCredentials => { fail .InvalidCredentials }
+        _ => { fail .Unavailable }
+    }
 }
 
 /// Replace all sessions with one fresh login, atomically with the password update.
@@ -203,6 +243,7 @@ pub fn change_password(token: str, current: str, replacement: str) -> Login
         let time = now()
         let n = tx.exec(sql"UPDATE oath_users SET salt=$salt,password_hash=$hash WHERE id=${row.id} AND password_hash=${row.password_hash} AND id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
         if n != 1 { fail .InvalidSession }
+        let _ = tx.exec(sql"DELETE FROM oath_challenges WHERE user_id=${row.id}")?
         let _ = tx.exec(sql"DELETE FROM oath_mail WHERE user_id=${row.id}")?
         let _ = tx.exec(sql"DELETE FROM oath_sessions WHERE user_id=${row.id}")?
         provide { sql.InTx(tx.id()) } {

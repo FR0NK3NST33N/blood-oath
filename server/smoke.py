@@ -1,5 +1,9 @@
 """Exercise the compiled server with a fresh database and real HTTP requests."""
+import base64
+import hmac
 import json
+import os
+import secrets
 import socket
 import subprocess
 import tempfile
@@ -26,8 +30,8 @@ def request(port, path, expected, cookie="", data=None):
 
 
 @contextmanager
-def running(directory, port):
-    proc = subprocess.Popen([ROOT / "bin/oath", "serve", "--config", "test.json"], cwd=directory)
+def running(directory, port, env):
+    proc = subprocess.Popen([ROOT / "bin/oath", "serve", "--config", "test.json"], cwd=directory, env=env)
     try:
         for _ in range(100):
             if proc.poll() is not None:
@@ -51,27 +55,59 @@ def running(directory, port):
         assert code == 0, code
 
 
+def totp(secret, offset=0):
+    step = int(time.time()) // 30 + offset
+    mac = hmac.digest(base64.b32decode(secret), step.to_bytes(8, "big"), "sha1")
+    index = mac[-1] & 15
+    value = int.from_bytes(mac[index:index + 4], "big") & 0x7fffffff
+    return f"{value % 1000000:06d}"
+
+
 def smoke():
     with tempfile.TemporaryDirectory() as directory:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
+        env = dict(os.environ, OATH_MFA_KEY=secrets.token_hex(32))
         config = json.loads((ROOT / "server/oath.example.json").read_text())
         config.update(port=port, origin=f"http://localhost:{port}")
         Path(directory, "test.json").write_text(json.dumps(config))
-        with running(directory, port):
+        with running(directory, port, env):
             cookie, body = request(port, "/api/auth/sign-up/email", 200, data={
                 "name": "Ada", "email": "ada@example.org", "password": "sample password"})
             assert cookie.startswith("__Host-oath=")
             user = json.loads(body)["user"]
-        with running(directory, port):
+            _, body = request(port, "/api/auth/mfa/setup", 200, cookie, {"code": ""})
+            secret = json.loads(body)["secret"]
+            _, body = request(port, "/api/auth/mfa/confirm", 200, cookie, {"code": totp(secret)})
+            codes = json.loads(body)["codes"]
+            assert len(set(codes)) == 10
+        for key in [None, secrets.token_hex(32)]:
+            invalid = env.copy()
+            if key is None:
+                del invalid["OATH_MFA_KEY"]
+            else:
+                invalid["OATH_MFA_KEY"] = key
+            rejected = subprocess.run([ROOT / "bin/oath", "serve", "--config", "test.json"],
+                                      cwd=directory, env=invalid, timeout=5, capture_output=True)
+            assert rejected.returncode != 0 and b"InvalidMfaKey" in rejected.stderr + rejected.stdout
+
+        with running(directory, port, env):
             _, body = request(port, "/api/auth/get-session", 200, cookie)
             assert json.loads(body)["user"] == user
             request(port, "/api/auth/revoke-sessions", 204, cookie, {})
-        with running(directory, port):
+        with running(directory, port, env):
             _, body = request(port, "/api/auth/get-session", 200, cookie)
             assert json.loads(body) is None
-    print("Session persistence, revocation and graceful shutdown passed")
+            credentials = {"email": "ada@example.org", "password": "sample password"}
+            for code in [totp(secret, 1), codes[0]]:
+                challenge, body = request(port, "/api/auth/sign-in/email", 202, data=credentials)
+                assert challenge.startswith("__Host-oath-mfa=") and json.loads(body)["mfaRequired"]
+                assert json.loads(request(port, "/api/auth/get-session", 200, challenge)[1]) is None
+                login, body = request(port, "/api/auth/mfa/verify", 200, challenge, {"code": code})
+                assert login.startswith("__Host-oath=") and json.loads(body)["user"] == user
+                request(port, "/api/auth/mfa/verify", 401, challenge, {"code": codes[1]})
+    print("Persistence, revocation, MFA, key checks and graceful shutdown passed")
 
 
 if __name__ == "__main__":

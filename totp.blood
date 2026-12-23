@@ -1,0 +1,62 @@
+namespace oath
+
+/// RFC 6238, six decimal digits with a 30-second step.
+priv fn totp(seed: [u8], step: i64) -> str {
+    let counter = std.bytes.Bytes.new()
+    counter.push_u64_be(step.to_u64())
+    let mac = std.crypto.hmac_sha1(seed, counter.view_of())
+    let at = (mac[19] & 15u8).to_u64()
+    let value = (mac[at] & 127u8).to_u64() * 16777216 + mac[at + 1].to_u64() * 65536 +
+        mac[at + 2].to_u64() * 256 + mac[at + 3].to_u64()
+    let code = "${value % 1000000}"
+    while code.len() < 6 { code = "0$code" }
+    code
+}
+
+priv fn matching_step(seed: [u8], code: str, time: i64, last: i64) -> i64 {
+    let step = time / 30
+    let matched: i64 = -1
+    for candidate in [step - 1, step, step + 1] {
+        if candidate >= 0 && candidate > last && std.crypto.ct_eq(totp(seed, candidate), code) {
+            matched = candidate
+        }
+    }
+    matched
+}
+
+@derive(Copy)
+pub struct MfaKey { priv bytes: [u8; 32] }
+
+pub fn mfa_key(hex: str) -> MfaKey fails { Error } {
+    let bytes = [0u8; 32]
+    if hex.len() != 64 { fail .Unavailable }
+    let .Ok(_) = try std.enc.hex_decode(hex, mut bytes) else { fail .Unavailable }
+    MfaKey { bytes }
+}
+
+@derive(sql.Row)
+priv struct Factor {
+    pub nonce: str,
+    pub sealed: str,
+    pub last_step: i64,
+}
+
+priv fn seal_seed(key: MfaKey, user: str, seed: [u8]) -> Factor needs { std.sys.Random } fails { Error } {
+    let nonce = random_hex(12)?
+    let bytes = [0u8; 12]
+    let .Ok(_) = try std.enc.hex_decode(nonce, mut bytes) else { fail .Unavailable }
+    let out = std.bytes.Bytes.new()
+    let .Ok(_) = try std.crypto.chacha20_poly1305_seal(key.bytes, bytes, user, seed, mut out) else { fail .Unavailable }
+    Factor { nonce, sealed: std.enc.hex_str(out.view_of()), last_step: -1 }
+}
+
+priv fn open_seed(key: MfaKey, user: str, factor: Factor) -> std.bytes.Bytes fails { Error } {
+    let nonce = [0u8; 12]
+    let sealed = [0u8; 36]
+    if factor.nonce.len() != 24 || factor.sealed.len() != 72 { fail .Unavailable }
+    let .Ok(_) = try std.enc.hex_decode(factor.nonce, mut nonce) else { fail .Unavailable }
+    let .Ok(_) = try std.enc.hex_decode(factor.sealed, mut sealed) else { fail .Unavailable }
+    let out = std.bytes.Bytes.new()
+    let .Ok(_) = try std.crypto.chacha20_poly1305_open(key.bytes, nonce, user, sealed, mut out) else { fail .Unavailable }
+    out
+}

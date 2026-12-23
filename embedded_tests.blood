@@ -10,13 +10,13 @@ test "mount validates the origin and registers only configured route groups" {
     assert basic.len() == 10
     assert basic.route_pattern(CALLBACK_ROUTE).is_none()
     let full = http.RouterBuilder.new()
-    mount(mut full, Config { origin: ORIGIN, providers: Providers { google: .Some(google_app()) }, mail: true })?
+    mount(mut full, Config { origin: ORIGIN, providers: Providers { google: .Some(google_app()) }, mail: true, mfa: .Some(test_key()?) })?
     let router = full.compile()?
-    assert router.len() == 18
+    assert router.len() == 22
     assert (router.route_pattern(CALLBACK_ROUTE) ?? "") == "/api/auth/callback/{provider}"
     assert is_auth_route(CALLBACK_ROUTE) && !is_mail_route(CALLBACK_ROUTE)
     assert is_mail_route(1013) && is_mail_route(1017)
-    assert !is_auth_route(1018)
+    assert is_mfa_route(1018) && !is_auth_route(1022)
 }
 
 test "authenticated identity is scoped to a validated request" {

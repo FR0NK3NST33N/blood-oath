@@ -41,8 +41,8 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 #letter{margin:12px 0 0;border-top:1px solid var(--line);padding-top:12px}
 #inbox p{margin:4px 0 12px;font-size:13px}
 #verified{color:#366445;font-size:13px}
-#methods,#sessions{margin-top:24px}
-#sessions summary{cursor:pointer;font:normal 23px Georgia,serif;letter-spacing:-.5px}
+#methods,#sessions,#factor{margin-top:24px}
+#sessions summary,#factor summary{cursor:pointer;font:normal 23px Georgia,serif;letter-spacing:-.5px}
 #sessionCount{color:var(--wine);font:600 13px ui-monospace,monospace;vertical-align:middle}
 #sessions .row{align-items:center;justify-content:space-between;margin:12px 0}
 #sessions p{font-size:13px;margin:0}
@@ -56,6 +56,12 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 .method small{margin-left:auto;color:#756972;font-weight:400}
 .method button{width:auto;min-height:36px;padding:6px 12px;color:var(--wine)}
 #forgot{margin-top:14px}
+#factor p{margin:12px 0;font-size:13px}
+#seed,#codes{display:block;margin:12px 0;padding:13px;background:#fcf7f3;border:1px dashed #cfafa8;border-radius:10px;overflow-wrap:anywhere;white-space:pre-wrap;user-select:all;color:var(--wine);font:13px/1.8 ui-monospace,monospace}
+#codes{font-size:clamp(10px,2.5vw,13px);line-height:2}
+#factorState{font:600 13px system-ui;color:#366445}
+#factor a{color:var(--wine)}
+#challengeCode,#setupCode{font-family:ui-monospace,monospace}
 [hidden]{display:none!important}
 @media(max-width:720px){body{padding:14px}main{grid-template-columns:1fr;max-width:480px}aside{padding:22px;flex-direction:row;align-items:center}.brand{font-size:17px}.mode{font-size:10px}.art{display:none}section{padding:32px 24px;min-height:0}h1{font-size:34px}}
 </style>
@@ -94,6 +100,13 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 <button class="primary">Send reset email</button>
 <footer><button class="link" type="button" id="back">Back to sign in</button></footer>
 </form>
+<form id="challenge" hidden>
+<h1>Two-step sign-in</h1>
+<p>Enter a fresh code from your authenticator or one unused recovery code. This request expires in five minutes.</p>
+<label>Authenticator or recovery code<input id="challengeCode" required autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="32"></label>
+<button class="primary">Verify and sign in</button>
+<footer><button type="button" class="link" id="cancelChallenge">Back to sign in</button></footer>
+</form>
 <div id="member" hidden>
 <h1>Signed in</h1><p>Your local session is active.</p>
 <dl><dt>Name</dt><dd id="display"></dd><dt>Email</dt><dd id="address"></dd><dt>User ID</dt><dd id="uid"></dd><dt>Session expires</dt><dd id="expiry"></dd></dl>
@@ -106,6 +119,26 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 <div class="method" id="githubMethod">GitHub <small></small><button id="githubAction"></button></div>
 <p id="methodHint"></p>
 </div>
+<details id="factor" hidden>
+<summary>Two-step sign-in <span id="factorState"></span></summary>
+<form id="setup">
+<p>Start within five minutes of signing in. Confirming a new authenticator signs out other sessions and replaces any old recovery codes.</p>
+<label id="oldField" hidden>Current authenticator or recovery code<input id="oldCode" autocomplete="one-time-code" maxlength="32"></label>
+<button id="startSetup">Set up authenticator</button>
+</form>
+<form id="enroll" hidden>
+<p>Add this setup key to your authenticator as a time-based account. Keep it private.</p>
+<code id="seed"></code>
+<p><a id="otpLink">Open authenticator app</a></p>
+<label>New six-digit code<input id="setupCode" required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"></label>
+<button>Confirm authenticator</button>
+</form>
+<div id="backup" hidden>
+<p><strong>Save these ten recovery codes now.</strong> Each works once. Store them separately from your authenticator. You won’t see them again.</p>
+<pre id="codes"></pre>
+<button id="saved">I saved my codes</button>
+</div>
+</details>
 <details id="sessions">
 <summary>Active sessions <span id="sessionCount"></span></summary>
 <div class="row"><p>Each sign-in creates a session.</p><button class="link" id="refreshSessions">Refresh</button></div>
@@ -204,6 +237,10 @@ async function api(path, data) {
       const error=await response.json()
       throw new Error(error.code==='INVALID_PASSWORD'?'Choose a different password.':'This message is invalid or expired. Request a new one.')
     }
+    if(response.status===401 && path.startsWith('mfa/')) {
+      const error=await response.json()
+      throw new Error(error.code==='FRESH_LOGIN_REQUIRED'?'Sign out and sign in again before setup.':'Invalid or expired code. Use a fresh code. After five failures, wait five minutes and start again.')
+    }
     if(response.status===401 && ['list-sessions','revoke-session'].includes(path)) {
       await show(null)
       throw new Error('This session has ended. Sign in again.')
@@ -222,6 +259,10 @@ async function run(action) {
   try { await action() } catch(e) { el('message').textContent=e.message }
 }
 async function show(session) {
+  el('challenge').hidden=true
+  el('challengeCode').value=''
+  clearSetup()
+  el('factor').hidden=true
   el('forgot').hidden=signup || !settings.simulated
   el('guest').hidden=!!session
   el('member').hidden=!session
@@ -230,6 +271,7 @@ async function show(session) {
     el('methods').hidden=true
     await showMethods()
     await showSessions()
+    if(settings.mfa) await showFactor()
     el('display').textContent=session.user.name
     el('address').textContent=session.user.email
     el('uid').textContent=session.user.id
@@ -253,12 +295,74 @@ el('auth').onsubmit=event=>{
   run(async()=>{
     const data={email:el('email').value,password:el('password').value}
     if(signup) data.name=el('name').value
-    await api(signup?'sign-up/email':'sign-in/email',data)
+    const result=await api(signup?'sign-up/email':'sign-in/email',data)
+    if(result.mfaRequired) return challenge()
     const session=await api('get-session')
     if(!session) throw new Error('Session cookie unavailable. Open http://localhost:14317 in Chrome.')
     await show(session)
   })
 }
+function challenge(){
+  el('password').value=''
+  el('guest').hidden=true
+  el('member').hidden=true
+  el('challenge').hidden=false
+  el('challengeCode').focus()
+}
+el('cancelChallenge').onclick=()=>run(async()=>{
+  await api('sign-out',{})
+  location.replace('/')
+})
+el('challenge').onsubmit=event=>{
+  event.preventDefault()
+  run(async()=>{
+    const session=await api('mfa/verify',{code:el('challengeCode').value.trim()})
+    await show(session)
+  })
+}
+function clearSetup(){
+  el('seed').textContent=''
+  el('codes').textContent=''
+  el('otpLink').removeAttribute('href')
+  el('oldCode').value=''
+  el('setupCode').value=''
+  el('enroll').hidden=true
+  el('backup').hidden=true
+  el('setup').hidden=false
+}
+async function showFactor(){
+  const {enabled}=await api('mfa/status')
+  el('factor').hidden=false
+  el('factorState').textContent=enabled?'On':'Off'
+  el('oldField').hidden=!enabled
+  el('oldCode').required=enabled
+  el('startSetup').textContent=enabled?'Replace authenticator':'Set up authenticator'
+}
+el('setup').onsubmit=event=>{
+  event.preventDefault()
+  run(async()=>{
+    const {secret,uri}=await api('mfa/setup',{code:el('oldCode').value.trim()})
+    el('oldCode').value=''
+    el('setup').hidden=true
+    el('seed').textContent=secret
+    el('otpLink').href=uri
+    el('enroll').hidden=false
+    el('setupCode').focus()
+  })
+}
+el('enroll').onsubmit=event=>{
+  event.preventDefault()
+  run(async()=>{
+    const {codes}=await api('mfa/confirm',{code:el('setupCode').value.trim()})
+    clearSetup()
+    el('setup').hidden=true
+    el('codes').textContent=codes.join('\n')
+    el('backup').hidden=false
+    await showFactor()
+    await showSessions()
+  })
+}
+el('saved').onclick=clearSetup
 async function authorize(provider,path) {
   const {url}=await api(path,{provider})
   if(!settings.simulated) return location.assign(url)
@@ -352,6 +456,10 @@ run(async()=>{
     box=sessionStorage.demoInbox ||= Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('')
     el('inbox').hidden=false
     await readInbox()
+  }
+  if(new URLSearchParams(location.search).get('mfa')==='1') {
+    history.replaceState(null,'','/')
+    return challenge()
   }
   await show(await api('get-session'))
   const error=new URLSearchParams(location.search).get('error')

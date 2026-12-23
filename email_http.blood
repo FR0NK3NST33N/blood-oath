@@ -26,7 +26,7 @@ pub fn handle_email(req: http.Request, origin: str) -> http.Response
         Error.InvalidSession => http.Response.status_json(401)
         Error.InvalidToken => http.Response.error_json(400, "INVALID_TOKEN", "Invalid or expired token")
         Error.InvalidPassword => http.Response.error_json(400, "INVALID_PASSWORD", "Invalid password")
-        Error.AccountConflict | Error.LastMethod | Error.NotLinked |
+        Error.MfaRequired | Error.InvalidCode | Error.AccountConflict | Error.LastMethod | Error.NotLinked |
         Error.Unavailable | Error.InvalidEmail | Error.InvalidName | Error.EmailTaken |
         Error.InvalidCredentials | Error.InvalidState | Error.ProviderRejected | Error.UnverifiedEmail => http.Response.status_json(500)
     }

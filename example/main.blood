@@ -5,6 +5,7 @@ priv const ORIGIN: str = "http://localhost:14317"
 @derive(Copy, std.Json)
 priv struct Settings {
     pub simulated: bool,
+    pub mfa: bool,
     pub google: bool,
     pub github: bool,
 }
@@ -53,7 +54,7 @@ priv layer Site(page: str, config: oath.Config, simulated: bool): http.App
                 .with_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
         }
         if req.route_id == 2 {
-            let flags = Settings { simulated, google: config.providers.google.is_some(), github: config.providers.github.is_some() }
+            let flags = Settings { simulated, mfa: config.mfa.is_some(), google: config.providers.google.is_some(), github: config.providers.github.is_some() }
             return http.Response.json(200, flags).with_header("Cache-Control", "no-store")
         }
         if simulated && (oath.is_mail_route(req.route_id) || req.route_id == 3) {
@@ -63,6 +64,10 @@ priv layer Site(page: str, config: oath.Config, simulated: bool): http.App
                 return inbox(req, box).with_header("Cache-Control", "no-store")
             }
             provide { Inbox(box) } { return oath.handle_email(req, ORIGIN) }
+        }
+        if oath.is_mfa_route(req.route_id) {
+            let .Some(key) = config.mfa else { return http.Response.status_json(503) }
+            return oath.handle_mfa(req, config.origin, key)
         }
         let response = oath.handle_with_providers(req, config.origin, config.providers)
         if req.route_id == oath.CALLBACK_ROUTE && response.status >= 400 {
@@ -75,7 +80,7 @@ priv layer Site(page: str, config: oath.Config, simulated: bool): http.App
 }
 
 priv fn serve(simulated: bool) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, http.Client }
-    fails { sql.Error, std.sys.IoError, std.Malformed, http.RouteConflict } {
+    fails { oath.Error, sql.Error, std.sys.IoError, std.Malformed, http.RouteConflict } {
     oath.install()?
     if simulated {
         sql.exec_script("CREATE TABLE demo_inbox(box TEXT PRIMARY KEY,kind TEXT,email TEXT,token TEXT,expires_at BIGINT,digest TEXT)")?
@@ -83,6 +88,13 @@ priv fn serve(simulated: bool) needs { sql.Db, std.sys.Clock, std.sys.Random, st
     let _ = oath.purge_expired()?
     let page = std.sys.Fs.read_text("example/index.html")?
     let config = oath.Config { origin: ORIGIN, providers: providers(simulated), mail: simulated }
+    if simulated {
+        let .Ok(bytes) = try std.sys.Random.bytes(32) else { fail oath.Error.Unavailable }
+        config.mfa = .Some(oath.mfa_key(std.enc.hex_str(bytes))?)
+    } else if std.sys.Env.var("OATH_MFA_KEY") is .Some(hex) {
+        config.mfa = .Some(oath.mfa_key(hex)?)
+    }
+    oath.check_mfa_key(config.mfa)?
     let mode = if simulated { "simulated providers, temporary database" } else { "live providers, local SQLite" }
     std.sys.Stdio.write_out("Blood Oath · $ORIGIN · $mode\n")?
     provide { Site(page, config, simulated) } {
@@ -91,7 +103,7 @@ priv fn serve(simulated: bool) needs { sql.Db, std.sys.Clock, std.sys.Random, st
     }
 }
 
-pub fn main() fails { sql.Error, std.sys.IoError, std.Malformed, http.RouteConflict } {
+pub fn main() fails { oath.Error, sql.Error, std.sys.IoError, std.Malformed, http.RouteConflict } {
     provide { std.sys.Host } {
         if (std.sys.Env.var("OATH_DEMO") ?? "") == "1" {
             provide { sql.sqlite.Memory, http.Client.Stub(.empty()) } {

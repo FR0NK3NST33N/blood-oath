@@ -96,8 +96,10 @@ priv fn social_callback(req: http.Request, origin: str) -> http.Response
         }
         return reply.with_added_header("Set-Cookie", flow_cookie("", 0))
     }
-    let reply = match (try complete_social(origin, Callback { state, verifier, code })) {
-        .Ok(login) => http.Response.empty(303).with_header("Location", "/")
+    let reply = match (try social_sign_in(origin, Callback { state, verifier, code })) {
+        .Ok(.Challenge(token)) => http.Response.empty(303).with_header("Location", "/?mfa=1")
+            .with_header("Set-Cookie", challenge_cookie(token, CHALLENGE_SECONDS))
+        .Ok(.SignedIn(login)) => http.Response.empty(303).with_header("Location", "/")
             .with_header("Set-Cookie", login_cookie(req, login.token))
         .Err(.InvalidState) => { return http.Response.status_json(400) }
         .Err(.EmailTaken) => http.Response.error_json(409, "ACCOUNT_CONFLICT", "Use the original sign-in method")

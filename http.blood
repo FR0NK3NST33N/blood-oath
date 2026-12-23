@@ -117,7 +117,13 @@ priv fn dispatch(req: http.Request, origin: str) -> http.Response
                 .Err(_) => { return http.Response.status_json(500) }
             }
         }
+        let challenge = http.cookie_str_opt(req.wire(), req.rx.view_of(), MFA_COOKIE) ?? ""
+        if !challenge.is_empty() {
+            let hashed = digest(challenge)
+            let _ = sql"DELETE FROM oath_challenges WHERE digest=$hashed".exec()?
+        }
         return http.Response.no_content().with_header("Set-Cookie", cookie("", 0))
+            .with_added_header("Set-Cookie", challenge_cookie("", 0))
     }
     if req.body_bytes().len() > 8192 { return http.Response.status_json(413) }
     let media = (req.header("Content-Type") ?? "").split(";")
@@ -143,5 +149,5 @@ priv fn dispatch(req: http.Request, origin: str) -> http.Response
         return login_response(req, try change_password(token, data.currentPassword, data.newPassword))
     }
     let .Ok(data) = try req.json<Credentials>() else { return http.Response.status_json(400) }
-    login_response(req, try sign_in(data.email, data.password))
+    password_response(req, data)
 }

@@ -70,6 +70,12 @@ pub struct Callback {
 
 pub fn complete_social(origin: str, input: Callback) -> Login
     needs { sql.Db, std.sys.Clock, std.sys.Random, Provider } fails { Error } {
+    let .SignedIn(login) = social_sign_in(origin, input)? else { fail .MfaRequired }
+    login
+}
+
+pub fn social_sign_in(origin: str, input: Callback) -> SignIn
+    needs { sql.Db, std.sys.Clock, std.sys.Random, Provider } fails { Error } {
     if input.state.len() != 64 { fail .InvalidState }
     let identity = exchange_identity(origin, input, "")?
     social_login(Provider.id(), identity)?
@@ -100,15 +106,15 @@ priv struct Account {
     pub name: str,
 }
 
-priv fn social_login(provider: str, identity: Identity) -> Login
+priv fn social_login(provider: str, identity: Identity) -> SignIn
     needs { sql.Db, std.sys.Clock, std.sys.Random } fails { Error } {
     let token = random_hex(32)?
     let new_id = random_hex(16)?
-    sql.tx_write(|mut tx: sql.Tx| -> Login {
+    sql.tx_write(|mut tx: sql.Tx| -> SignIn {
         provide { sql.InTx(tx.id()) } {
             let row = resolve_account(provider, identity, new_id)?
             let user = User { id: row.id.clone(), email: row.email.clone(), name: row.name.clone() }
-            issue(user, token, row.password_hash)?
+            first_factor(user, token, row.password_hash)?
         }
     }) catch {
         Error.EmailTaken => { fail .EmailTaken }

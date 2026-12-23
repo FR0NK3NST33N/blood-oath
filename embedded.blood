@@ -1,15 +1,18 @@
 namespace oath
 
-/// Use a trusted canonical origin. Route IDs 1000–1017 are reserved for Oath.
+/// Use a trusted canonical origin. Route IDs 1000–1021 are reserved for Oath.
 pub struct Config {
     pub origin: str,
     pub providers: Providers = Providers {},
     pub mail: bool = false,
+    pub mfa: Option<MfaKey> = .None,
 }
 
 pub const CALLBACK_ROUTE: u32 = 1012
 
-pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= 1017 }
+pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= 1021 }
+
+pub fn is_mfa_route(id: u32) -> bool { id >= 1018 && id <= 1021 }
 
 pub fn is_mail_route(id: u32) -> bool { id >= 1013 && id <= 1017 }
 
@@ -32,6 +35,12 @@ pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConfli
         b.add(.Post, "/api/auth/link-social", 1010)?
         b.add(.Post, "/api/auth/sign-in/social", 1011)?
         b.add(.Get, "/api/auth/callback/{provider}", CALLBACK_ROUTE)?
+    }
+    if config.mfa.is_some() {
+        b.add(.Get, "/api/auth/mfa/status", 1018)?
+        b.add(.Post, "/api/auth/mfa/setup", 1019)?
+        b.add(.Post, "/api/auth/mfa/confirm", 1020)?
+        b.add(.Post, "/api/auth/mfa/verify", 1021)?
     }
     if config.mail {
         b.add(.Post, "/api/auth/send-verification-email", 1013)?

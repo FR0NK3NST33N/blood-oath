@@ -35,7 +35,7 @@ Run `mise run serve` and `mise run notes` in separate terminals. Follow the [Typ
 
 Run `mise run projects` for a [protected projects API and curl walkthrough](projects/README.md). The [application](projects/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](example/main.blood) adds OAuth and optional mail delivery.
 
-In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1017 for Oath.
+In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1021 for Oath.
 
 ```blood
 fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -55,6 +55,7 @@ Run `mise run demo` and open [http://localhost:14317](http://localhost:14317). U
 - **Simulation** uses temporary SQLite and fixed test identities. Select Google or GitHub to exercise the callback, provider adapter and session cookie without leaving localhost. The page skips the provider consent screen and the HTTP client returns fixture data. Anyone using this mode can sign in as the fixtures. Restarting clears all accounts.
 - **Simulated inbox** works only in simulation. Create an account, select **Send verification email**, then **Verify email** in the inbox. Sign out, choose **Forgot password?**, and use the same address to try recovery. The inbox shows the latest active message for this tab. Anyone who can reach the demo can request a reset for any demo password account. Use disposable data only and never expose the demo to a network.
 - **Linked accounts** appear under **Sign-in methods**. Verify a password account in the simulated inbox, then select **Link** beside Google or GitHub. Sign out and sign in through that provider to check the user ID. Use **Unlink** to disconnect it. Start with a fresh simulation if another account already owns the fixture.
+- **Two-step sign-in** is available in simulation. Within five minutes of signing in, open **Two-step sign-in**, select **Set up authenticator** and add the key to a test authenticator app. Confirm with its six-digit code, save all ten recovery codes, then sign out. Wait for a new code before signing in again. Restarting the demo discards both the database and the encryption key.
 - **Active sessions** lists each sign-in separately. Sign in to the same account in a second browser or private window. Open **Active sessions** in the first browser and choose **Sign out** beside the other session. Refresh the second window to confirm it has been signed out.
 - **Live OAuth** uses a separate persistent database at `example/oath.db`. Stop the demo first with Ctrl-C. Export one or both credential pairs in the server shell, then run `mise run example`. Only configured providers are enabled. Email registration, sign-in, session details and sign-out work in both modes.
 
@@ -110,7 +111,7 @@ Pass the incoming `http.Request` to `oath.handle(req, "https://app.example.org")
 | Method and path under `/api/auth` | JSON fields | Success |
 | --- | --- | --- |
 | POST `/sign-up/email` | `name`, `email`, `password` | 200, session and cookie |
-| POST `/sign-in/email` | `email`, `password` | 200, session and cookie |
+| POST `/sign-in/email` | `email`, `password` | 200, session and cookie, or 202 for MFA |
 | GET `/get-session` | — | 200, session or `null` |
 | GET `/list-sessions` | — | 200, array of active sessions |
 | POST `/revoke-session` | `id` from the list | 204, keeps the current cookie |
@@ -123,6 +124,29 @@ The `__Host-oath` cookie uses Secure, HttpOnly, SameSite=Lax and Path=/. Respons
 Both session management endpoints return 401 for an invalid caller. Individual revocation returns 400 for a malformed ID and 404 when no other active session matches. Use `/sign-out` to end the current session.
 
 Run `install()` on existing databases to add the optional device labels. HTTP sign-ins derive a display hint from the User-Agent without storing the raw header or IP address. The label can be inaccurate or spoofed. Direct API logins and older sessions display “Unknown device”. Revocation applies to one sign-in, even if another session uses the same device. See [session tests](sessions_tests.blood).
+
+### Two-step sign-in
+
+MFA is opt-in per account. The demo generates a temporary encryption key. For persistent use, configure a stable [server key](server/README.md#authenticator-key). Upgrade every process sharing the database before enabling MFA. Older binaries do not check the new tables.
+
+For embedded use, pass a random 32-byte key encoded as 64 hexadecimal characters to `oath.mfa_key`. Set `config.mfa = .Some(key)` before mounting. Call `oath.check_mfa_key(config.mfa)` after `install()` on startup. Dispatch `oath.is_mfa_route(req.route_id)` requests to `oath.handle_mfa(req, config.origin, key)` before dispatching other auth routes.
+
+All POST requests require the configured Origin and JSON. Keep codes as strings to preserve leading zeroes.
+
+| Route under `/api/auth` | Input | Response |
+| --- | --- | --- |
+| GET `/mfa/status` | Session cookie | 200 with `enabled` |
+| POST `/mfa/setup` | Session cookie and `{"code":""}` for first setup, or an existing proof for replacement | 200 with a Base32 `secret` and `otpauth` provisioning `uri` |
+| POST `/mfa/confirm` | Same session and `{"code":"012345"}` from the new authenticator | 200 with ten single-use recovery strings in `codes` |
+| POST `/mfa/verify` | Challenge cookie and `code` from the authenticator or a recovery code | 200 with a full session, a new session cookie and an expired challenge cookie |
+
+Start setup within five minutes of signing in. The pending setup lasts five minutes and is tied to that session. An existing authenticator stays active until confirmation. A replacement requires a fresh old-factor code or another unused recovery code at setup. A supplied recovery code is consumed immediately. Confirmation invalidates other sessions, pending challenges and previous recovery codes. Save the new codes before leaving the page. They cannot be retrieved later. There is no administrative reset or disable route.
+
+For enrolled users, a valid password returns 202 with `{"mfaRequired":true}`. OAuth redirects to `/?mfa=1`. Both issue only a five-minute HttpOnly `__Host-oath-mfa` challenge cookie. Preserve all Set-Cookie headers. Complete verification before treating sign-in as successful. Invalid or expired proofs return 401. After five failed attempts in a five-minute window, wait until the window expires and sign in again. Password recovery preserves the factor.
+
+For direct use, `begin_sign_in` and `social_sign_in` return either `.SignedIn(login)` or `.Challenge(token)`. Keep the challenge private and call `complete_mfa(key, token, code)`. The older `sign_in` and `complete_social` functions fail with `MfaRequired` for enrolled users. Enrollment uses `begin_enrollment`, `confirm_enrollment` and `mfa_enabled`. See [MFA tests](mfa_tests.blood).
+
+Authenticator codes follow [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) with HMAC-SHA-1, six digits and 30-second steps. The verifier allows one adjacent step in either direction and rejects previously accepted or older steps. The database stores ChaCha20-Poly1305 encrypted seeds bound to the user ID, digests of random 128-bit recovery codes and digests of challenge tokens. Never log provisioning responses, recovery codes or cookies. The application still needs abuse controls and a protected deployment.
 
 ### Optional email routes
 
@@ -184,7 +208,7 @@ const { url } = await response.json()
 window.location.assign(url)
 ```
 
-The browser carries the PKCE verifier in a ten-minute `__Host-oath-oauth` HttpOnly cookie. Starting a second sign-in replaces that cookie. The GET callback binds the state to the verifier and the configured callback URL. It consumes the pending row before exchanging the code. A failed exchange requires starting again. The successful response sets the normal session cookie, clears the verifier cookie and redirects to `/` with 303. Preserve both Set-Cookie headers. Avoid recording callback queries, cookies or provider request bodies in logs.
+The browser carries the PKCE verifier in a ten-minute `__Host-oath-oauth` HttpOnly cookie. Starting a second sign-in replaces that cookie. The GET callback binds the state to the verifier and the configured callback URL. It consumes the pending row before exchanging the code. A failed exchange requires starting again. For accounts without MFA, the successful response sets the normal session cookie, clears the verifier cookie and redirects to `/` with 303. Preserve both Set-Cookie headers. Avoid recording callback queries, cookies or provider request bodies in logs.
 
 The GitHub adapter requests `read:user` and `user:email`. It requires a [verified primary email](https://docs.github.com/en/rest/users/emails) and identifies returning users by provider ID and stable numeric GitHub ID. Provider tokens are never persisted. A different identity with the same email gets 409. Social-only accounts cannot use password login. Provider profile changes do not overwrite local account details.
 
@@ -208,7 +232,7 @@ For a custom transport use `list_accounts(token)`, `begin_link(origin, token)`, 
 
 The [Provider service](oauth.blood) borrows the provider boundary from [Goth](https://github.com/markbates/goth/blob/master/provider.go). Implement a Blood layer with a stable `id`, an `authorize` URL builder using the supplied state and S256 challenge, and `fetch_user` to redeem the code using the verifier and return a verified identity. The layer owns its credentials and outbound requests. Bind one provider per handler scope. [GitHub](github.blood) and [Google](google.blood) are the bundled adapters. [ExampleProvider](oauth_tests.blood) shows a second layer used only in tests.
 
-For a custom transport, call `oath.begin_social(origin)`, keep the verifier bound to the initiating browser and navigate to the returned URL. Pass the returned state, browser verifier and authorization code to `oath.complete_social(origin, oath.Callback { state, verifier, code })`. It returns the same `Login` as password sign-in.
+For a custom transport, call `oath.begin_social(origin)`, keep the verifier bound to the initiating browser and navigate to the returned URL. Pass the returned state, browser verifier and authorization code to `oath.complete_social(origin, oath.Callback { state, verifier, code })`. For MFA support use `oath.social_sign_in` instead and handle the challenge result.
 
 ## Verification
 
@@ -225,11 +249,11 @@ blood test --engine native replay_tests.blood
 
 The workspace contains the library, standalone server, projects API and OAuth demo. The underlying example command is `blood run demo.main` from the root. Set `OATH_DEMO=1` for simulation.
 
-`mise run model` runs the [replay models](replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). The OAuth model explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The email model explores 8 verification states and 32 password reset states, including two password resets that both pass the initial lookup before either commits. It checks single use, expiry, replacement, owner and purpose. Both models assume atomic database claims. It does not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
+`mise run model` runs the [replay models](replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). The OAuth model explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The email model explores 8 verification states and 32 password reset states, including two password resets that both pass the initial lookup before either commits. It checks single use, expiry, replacement, owner and purpose. The MFA model explores six states with two challenges competing for the same proof. All models assume atomic database claims. They do not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
 
 ## Defaults and limits
 
 - Email addresses use a restricted ASCII format. The whole address is trimmed and lowercased. Names are trimmed and limited to 128 bytes. Passwords are preserved exactly and must be 8–1024 UTF-8 bytes.
 - Password hashes use Argon2id with a random 16-byte salt encoded as hex and a 32-byte output. The parameters follow the [OWASP baseline](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) of 19 MiB, two passes and one lane. The schema assumes these parameters. Changing them requires a migration.
 - Sessions use 32 random bytes, store only a SHA-256 digest of the token, and expire after seven days without sliding renewal.
-- The application must provide HTTPS, abuse controls and rate limits. MFA and plugins are outside this release.
+- The application must provide HTTPS, abuse controls and rate limits. Plugins are outside this release.
