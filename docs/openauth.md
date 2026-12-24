@@ -17,7 +17,7 @@ Both projects can host sign-in and issue OAuth tokens. Choose based on how your 
 | Token validation | Opaque by default, optional RS256 JWTs with [offline verification](issuer.md#verify-locally-in-another-sdk) in Blood and all four SDKs | [JWT access tokens](https://openauth.js.org/docs/subject/) verified by client code |
 | Refresh replay | Replay revokes the grant online. Offline JWTs remain valid until expiry | [Configurable reuse and retention windows](https://openauth.js.org/docs/issuer/) |
 | Storage | [SQLite and PostgreSQL](storage.md), optional [Redis rate counters](storage.md#optional-redis-rate-limits) | [Key-value adapters](https://openauth.js.org/docs/), including memory, DynamoDB and Cloudflare KV |
-| Consumers | TypeScript, Go, .NET and Rust session clients and JWT verifiers. Independent OAuth client tested | [JavaScript client](https://openauth.js.org/docs/client/) and OAuth-compatible clients |
+| Consumers | TypeScript, Go, .NET and Rust [OAuth clients](issuer.md#oauth-client-sdks), session middleware and JWT verifiers | [JavaScript client](https://openauth.js.org/docs/client/) and OAuth-compatible clients |
 
 ## Moving from OpenAuth
 

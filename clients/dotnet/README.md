@@ -73,3 +73,24 @@ string? Subject(string token)
 Reject failed verification. Enforce business permissions separately. These helpers accept Blood Oath RS256 access tokens only. Existing session middleware continues to check cookies online. For immediate revocation or current custom attributes, use a [live lookup](../../docs/issuer.md#read-the-profile). Offline tokens can remain valid for up to five minutes after sign-out.
 
 Run `mise run verify-access` from the repository root for the shared issuer and offline SDK checks.
+
+## OAuth client
+
+Reuse an [OAuth client](../../docs/issuer.md#oauth-client-sdks) for the lifetime of the application. Omit `Audience` for opaque tokens.
+
+```csharp
+using var client = new OAuthClient(new OAuthOptions(
+    Issuer: "https://auth.example.org", ClientId: "notes",
+    RedirectUri: "https://notes.example.org/cb", Audience: "https://api.example.org"));
+
+var pending = client.Authorize();
+// Save pending in the initiating browser's server-side session and redirect to pending.Url.
+// Retrieve and remove it in the callback handler.
+var pair = await pending.ExchangeAsync(callbackUrl, ct);
+var profile = await client.ProfileAsync(pair.AccessToken, ct);
+var claims = await client.VerifyAsync(pair.AccessToken, ct); // JWT only
+var next = await client.RefreshAsync(pair.RefreshToken, ct);
+await client.RevokeAsync(next.RefreshToken, ct);
+```
+
+Use `profile.Sub` with the issuer for identity. Reject null verification results and failed requests. Serialize refreshes and save both new tokens together.

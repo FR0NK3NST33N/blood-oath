@@ -11,11 +11,15 @@ from urllib.parse import parse_qs, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "apps/server"))
+from discovery import check_discovery
 from issuer_smoke import CLIENTS, issuer_requests
 from resilience import configure
 from smoke import request, running
 
 DRIVERS = {
+    "rust": (ROOT, [ROOT / "target/debug/examples/oauth_contract"]),
+    "dotnet": (ROOT, ["dotnet", HERE / "dotnet/bin/Debug/net10.0/Check.dll"]),
+    "go": (ROOT / "clients/go", ["go", "run", HERE / "check.go"]),
     "typescript": (ROOT, ["node", HERE / "check.mjs"]),
 }
 
@@ -69,6 +73,7 @@ def main(folder):
             for client in clients:
                 exercise(label, cwd, args, config["origin"], client, user, issuer_requests(port, cookie))
 
+    check_discovery(DRIVERS, key)
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:

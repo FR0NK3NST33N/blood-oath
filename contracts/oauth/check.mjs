@@ -4,7 +4,18 @@ import { createClient } from "../../clients/typescript/dist/src/index.js";
 
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 const read = async () => JSON.parse((await lines.next()).value);
-const { issuer, clientId, redirectUri, audience, subject } = await read();
+const first = await read();
+if (first.probe) {
+  let verifier;
+  for (let i=0; i<7; i++) {
+    const value = i ? await read() : first;
+    if (value.probe) verifier = createClient(value);
+    const result = await verifier.verify(value.probe ?? value).catch(() => null);
+    console.log(result ? "yes" : "no");
+  }
+  process.exit(0);
+}
+const { issuer, clientId, redirectUri, audience, subject } = first;
 const client = createClient({ issuer, clientId, redirectUri, audience });
 const pending = client.authorize();
 console.log(pending.url);

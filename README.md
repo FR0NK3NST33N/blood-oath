@@ -124,7 +124,7 @@ Use the [standalone API](apps/server/README.md#run-locally) to check an Oath ses
 | [ASP.NET Core](clients/dotnet/README.md) | Authentication scheme and `[Authorize]` | `GET /me` on port 8080 |
 | [Rust](clients/rust/README.md) | Axum middleware and `Extension<Session>` | `GET /me` on port 8080 |
 
-All four SDKs also [verify JWT access tokens offline](docs/issuer.md#verify-locally-in-another-sdk) using your trusted public keys. Run `mise run verify-clients` to test both modes.
+All four SDKs handle [OAuth authorization, PKCE, token rotation and revocation](docs/issuer.md#oauth-client-sdks). They also [verify JWT access tokens offline](docs/issuer.md#verify-locally-in-another-sdk) using your trusted public keys. Run `mise run verify-clients` to test both modes.
 
 Follow the [protected endpoint walkthrough](contracts/v1/README.md#try-a-protected-endpoint) to check access before and after sign-out. For another language, implement the [v1 session contract](contracts/v1/README.md) using its [JSON Schema](contracts/v1/session.schema.json).
 

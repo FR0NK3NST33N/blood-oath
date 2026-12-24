@@ -169,3 +169,16 @@ The profile or UserInfo response adds a single claim. For example, the OAuth res
 Oath reads stored user attributes on each lookup. Only matching fields appear, with their original JSON types. Clearing the record yields an empty object. An incompatible record fails the request. Check each field your application requires and handle missing values explicitly. Keep sensitive data out of consent labels and logs.
 
 Ordinary scopes omit the claim. ID tokens never contain these fields. Refresh preserves the approved scope. The issuer uses the SQL records provisioned through the subject administrator, independently of any resolver supplied to embedded application code.
+
+## OAuth client SDKs
+
+Use the [TypeScript](../clients/typescript/README.md#oauth-client), [Go](../clients/go/README.md#oauth-client), [.NET](../clients/dotnet/README.md#oauth-client) or [Rust](../clients/rust/README.md#oauth-client) OAuth client for the Blood Oath `profile` flow. Configure a trusted issuer, client ID and exact callback. Configure an audience only for JWT registrations. These helpers use the fixed Oath routes and work without OpenID discovery for opaque clients.
+
+1. Create one client per registration. Start authorization and retain the pending object in a server-side session bound to that browser. Keep it in memory on the same process. It expires after ten minutes. Send only its authorization URL to the browser.
+2. On callback, remove the pending object from the session. Pass the registered redirect URI plus the original query. Never derive the expected origin from request headers. The SDK checks the URI, state, issuer and code and sends the PKCE verifier only to the configured issuer. Restart after denial, a missing pending object or an ambiguous exchange. Never retry a code exchange.
+3. Use profile lookup to check the current grant. Use JWT verification when the offline revocation window is acceptable. Verify the scope and apply application permissions separately. Neither flow grants application roles.
+4. Keep tokens out of logs, cookies and URLs. Serialize refreshes per grant and save both new tokens atomically. Revoke the current grant and clear local state on logout. The issuer browser session is separate.
+
+The OAuth client's JWT verifier checks discovery against the configured origin and exact JWKS path. It refuses redirects, limits each request to three seconds and caps responses at 64 KiB. It reuses public keys for one minute. A failed verification can trigger a reload, limited to one attempt per five seconds per client. During that interval a new key can be temporarily unrecognized. Publish overlapping keys before changing signers. An expired cache never authorizes requests during an outage.
+
+Run `mise run verify-oauth` to exercise all four clients against disposable opaque and JWT registrations, then test discovery, redirects, bounded reloads and rollover. The manual [client flow](#client-flow) also describes the protocol for other languages.

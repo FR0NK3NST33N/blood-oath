@@ -82,3 +82,25 @@ func subject(verifier *oath.AccessVerifier, token string) (string, bool) {
 Reject failed verification. Enforce business permissions separately. These helpers accept Blood Oath RS256 access tokens only. Existing session middleware continues to check cookies online. For immediate revocation or current custom attributes, use a [live lookup](../../docs/issuer.md#read-the-profile). Offline tokens can remain valid for up to five minutes after sign-out.
 
 Run `mise run verify-access` from the repository root for the shared issuer and offline SDK checks.
+
+## OAuth client
+
+Use one [OAuth client](../../docs/issuer.md#oauth-client-sdks) per registration. Omit `Audience` for opaque tokens.
+
+```go
+client, err := oath.NewOAuthClient(oath.OAuthOptions{
+    Issuer: "https://auth.example.org", ClientID: "notes",
+    RedirectURI: "https://notes.example.org/cb", Audience: "https://api.example.org",
+})
+if err != nil { return err }
+pending, err := client.Authorize()
+if err != nil { return err }
+// Keep pending in the initiating browser's server-side session. Redirect to pending.URL.
+// On callback, remove pending from that session and exchange once.
+pair, err := pending.Exchange(ctx, callbackURL)
+if err != nil { return err }
+profile, err := client.Profile(ctx, pair.AccessToken)
+if err != nil { return err }
+```
+
+Use `profile.Subject` with the issuer for identity. For JWTs, `client.Verify(ctx, pair.AccessToken)` caches discovered keys. Check every error. Serialize calls to `client.Refresh(ctx, pair.RefreshToken)`, save both new tokens together and call `client.Revoke(ctx, current.RefreshToken)` to end the grant.

@@ -67,3 +67,28 @@ fn subject(verifier: &AccessVerifier, token: &str) -> Option<String> {
 Reject failed verification. Enforce business permissions separately. These helpers accept Blood Oath RS256 access tokens only. Existing session middleware continues to check cookies online. For immediate revocation or current custom attributes, use a [live lookup](../../docs/issuer.md#read-the-profile). Offline tokens can remain valid for up to five minutes after sign-out.
 
 Run `mise run verify-access` from the repository root for the shared issuer and offline SDK checks.
+
+## OAuth client
+
+Reuse an [OAuth client](../../docs/issuer.md#oauth-client-sdks) across requests. Clones share the key cache. Use `None` for an opaque client audience.
+
+```rust
+use blood_oath::{OAuthClient, OAuthOptions};
+
+let client = OAuthClient::new(OAuthOptions {
+    issuer: "https://auth.example.org".into(),
+    client_id: "notes".into(),
+    redirect_uri: "https://notes.example.org/cb".into(),
+    audience: Some("https://api.example.org".into()),
+})?;
+let mut pending = client.authorize()?;
+// Store pending in the initiating browser's server-side session and redirect to pending.url.
+// Retrieve and remove it in the callback handler.
+let pair = pending.exchange(callback_url).await?;
+let profile = client.profile(&pair.access_token).await?;
+let claims = client.verify(&pair.access_token).await?; // JWT only
+let next = client.refresh(&pair.refresh_token).await?;
+client.revoke(&next.refresh_token).await?;
+```
+
+Use `profile.sub` with the issuer for identity. Reject verification errors. Serialize refreshes and save both new tokens together.

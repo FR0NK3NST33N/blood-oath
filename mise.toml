@@ -109,9 +109,19 @@ dotnet build contracts/access/dotnet -warnaserror
 python3 -B contracts/access/check.py
 """
 
+[tasks.verify-oauth]
+tools = { dotnet = "10.0.405" }
+description = "Test PKCE, key discovery, rotation and OAuth grants in all SDKs"
+depends = ["build-server", "build-typescript"]
+run = """
+cargo build --locked -p blood-oath --example oauth_contract
+dotnet build contracts/oauth/dotnet -warnaserror
+python3 -B contracts/oauth/check.py
+"""
+
 [tasks.verify-clients]
 description = "Run all four SDK session and offline access suites"
-depends = ["verify-typescript", "verify-go", "verify-dotnet", "verify-rust", "verify-access"]
+depends = ["verify-typescript", "verify-go", "verify-dotnet", "verify-rust", "verify-access", "verify-oauth"]
 
 [tasks.release]
 tools = { dotnet = "10.0.405" }

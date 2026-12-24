@@ -36,3 +36,5 @@ example/oath.db*
 
 /contracts/access/dotnet/bin/
 /contracts/access/dotnet/obj/
+/contracts/oauth/dotnet/bin/
+/contracts/oauth/dotnet/obj/
