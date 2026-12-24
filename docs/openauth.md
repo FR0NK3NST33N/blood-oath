@@ -125,6 +125,35 @@ Run `mise run oauth-demo` to start the [Notes example](../examples/oauth-client/
 4. Replace API verification with a live grant lookup or [bearer middleware](issuer.md#protect-a-bearer-route). Keep the expected issuer, audience, client and permissions specific to each route. Never retry a rejected token against a different issuer.
 5. Serialize refreshes, test logout and key rotation, then retire the old integration once existing sessions have drained. For rollback, restore the old sign-in entry point and require a new login. Tokens cannot be converted between issuers.
 
+### Prepare user attributes offline
+
+For one source issuer and one destination deployment, export the trusted user subjects you want to migrate into `subjects.json`. This helper expects the default `user` and `userID` shape. It accepts stable IDs made of ASCII letters, digits, dots, underscores, tildes and hyphens.
+
+```json
+[{"type":"user","properties":{"userID":"legacy-42","team":"alpha"}}]
+```
+
+Independently approve each link to an existing Oath account and save `links.json`. Keep both files private. The tool trusts these links and cannot prove account ownership.
+
+```json
+[{"userID":"legacy-42","oathUserId":"0123456789abcdef0123456789abcdef"}]
+```
+
+From the repository root, select an existing [user schema](subjects.md#custom-subject-schemas) and list the fields to copy. Only select nonsecret attributes the user may see.
+
+```sh
+python3 scripts/map-openauth.py subjects.json links.json review employee team
+```
+
+The helper requires a one-to-one match across both files and a fresh output directory. It writes one JSON file per Oath ID with only the selected properties. Review the files against your configured schema. Back up current attributes before applying each approved file because `subject set` replaces the entire record.
+
+```sh
+user_id=0123456789abcdef0123456789abcdef
+bin/oath subject set user "$user_id" "review/$user_id.json" --config oath.json
+```
+
+The CLI validates the schema at write time. Each update commits separately. Use the approved links to update application records separately, retaining issuer context. Passwords, sessions and provider accounts stay with their original issuer.
+
 ## Blood Oath limits
 
 Blood Oath is experimental. Its [OIDC adapter](oidc.md) signs users in through an external issuer. The [OpenID provider](openid-provider.md) issues signed ID tokens for sign-in and can sign short-lived API access tokens. See the [roadmap](../ROADMAP.md) for ongoing work.

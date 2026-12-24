@@ -40,9 +40,23 @@ def check(folder):
         env.update(GOOGLE_CLIENT_ID="test", GOOGLE_CLIENT_SECRET="test",
                    GITHUB_CLIENT_ID="test", GITHUB_CLIENT_SECRET="test")
     path.write_text(json.dumps(config))
-    payload = server / "fields.json"
-    payload.write_text(json.dumps(dict(kind="employee", properties=dict(team="alpha", private="not shared"))))
-    command(server, env, "subject", "set", "user", user, payload.name)
+    subjects, links = folder / "users.json", folder / "links.json"
+    output = server / "review"
+    args = [sys.executable, ROOT / "scripts/map-openauth.py", subjects, links, output, "employee", "team", "private"]
+    source = dict(type="user", properties=dict(userID="legacy", team="alpha", private="not shared", ignored="omit"))
+    link = dict(userID="legacy", oathUserId=user)
+    for rows, mapping in [([source, source], [link]), ([source], [link, dict(link, userID="other")]),
+                          ([source], [dict(link, userID="unknown")]), ([source], [dict(link, oathUserId="../bad")])]:
+        subjects.write_text(json.dumps(rows))
+        links.write_text(json.dumps(mapping))
+        assert subprocess.run(args, capture_output=True).returncode == 2 and not output.exists()
+    subjects.write_text(json.dumps([source]))
+    links.write_text(json.dumps([link]))
+    subprocess.run(args, check=True)
+    payload = output / (user + ".json")
+    assert json.loads(payload.read_text()) == dict(kind="employee", properties=dict(team="alpha", private="not shared"))
+    assert subprocess.run(args, capture_output=True).returncode == 2
+    command(server, env, "subject", "set", "user", user, str(payload.relative_to(server)))
     first = folder / "first.pem"
     second = folder / "second.pem"
     for key, prior in [(first, []), (second, [str(first)+".jwks.json"])]:
