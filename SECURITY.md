@@ -6,7 +6,13 @@ Blood Oath is experimental. Use disposable accounts in isolated development envi
 
 [Report a vulnerability privately on GitHub](https://github.com/FR0NK3NST33N/blood-oath/security/advisories/new). Please keep vulnerability details out of public issues, pull requests and discussions.
 
-Include the affected release or commit, platform, deployment mode, expected behavior and impact. Describe how to reproduce the problem with disposable accounts on a system you control. Redact cookies, tokens, passwords, private keys, connection strings and personal data.
+Please include the following in the private report.
+
+- The release or commit, platform and deployment mode
+- What you expected, what happened and who could be affected
+- Steps to reproduce with disposable accounts on a system you control
+
+Remove cookies, tokens, passwords, private keys, connection strings and personal data before sharing logs or screenshots.
 
 Use the private advisory thread to coordinate follow-up and disclosure. If you accidentally shared credentials, revoke or rotate them promptly.
 

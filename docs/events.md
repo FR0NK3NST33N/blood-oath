@@ -1,6 +1,19 @@
 # Authentication events
 
-The embedded library and standalone server record authentication actions in the database table `oath_events`. Each row has a monotonic `id`, Unix time in seconds (`occurred_at`), a fixed `action`, and an internal `user_id`. For `service.*` events this field contains a service ID prefixed with `svc_`. Consumers should distinguish these from user IDs. For `api_key.*` events it contains the public `key_` ID. Rejected passwords have an empty user ID. There is no payload field for names, addresses, credentials, cookies, request bodies or provider responses. Protect access to the database since user IDs still connect activity to accounts.
+Read `oath_events` to track authentication changes. Use `session.created` to count new sessions. An accepted password or passkey can still lead to an MFA challenge.
+
+## Event fields
+
+| Field | Value |
+| --- | --- |
+| `id` | Increasing cursor. Gaps are possible. |
+| `occurred_at` | Unix time in seconds |
+| `action` | One of the actions below |
+| `user_id` | User ID, `svc_` service ID for `service.*`, public `key_` ID for `api_key.*`, or empty for rejected passwords |
+
+The table excludes names, addresses, credentials, cookies and request or provider payloads. Restrict database access because IDs still connect activity to accounts.
+
+## Actions
 
 | Actions | Meaning |
 | --- | --- |
@@ -29,14 +42,19 @@ priv layer ConsoleEvents: oath.EventSink needs { std.sys.Stdio } {
 }
 ```
 
-With the layer in scope, call `oath.dispatch_events(cursor)?` and persist its return value after each successful page. An unchanged cursor means there are no new events. A failed callback leaves the caller's cursor unchanged. Use event IDs for deduplication because the next attempt can replay events. See the [tests](../packages/oath/events_tests.blood).
+1. With the layer in scope, call `oath.dispatch_events(cursor)?`.
+2. Persist the returned cursor after each successful page. An unchanged cursor means you’re caught up.
+3. On failure, retry with the previous cursor. Deduplicate by event ID because a page can replay. See the [event tests](../packages/oath/events_tests.blood).
 
 ## Retention and access
 
 Embedded applications choose when to call `oath.purge_events_before(unix_seconds)`. The standalone server removes older records on startup and during cleanup. Configure `auditRetentionDays` from 1 to 3650 in server JSON. The default is 30. Consumers must keep up with retention. For local inspection use a protected, consistent database backup and query the following fields.
 
 ```sql
-SELECT id, occurred_at, action, user_id FROM oath_events ORDER BY id DESC LIMIT 100;
+SELECT id, occurred_at, action, user_id
+FROM oath_events
+ORDER BY id DESC
+LIMIT 100;
 ```
 
 No public event endpoint is mounted. The local table is mutable by database administrators. Use an independently protected destination if you need tamper-resistant retention.

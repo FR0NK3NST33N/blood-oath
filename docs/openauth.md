@@ -1,6 +1,11 @@
 # Blood Oath and OpenAuth
 
-Both projects can host a sign-in experience and issue OAuth tokens. The largest design difference is how an application validates access. Blood Oath looks up an opaque credential against current database state. OpenAuth encodes application-defined subjects in JWT access tokens. See the [OpenAuth overview](https://openauth.js.org/docs/) and [subject reference](https://openauth.js.org/docs/subject/).
+Both projects can host sign-in and issue OAuth tokens. Choose based on how your application validates access.
+
+- **Blood Oath** checks opaque credentials against the database on each lookup. Use it for [live session checks](../contracts/v1/README.md) or an embedded Blood service.
+- **[OpenAuth](https://openauth.js.org/docs/)** encodes [application-defined subjects](https://openauth.js.org/docs/subject/) in signed JWTs that clients can verify locally.
+
+## Integration options
 
 | Capability | Blood Oath | OpenAuth |
 | --- | --- | --- |
@@ -14,6 +19,8 @@ Both projects can host a sign-in experience and issue OAuth tokens. The largest 
 | Storage | [SQLite and PostgreSQL](storage.md) | [Key-value adapters](https://openauth.js.org/docs/), including memory, DynamoDB and Cloudflare KV |
 | Consumers | TypeScript, Go, .NET and Rust session clients. Independent OAuth client tested | [JavaScript client](https://openauth.js.org/docs/client/) and OAuth-compatible clients |
 
-Blood Oath also includes [scoped machine credentials](api-keys.md), session revocation and an [authentication event stream](events.md). This comparison describes documented surfaces. It makes no claim that an unlisted feature is impossible to implement in either project.
+## Blood Oath limits
 
-For a Blood service or an application that needs live session checks, Blood Oath offers a direct integration. For applications that need portable signed tokens, flexible subject schemas or edge-native deployment, OpenAuth has the stronger fit today. Blood Oath remains experimental. It can consume external identities or act as an [OpenID provider](openid-provider.md). Signed ID tokens support sign-in while access tokens still require online checks.
+Blood Oath is experimental. Its [OIDC adapter](oidc.md) signs users in through an external issuer. The [OpenID provider](openid-provider.md) issues signed ID tokens for sign-in while access tokens still require online checks. See the [roadmap](../ROADMAP.md) for ongoing work.
+
+For machine access and auditing, see [scoped API keys](api-keys.md) and [authentication events](events.md).

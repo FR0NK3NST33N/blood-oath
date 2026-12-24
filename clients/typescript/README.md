@@ -1,6 +1,6 @@
 # Blood Oath for Node.js
 
-A server-side TypeScript client for the Blood Oath v1 session contract. Requires Node.js 22 or newer and uses no runtime dependencies. The [sample backend](../../examples/node-api/app.ts) uses only Node at runtime. Run Oath separately to handle credentials, cookies and sessions. Use test accounts while Blood Oath is experimental.
+Check sessions from a Node.js 22+ backend using the TypeScript client. It has no runtime dependencies. The [sample API](../../examples/node-api/app.ts) keeps notes in memory. Oath handles accounts and cookies separately.
 
 ## Try the notes API
 
@@ -22,19 +22,47 @@ curl -fsS -c "$jar" -H "Origin: $auth" -H 'Content-Type: application/json' \
   -d '{"name":"Ada","email":"ada-notes@example.org","password":"example passphrase"}' \
   "$auth/api/auth/sign-up/email"
 curl -fsS -b "$jar" "$app/api/me"
+```
+
+### Save a private note
+
+In the same shell, add a note and check that the list includes it.
+
+```sh
 curl -fsS -b "$jar" -H "Origin: $app" -H 'Content-Type: application/json' \
   -d '{"text":"Review the bridge plans"}' "$app/api/notes"
 curl -fsS -b "$jar" "$app/api/notes"
+```
+
+### Verify sign-out
+
+Reuse the original cookie after signing out. Expect `401`.
+
+```sh
 curl -fsS -b "$jar" -X POST -H "Origin: $auth" "$auth/api/auth/sign-out"
 curl -i -b "$jar" "$app/api/notes"
 rm "$jar"
 ```
 
-The final request returns 401 even with the original cookie. To repeat with the same account, post the email and password to `/api/auth/sign-in/email` instead of registering again. Notes live only in the Node process and disappear at restart. Oath stores the account in SQLite. The sample does not store passwords or query Oath's database.
+To repeat, send the email and password to `/api/auth/sign-in/email`. Restarting Node clears the notes. The account stays in Oath’s database.
 
 ## Use in another backend
 
-Build a local package with `npm ci && npm pack` in the client directory. Install the resulting tarball in a separate ESM project using `npm install /path/to/blood-oath-0.1.0.tgz`. No registry publication is required.
+Build the SDK from the repository root.
+
+```sh
+cd clients/typescript
+npm ci --ignore-scripts
+npm pack
+```
+
+In your ESM project, install the archive using the path to the file npm created.
+
+```sh
+npm install /path/to/blood-oath-0.1.0.tgz
+```
+
+### Validate each request
 
 ```ts
 import { OathClient, OathUnavailable } from "blood-oath";
@@ -59,6 +87,8 @@ export async function me(req: IncomingMessage, res: ServerResponse) {
   }
 }
 ```
+
+### Configure the connection
 
 Set `origin` to the exact public Oath origin without a trailing slash. The sample reads `OATH_ORIGIN` and optionally `OATH_ENDPOINT`. The endpoint defaults to the public origin. It can instead point directly to Oath on loopback or via HTTPS. These values come from trusted deployment configuration. Never derive them from request headers. The client sends the configured public Host, forwards only the session cookie and does not follow redirects or cache session lookups.
 

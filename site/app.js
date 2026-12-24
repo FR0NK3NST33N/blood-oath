@@ -25,6 +25,7 @@ highlight()
 
 for (const block of document.querySelectorAll('.code')) {
   const button = block.querySelector('button')
+  if (!button) continue
   const code = block.querySelector('code')
   const raw = code.textContent
   if (document.body.classList.contains('index')) {

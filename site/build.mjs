@@ -150,7 +150,7 @@ for (const [i, p] of pages.entries()) {
     renderer: {
       heading({ depth, text, tokens }) {
         const id = slugger.slug(text)
-        headings.push({ id, text })
+        headings.push({ id, text, depth })
         return `<h${depth} id="${id}"><a href="#${id}">${this.parser.parseInline(tokens)}</a></h${depth}>`
       },
       link({ href, tokens }) {
@@ -158,7 +158,18 @@ for (const [i, p] of pages.entries()) {
       },
       code({ lang, text }) {
         const safe = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
-        return `<div class="code"><div class="toolbar">${icon('terminal')}${lang === 'sh' ? 'Terminal' : lang || 'Code'}<button aria-label="Copy code">${icon('copy')}</button></div><pre><code>${safe}</code></pre></div>`
+        const file = /^(?:blood|json) ([\w.-]+\.(?:blood|json))$/.exec(lang)?.[1]
+        const command = /^sh ([\w -]+)$/.exec(lang)?.[1]
+        const output = lang === 'text Output'
+        const languages = {
+          sh: 'Terminal', bash: 'Bash', blood: 'Blood', json: 'JSON',
+          ts: 'TypeScript', js: 'JavaScript', go: 'Go', rust: 'Rust',
+          csharp: 'C#', sql: 'SQL', nginx: 'NGINX', text: 'Text',
+        }
+        const label = file || command || (output ? 'Output' : languages[lang] || lang || 'Code')
+        const symbol = file ? 'file-code' : output ? 'text-align-start' : 'terminal'
+        const copyButton = output ? '' : `<button aria-label="Copy ${file || command || 'code'}">${icon('copy')}</button>`
+        return `<div class="code${output ? ' output' : ''}"><div class="toolbar">${icon(symbol)}${label}${copyButton}</div><pre><code>${safe}</code></pre></div>`
       },
     },
   })
@@ -166,6 +177,10 @@ for (const [i, p] of pages.entries()) {
     .parse(p.md)
     .replaceAll('<table>', '<div class="table"><table>')
     .replaceAll('</table>', '</table></div>')
+  if (/<p>\||<\/thead>\s*<\/table>/.test(body)) {
+    throw Error(p.file + ' has an incomplete Markdown table on ' + p.url)
+  }
+
   const nav = Object.keys(groups)
     .map(
       (group) =>
@@ -179,7 +194,12 @@ for (const [i, p] of pages.entries()) {
           .join(''),
     )
     .join('')
-  const toc = headings.map((h) => `<a href="#${h.id}">${h.text}</a>`).join('')
+  const toc = headings
+    .map(({ depth, id, text }) => {
+      const nesting = depth === 3 ? ' class="subsection"' : ''
+      return `<a${nesting} href="#${id}">${text}</a>`
+    })
+    .join('')
   const pager = [pages[i - 1], pages[i + 1]]
     .map((q, j) =>
       q

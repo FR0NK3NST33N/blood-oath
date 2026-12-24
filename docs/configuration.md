@@ -1,5 +1,16 @@
 # Authentication policy
 
+Set only the fields you want to change. For example, to require 12-byte passwords and expire new sessions after eight hours, merge these fields into your server JSON.
+
+```json
+{
+  "password": { "minLength": 12 },
+  "session": { "expiresIn": 28800 }
+}
+```
+
+## Server defaults
+
 The [standalone server](../apps/server/README.md#configuration) reads JSON at startup. Add any of these optional keys at the top level of [the example file](../apps/server/oath.example.json). The values below are defaults. Durations are in seconds.
 
 ```json
@@ -12,7 +23,9 @@ The [standalone server](../apps/server/README.md#configuration) reads JSON at st
 }
 ```
 
-In Blood, pass one policy to the application’s handlers. For example, to raise the minimum password length and shorten sessions for a private projects API, use the following configuration.
+## Embedded policy
+
+Use the same limits in Blood and name the app Projects.
 
 ```blood
 let config = oath.Config {
@@ -25,7 +38,7 @@ let config = oath.Config {
 }
 ```
 
-Mount with `oath.mount(mut b, config)?`. Use the same configuration when dispatching requests.
+Mount with `oath.mount(mut b, config)?`. Choose one handler per request and pass the same policy to it.
 
 ```blood
 oath.handle(req, config.origin, config.rate_limits, config.policy)
@@ -35,7 +48,9 @@ oath.handle_email(req, config.origin, config.rate_limits, config.policy)
 oath.handle_mfa(req, config.origin, key, config.policy)
 ```
 
-Choose the handler for the route and available capabilities. See the [playground](../apps/playground/main.blood). Direct credential and enrollment functions also accept a trailing policy. Omitting it selects defaults. Startup and route mounting reject invalid values. The [HTTP rate limits](../README.md#http-rate-limits) are independent.
+See the [playground dispatch order](../apps/playground/main.blood). Direct credential and enrollment functions also accept a trailing policy. Omitting it selects defaults. Startup and route mounting reject invalid values. The [HTTP rate limits](../README.md#http-rate-limits) are independent.
+
+## Allowed values
 
 | Setting | Behavior |
 | --- | --- |
@@ -43,6 +58,7 @@ Choose the handler for the route and available capabilities. See the [playground
 | `session.expiresIn` | 1–31,536,000. Applies to new sessions and their cookies, including OAuth, MFA and password changes. Existing sessions retain their original expiry and creation time. |
 | `password.minLength` | 8–1,024 UTF-8 bytes for registration, changes and resets. Existing passwords still work. |
 | `password.allowRegistration` | When false, password registration returns 403. Existing accounts and social sign-in remain available. |
+| `password.requireEmailVerification` | Requires mail. Unverified password sign-ins return `202` when enabled. |
 | `email.verificationExpiresIn` | 1–86,400. Requires mail delivery. |
 | `email.resetExpiresIn` | 1–3,600. Pass the same policy to `oath.request_password_reset(email, policy)` in the mail worker. The standalone server passes this policy to its reset worker. |
 | `mfa.issuer` | Overrides the app name for new authenticator enrollments. |
@@ -74,4 +90,10 @@ A new pending credential replaces the previous one. Pending credentials expire a
 
 For direct Blood calls use `begin_sign_up` and `begin_sign_in`. Handle `.Verification(token)` by passing the private token to `request_verification` and `verify_email`. The login-only `sign_up` helper rejects a verification-required policy before creating an account.
 
-Try the flow with `OATH_DEMO_REQUIRE_VERIFICATION=1 OATH_DEMO=1 blood run demo.main`. The standalone server rejects required verification with `MailerRequired` if mail is disabled. By default both settings are false.
+### Try required verification
+
+```sh
+OATH_DEMO_REQUIRE_VERIFICATION=1 OATH_DEMO=1 blood run demo.main
+```
+
+The standalone server rejects required verification with `MailerRequired` if mail is disabled. By default both settings are false.

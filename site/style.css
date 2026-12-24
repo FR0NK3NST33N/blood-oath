@@ -221,6 +221,10 @@ nav a[aria-current] {
   border-left: 1px solid #333;
   padding: 6px 0 6px 14px;
 }
+.outline .subsection {
+  padding-left: 26px;
+  font-size: 12px;
+}
 .outline a.active {
   color: var(--red);
   border-color: var(--red);
@@ -374,6 +378,8 @@ pre code {
   background: none;
   padding: 0;
   display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .command:before {
   content: '$';
@@ -382,9 +388,13 @@ pre code {
   user-select: none;
 }
 table {
+  width: 100%;
   border-collapse: collapse;
   font-size: 13px;
   overflow-wrap: normal;
+}
+td code {
+  overflow-wrap: anywhere;
 }
 td,
 th {
@@ -548,13 +558,103 @@ input {
     font-size: 11px;
   }
 }
-.index pre code {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 @media (max-width: 480px) {
   .index pre {
     padding: 14px 10px;
     font-size: 13px;
+  }
+}
+
+.index #choose-an-integration {
+  scroll-margin-top: 150px;
+}
+.index #choose-an-integration ul {
+  list-style: none;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  margin: 0;
+}
+.index #choose-an-integration li {
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+}
+.index #choose-an-integration a {
+  display: grid;
+  grid-template-columns: 21ch 1fr auto;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  padding: 16px 0;
+  text-decoration: none;
+  color: #bcb9b6;
+  line-height: 1.55;
+}
+.index #choose-an-integration strong {
+  font-size: 14px;
+}
+.index #choose-an-integration a::after {
+  content: '→';
+  color: var(--red);
+  font-size: 18px;
+}
+.index #choose-an-integration a:is(:hover, :focus-visible) strong {
+  color: var(--red);
+}
+.index summary {
+  padding-top: 16px;
+}
+@media (max-width: 1250px) {
+  .index #choose-an-integration a {
+    grid-template-columns: 1fr auto;
+    gap: 3px 16px;
+    padding: 13px 0;
+  }
+  .index #choose-an-integration a::after {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+}
+
+article details {
+  margin: 14px 0;
+  font-size: 14px;
+}
+article summary {
+  color: var(--red);
+  cursor: pointer;
+}
+article summary:hover {
+  color: var(--paper);
+}
+article .code + .code {
+  margin-top: -8px;
+}
+article .output {
+  background: transparent;
+  border: 0;
+  border-left: 2px solid var(--line);
+  border-radius: 0;
+}
+article .output .toolbar {
+  background: transparent;
+  border: 0;
+}
+article .output pre {
+  padding: 2px 16px 6px;
+}
+@media (max-width: 600px) {
+  article pre {
+    padding: 14px 12px;
+    font-size: 13px;
+  }
+}
+
+.releases td code {
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
+  article :is(td, th) {
+    padding: 9px 8px;
+    font-size: 12px;
   }
 }

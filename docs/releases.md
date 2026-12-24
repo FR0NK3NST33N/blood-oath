@@ -1,57 +1,91 @@
 # Server releases
 
-Use [GitHub Releases](https://github.com/FR0NK3NST33N/blood-oath/releases) to find a published version and its assets. If none is listed, [build from source](../README.md#run-locally). Releases are experimental. Use disposable test accounts only.
+[Run from source](../README.md#run-locally) to try Oath today. For prebuilt servers, check [GitHub Releases](https://github.com/FR0NK3NST33N/blood-oath/releases). The steps below apply once a release lists downloads.
+
+> **Experimental** — Use disposable accounts only. Keep Oath out of production.
 
 ## Choose an archive
 
-The standalone server includes the authentication API, SQLite and PostgreSQL support. It runs without a Blood installation. The browser playground and client SDKs are available in the source repository.
+Download **one archive** and **`SHA256SUMS`** from the same release into an empty directory. The server includes SQLite and PostgreSQL support. You don’t need Blood installed.
 
-| Host | Archive suffix |
+| System | Filename ends in |
 | --- | --- |
-| Linux x86-64, built on Ubuntu 24.04 | `linux-x86_64.tar.gz` |
-| Linux arm64, built on Ubuntu 24.04 | `linux-arm64.tar.gz` |
+| Linux x86-64 | `linux-x86_64.tar.gz` |
+| Linux arm64 | `linux-arm64.tar.gz` |
 | macOS 15+ on Apple Silicon | `macos-arm64.tar.gz` |
 
-Download the archive and `SHA256SUMS` from the same release. Use an empty directory. Set the version without the leading `v` and select the correct platform. The following example uses Linux x86-64.
+<details>
+<summary>Platform requirements</summary>
 
-```sh
-version=0.1.0
-platform=linux-x86_64
-name="blood-oath-$version-$platform"
-awk -v file="$name.tar.gz" '$2 == file' SHA256SUMS | shasum -a 256 -c - &&
-  tar -xzf "$name.tar.gz" &&
-  "./$name/oath" --help
+Linux builds target Ubuntu 24.04. The macOS binary has no Apple Developer ID signature or notarization. For other environments, [build from source](../README.md#install-blood-for-native-development).
+
+</details>
+
+## Verify the download
+
+In the download directory, run the command for your platform.
+
+```sh Linux
+sha256sum --ignore-missing -c SHA256SUMS
 ```
 
-On Linux without `shasum`, replace `shasum -a 256 -c -` with `sha256sum -c -`. Stop if verification fails. The checksums check file integrity. The macOS build has no Apple Developer ID signature or notarization.
+```sh macOS
+shasum -a 256 --ignore-missing -c SHA256SUMS
+```
+
+Continue only if **your archive’s filename** appears with `OK`. The command skips other platforms’ files.
 
 ## Start the server
 
-From the same directory, run the following command. Keep the working directory writable. The default SQLite database is `./oath.db`, outside the versioned folder.
-
-```sh
-"./$name/oath" serve
+```sh Extract and start
+tar -xzf blood-oath-*.tar.gz &&
+  ./blood-oath-*/oath serve
 ```
 
-Expect a listener on `http://localhost:8787`. Try the [session walkthrough](../apps/server/README.md#test-a-session) in another terminal. To customize settings, copy the bundled `oath.example.json` to your working directory, edit it and pass the file to `serve --config`.
+Leave the server running. In a second terminal, check that it can read the database.
+
+```sh Check readiness
+curl -i http://localhost:8787/readyz
+```
+
+**HTTP 204** means you can [create a test session](../apps/server/README.md#test-a-session). Press Ctrl-C to stop the server. Accounts stay in `./oath.db` in the directory where you started it.
+
+<details>
+<summary>Use a custom configuration</summary>
+
+Stop the server. Copy the bundled example, then [edit the settings](../apps/server/README.md#configuration).
+
+```sh Copy the example
+cp -n blood-oath-*/oath.example.json oath.json
+```
+
+```sh Start with your settings
+./blood-oath-*/oath serve --config oath.json
+```
+
+</details>
 
 ## Container image
 
-For a release with a public container image, use its exact version from the release notes. Docker selects the Linux amd64 or arm64 image. This example keeps the port on host loopback and stores SQLite data in a named volume.
+If the release lists a public image, replace `VERSION` with its exact tag. Docker selects Linux amd64 or arm64.
 
-```sh
-version=0.1.0
+```sh Docker
 docker run --rm -p 127.0.0.1:8787:8787 \
-  -v oath-data:/data "ghcr.io/fr0nk3nst33n/blood-oath:$version"
+  -v oath-data:/data \
+  ghcr.io/fr0nk3nst33n/blood-oath:VERSION
 ```
 
-The standalone Docker volume is separate from Compose’s project-scoped volume. Reuse the same volume name across restarts. Stop the previous process before attaching another server to the database.
+Reuse `oath-data` to keep your accounts across restarts. [Docker Compose](../apps/server/README.md#docker-compose) uses a separate volume. Run only one server per SQLite database.
 
 ## Build a local release candidate
 
-Run `mise run release` in a Git checkout with Python 3.12+, Node.js 22+, npm, Go 1.22+, Rust and Cargo, Docker and `shasum`. Mise supplies Blood and .NET. Use `mise run release -- --no-image` to skip Docker. The build exports **HEAD** into a temporary directory. Commit the changes you want to test first.
+Start with [native setup](../README.md#install-blood-for-native-development). Install Python 3.12+, Node.js 22+, npm, Go 1.22+, Rust and Cargo, the .NET 10 SDK, Docker and `shasum`. The build exports **HEAD** into a temporary directory. Commit the changes you want to test first.
 
-The command checks the SDK versions against the Blood package, smoke-tests the host executable and runs the example applications against packaged clients. With Docker it also checks readiness, exports a loadable image and packages the Linux executable when its platform differs from the host. Each run covers the available host and Docker platforms only.
+```sh
+python3 -B scripts/release.py
+```
+
+Add `--no-image` to skip Docker. The command checks the SDK versions against the Blood package, smoke-tests the host executable and runs the example applications against packaged clients. With Docker it also checks readiness, exports a loadable image and packages the Linux executable when its platform differs from the host. Each run covers the available host and Docker platforms only.
 
 The command prints a directory under `dist/` after all checks pass. It creates a local Docker tag when enabled. It never pushes packages, images or Git tags. The checks are repeatable, but toolchain and dependency differences can change artifact bytes.
 

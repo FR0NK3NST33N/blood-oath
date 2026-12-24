@@ -1,12 +1,12 @@
 # Hosted sign-in and account management
 
-Blood Oath can serve a same-origin account page at `/auth`. It leaves the home page available to your application. The page is off by default. HTML, CSS, JavaScript and the landscape illustration ship in the binary. The page needs JavaScript and cookies and loads no third-party assets.
+Enable `/auth` to give users sign-in and account settings while your application keeps `/`. The page is off by default. The binary includes all assets. Browsers need JavaScript and cookies.
 
 ## Try it locally
 
-Save this as `hosted.json` in the repository root.
+After [native setup](../README.md#install-blood-for-native-development), save this file in the repository root.
 
-```json
+```json hosted.json
 {
   "origin": "http://localhost:8787",
   "bind": "127.0.0.1",
@@ -20,8 +20,11 @@ Save this as `hosted.json` in the repository root.
 }
 ```
 
-```sh
-mise run build-server
+Build the CLI and start it with your configuration.
+
+```sh Server
+mkdir -p bin
+blood build oathserver.main --release -o bin/oath
 bin/oath serve --config hosted.json
 ```
 
@@ -50,13 +53,15 @@ The page follows the [server configuration](../apps/server/README.md#configurati
 
 - `password.allowRegistration` controls the registration form. The server enforces the password policy.
 - Configure mail for verification and password recovery. Links open `/auth#verify-email=TOKEN` or `/auth#reset-password=TOKEN`. The page removes the fragment from the address bar and asks for confirmation. Verify in the same browser that requested the email.
-- Set `OATH_MFA_KEY` to enable authenticator setup, replacement and two-step sign-in. Save recovery codes when prompted.
+- Set the [authenticator key](../apps/server/README.md#authenticator-key) to enable authenticator setup, replacement and two-step sign-in. Save recovery codes when prompted.
 - Enable `passkeys` for verified accounts on [supported browsers](passkeys.md).
 - Configure OAuth providers to offer social sign-in and account linking. Keep the registered callback paths under `/api/auth/callback/`. Successful callbacks return to `/auth`, including the pending MFA or verification step where needed.
 
 ## Deployment
 
-Forward `/auth`, `/auth/*` and `/api/auth/*` to the same server on one public HTTPS origin, preserving the configured Host. Leave the page's content security policy and no-store headers intact. Your application can link directly to `/auth`. After sign-in the page shows account settings. The [optional OAuth issuer](issuer.md) adds a consent step and redirects only to registered callbacks. Your application still checks sessions and resource permissions on protected requests.
+- Forward `/auth`, `/auth/*` and `/api/auth/*` on one HTTPS origin. Preserve the configured Host, content security policy and no-store headers.
+- Link to `/auth` from your app. After sign-in, users see account settings. The [OAuth issuer](issuer.md) adds consent and redirects to registered callbacks.
+- Check sessions and resource permissions on each protected request.
 
 ## Embed in Blood
 
@@ -72,4 +77,10 @@ For provider callbacks, pass the response through `oath.hosted_redirect(move res
 
 ## Test the UI
 
-After building the server, run `node apps/server/hosted_smoke.cjs` with Playwright and its Chromium browser installed. The check uses a temporary database, local mail relay and virtual authenticator. It exercises account creation, verification, password change and recovery, passkey enrollment, MFA enrollment, recovery-code sign-in and session revocation.
+With the CLI built and Playwright Chromium installed, run the browser check from the repository root.
+
+```sh
+node apps/server/hosted_smoke.cjs
+```
+
+The test uses a temporary database, local relay and virtual authenticator. It covers registration, email verification, password changes and recovery, passkeys, MFA, recovery codes and session revocation.

@@ -1,25 +1,39 @@
 # Install the Blood library
 
-Use `blood pkg add` to bring Oath into your own project. This example creates a user in memory, reads the session and signs out. You need Git, [Blood 0.0.20 and its native build prerequisites](https://github.com/anomalyco/blood/blob/v0.0.20/README.md#get-started). You can leave the Oath server and Docker stopped.
+Create a test account, read its session and sign out. SQLite runs in memory, so each run starts fresh.
 
-> **Experimental** — Use disposable accounts only. Blood’s cryptography and TLS are unaudited.
+You need Git and [Blood 0.0.20 with its native build tools](https://github.com/anomalyco/blood/blob/v0.0.20/README.md#get-started).
+
+> **Experimental** — Blood’s cryptography and TLS are unaudited. Use disposable accounts only.
 
 ## Create a project
 
-From a directory outside the Oath repository, run
+Start outside the Oath repository. [Skip this step for an existing app.](#declare-dependencies-and-permissions)
 
 ```sh
 blood new hello
 cd hello
 ```
 
-Already have an app? Keep its name, entry point and existing dependencies. Merge the entries below into your manifest. For a workspace, put `grants` in `workspace.blood` and the dependencies in the app’s `package.blood`.
-
 ## Declare dependencies and permissions
 
-Replace the new project’s `package.blood` with the following. Oath uses SQL, HTTP and TLS. SQLite provides the database for this example. Blood checks the permissions of the entire dependency graph during installation, even when your program only calls the session API.
+Replace the new project’s `package.blood`. Blood checks permissions for every dependency, including HTTP and TLS, even for this local example.
+
+<details>
+<summary>Adding Oath to an existing app?</summary>
+
+Keep your app’s name, entry point and dependencies. Merge the `deps` and `grants` below. In a workspace, put `grants` in `workspace.blood` and `deps` in the app’s `package.blood`.
+
+If you [declare `http` directly](../examples/blood-api/package.blood), replace the three grants starting with `["oath", "http"]` with these two. Keep the SQLite and TLS grants.
 
 ```blood
+Grant { via: ["http", "schedule"], caps: [.Clock] }
+Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+```
+
+</details>
+
+```blood package.blood
 Package {
     name: "hello"
     entry: "hello.main"
@@ -29,7 +43,10 @@ Package {
     ]
     grants: [
         Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
-        Grant { via: ["oath", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant {
+            via: ["oath", "http"]
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+        }
         Grant { via: ["oath", "http", "schedule"], caps: [.Clock] }
         Grant { via: ["oath", "http", "tls.io"], caps: [.Fs, .Net] }
         Grant { via: ["oath", "tls"], caps: [.Fs] }
@@ -37,62 +54,70 @@ Package {
 }
 ```
 
-If your app already declares `http` directly, omit the grant for `["oath", "http"]` and start the paths to `schedule` and `tls.io` at `"http"`. Keep the direct `http` dependency’s capabilities consistent with the [projects example](../examples/blood-api/package.blood).
-
 ## Install Oath
 
-Run this in the app directory. The command pins a [tested revision](https://github.com/FR0NK3NST33N/blood-oath/commit/c0ba49630df481d065dd04ecfe743e43d4894e3f) and selects the library inside the repository.
+From the directory containing `package.blood`, install this [tested revision](https://github.com/FR0NK3NST33N/blood-oath/commit/90aa28dfc0daf53533cf87da987b9fa5e2158208).
 
 ```sh
-blood pkg add github:FR0NK3NST33N/blood-oath@c0ba49630df481d065dd04ecfe743e43d4894e3f \
+blood pkg add github:FR0NK3NST33N/blood-oath@90aa28dfc0daf53533cf87da987b9fa5e2158208 \
   --path packages/oath \
   --caps Clock,Fs,Net,Process,Random,Scheduler
 ```
 
-Expect `pkg: added oath`. Commit both `package.blood` and `package.lock`. On another machine, run `blood pkg fetch` to restore the locked dependencies. To install a published release in a new project, replace the 40-character revision after `@` with an [existing Git tag](https://github.com/FR0NK3NST33N/blood-oath/tags). Keep the path and capabilities.
+Look for `pkg: added oath`, then commit `package.blood` and `package.lock`. On a new checkout, run `blood pkg fetch`.
 
-If you see `exceeds own caps ceiling`, check the `--caps` argument. For `authority approval required`, review the paths Blood prints against your dependency graph and update your grants before retrying.
+<details>
+<summary>Installation failed?</summary>
+
+- **`exceeds own caps ceiling`** — Check that you copied the full `--caps` argument.
+- **`authority approval required`** — Compare the dependency paths Blood prints with your `grants`. Review any missing permissions before retrying.
+
+</details>
 
 ## Run your first session
 
-Replace `main.blood` with this program. Change the namespace if you chose another project name.
+Replace `main.blood`. If you chose a different project name, update `namespace hello` in both files below.
 
-```blood
+```blood main.blood
 namespace hello
 
 pub fn main() fails { oath.Error, sql.Error, std.sys.IoError } {
     provide { std.sys.Host, sql.sqlite.Memory } {
         oath.install()?
         let login = oath.sign_up("Ada", "ada@example.org", "example passphrase")?
-        if oath.get_session(login.token)? is .Some(session) {
-            std.sys.Stdio.write_out("Hello, ${session.user.name}\n")?
+
+        let .Some(session) = oath.get_session(login.token)? else {
+            fail oath.Error.InvalidSession
         }
+        std.sys.Stdio.write_out("Hello, ${session.user.name}\n")?
+
         oath.sign_out(login.token)?
-        if oath.get_session(login.token)? is .None {
-            std.sys.Stdio.write_out("Signed out\n")?
-        }
+        std.sys.Stdio.write_out("Signed out\n")?
     }
 }
 ```
 
-Run `blood run`. You should see the following lines. The database disappears on exit, so you can run the example repeatedly.
+```sh
+blood run
+```
 
-```text
+```text Output
 Hello, Ada
 Signed out
 ```
 
 ## Test session revocation
 
-Save this as `main_tests.blood` beside `main.blood`.
+Save this test beside `main.blood`. It checks that the same token works before sign-out and fails afterward.
 
-```blood
+```blood main_tests.blood
 namespace hello
 
 test "sign-out revokes the session" {
     provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
         oath.install()?
         let login = oath.sign_up("Ada", "ada@example.org", "example passphrase")?
+
         assert oath.get_session(login.token)?.is_some()
         oath.sign_out(login.token)?
         assert oath.get_session(login.token)?.is_none()
@@ -100,10 +125,14 @@ test "sign-out revokes the session" {
 }
 ```
 
-Run `blood test --engine native`. Expect one passing test. The second lookup checks that the original token no longer grants access.
+```sh
+blood test --engine native
+```
+
+Expect one passing test.
 
 ## Next steps
 
-- [Use persistent SQLite or PostgreSQL](storage.md#embedded-blood-applications) for data that survives restarts.
-- [Mount the HTTP routes](../README.md#embed-oath-in-a-blood-service) to authenticate browser requests.
-- [Explore the library API](../README.md#library-api) for sign-in, password changes and session management.
+- [Persist accounts in SQLite or PostgreSQL](storage.md#embedded-blood-applications)
+- [Protect HTTP routes](../README.md#embed-oath-in-a-blood-service)
+- [Explore the library API](../README.md#library-api)

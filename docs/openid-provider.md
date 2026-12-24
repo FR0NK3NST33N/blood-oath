@@ -4,7 +4,7 @@ A registered public client can sign a user in through Blood Oath using authoriza
 
 ## Start a local provider
 
-Build the server with `mise run build-server`. The standalone signer requires `/usr/bin/openssl` on macOS or Linux. The provisioning script uses Node.js. Keep key material outside the repository and web root.
+[Build the server CLI](../CONTRIBUTING.md#standalone-server). The standalone signer requires `/usr/bin/openssl` on macOS or Linux. The provisioning script uses Node.js. Keep key material outside the repository and web root.
 
 ```sh
 umask 077
@@ -73,4 +73,10 @@ Oath checks the first key against a test signature at startup and checks each si
 
 Provide `oath.IdTokenSigner` in trusted host code. Its `sign(input)` returns an unpadded base64url RS256 signature of the supplied signing input. Set `config.openid` to `.Some(oath.openid_keys(public_jwks_json)?)` with that provider active. Enable hosted UI, register clients, reserve route IDs 1000–1044, and call `oath.handle_openid(req, config)` for issuer routes. Keep the signer in scope. The [standalone signer](../apps/server/signing.blood) is one implementation.
 
-Run `mise run smoke-server` and `mise run verify-postgres` with Node.js and OpenSSL available. For the independent browser flow, install Playwright Chromium and `oauth4webapi` 3, then run `node apps/server/hosted_smoke.cjs --openid`. These are interoperability checks for the supported subset. The OpenID Foundation certification suite has not been run.
+Run the [SQLite and PostgreSQL checks](storage.md#testing) with Node.js and OpenSSL available. For the independent browser flow, install Playwright Chromium and `oauth4webapi` 3, then run the browser check from the repository root.
+
+```sh
+node apps/server/hosted_smoke.cjs --openid
+```
+
+These are interoperability checks for the supported subset. The OpenID Foundation certification suite has not been run.

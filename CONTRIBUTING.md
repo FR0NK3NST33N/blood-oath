@@ -1,6 +1,12 @@
 # Contributing to Blood Oath
 
-Start with the [installation guide](README.md#run-locally). Use the native setup to work on the library, server or integration tests. Documentation changes require only Node.js and npm. Run commands from the repository root in a POSIX shell. Use disposable accounts and keep credentials and local databases out of commits.
+Run commands from the repository root in a POSIX shell. Use disposable accounts and keep credentials and local databases out of commits.
+
+| Change | Start here |
+| --- | --- |
+| Guides or site | [Documentation](#documentation) with Node.js 24 and npm |
+| Blood code | [Native setup](README.md#install-blood-for-native-development), then [workspace checks](README.md#verification) |
+| Server or SDK | [Build the CLI](#standalone-server), then run the relevant [client checks](#client-checks) |
 
 ## Library and examples
 
@@ -8,7 +14,13 @@ Run `blood test --engine native` during development. Before submitting changes, 
 
 ## External library installation
 
-Run `python3 scripts/check-embedded.py` to test the [published Git dependency](docs/embedded.md) with Blood and Git on your path. It builds a temporary project outside the workspace using the guide’s manifest, installation command, program and test. The check needs network access. Use `--ref` with a public full commit ID or tag to test a different revision. Uncommitted workspace changes are excluded.
+Test the [published Git dependency](docs/embedded.md) with Python 3, Blood and Git on your path.
+
+```sh
+python3 scripts/check-embedded.py
+```
+
+The script builds a temporary project outside the workspace using the guide’s manifest, installation command, program and test. The check needs network access. Use `--ref` with a public full commit ID or tag to test a different revision. Uncommitted workspace changes are excluded.
 
 ## Standalone server
 
@@ -21,6 +33,8 @@ python3 apps/server/smoke.py
 ```
 
 The [smoke suite](apps/server/smoke.py) starts temporary processes and checks account creation, restarts, session revocation and recovery. For PostgreSQL changes, run [the disposable Docker suite](docs/storage.md#testing) as well.
+
+For browser changes, run the [hosted UI check](docs/hosted-ui.md#test-the-ui) or the [issuer check](docs/issuer.md#checks-and-limits).
 
 ## Client checks
 
@@ -65,7 +79,7 @@ python3 -B contracts/v1/check_client.py target/debug/oath-example
 
 ## Documentation
 
-Edit the relevant guide or README. The [site generator](site/build.mjs) uses these sources directly. With Node.js 24 and npm, run
+Edit the relevant guide or README. The [site generator](site/build.mjs) uses these sources directly. Build the site with Node.js 24 and npm.
 
 ```sh
 (cd site && npm ci --ignore-scripts && npm run build)
