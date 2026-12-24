@@ -157,7 +157,6 @@ test "mail relay failures and redirects fail closed without a second request" {
 test "reset jobs coalesce and expire, and failures consume the job once" {
     provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, DisabledDelivery, ServerMailer } {
         oath.install()?
-        install_queue()?
         let _ = oath.sign_up("Ada", "ada@example.org", "correct horse")?
         let policy = oath.Policy {}
         oath.Mailer.queue_reset("ada@example.org")?

@@ -52,17 +52,6 @@ priv fn mail_now() -> i64 needs { std.sys.Clock } {
     std.sys.Clock.wall().ns / 1_000_000_000
 }
 
-priv fn install_queue() needs { sql.Db } fails { sql.Error } {
-    let guard = if sql.Db.dialect() is .Postgres { "SELECT pg_advisory_xact_lock(1868657768);" } else { "" }
-    sql.exec_script("""
-        $guard
-        CREATE TABLE IF NOT EXISTS oath_reset_queue (
-            address TEXT PRIMARY KEY NOT NULL, queued_at BIGINT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_reset_time ON oath_reset_queue(queued_at);
-        """)?
-}
-
 priv service Delivery {
     fn send(message: oath.EmailToken, verification: bool) fails { oath.Error };
 }

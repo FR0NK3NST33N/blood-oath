@@ -107,7 +107,7 @@ Follow the [projects walkthrough](examples/blood-api/README.md) on port 14318.
 
 ## Storage
 
-SQLite is the default. The [storage guide](docs/storage.md) covers PostgreSQL, embedded driver selection, transaction locking and the disposable PostgreSQL test suite.
+SQLite is the default. The server applies [versioned migrations](docs/storage.md#schema-migrations) at startup. Before upgrading, [back up your database](docs/storage.md#backup-and-recovery) and check `oath migrate --status`. The [storage guide](docs/storage.md) covers PostgreSQL, embedded driver selection, transaction locking and the disposable PostgreSQL test suite.
 
 ## Standalone authentication server
 

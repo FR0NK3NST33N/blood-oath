@@ -15,6 +15,7 @@ import tempfile
 from threading import Barrier
 from time import perf_counter
 
+from migrations import status
 from smoke import ROOT, request, running
 
 # Last hosted UI revision before the grant, refresh and OpenID tables.
@@ -127,7 +128,10 @@ def exercise(directory, workers, count):
         assert grace["id"] != user["id"]
     with closing(sqlite3.connect(database, isolation_level=None)) as db:
         assert "oath_users" in tables(db) and not tables(db) & NEW_TABLES
+        status(primary, env, 0, "pending")
+        assert "oath_schema_migrations" not in tables(db)
         with running(primary, port, env):
+            status(primary, env, 2, "current")
             assert NEW_TABLES <= tables(db)
             session(port, cookie, user)
             session(port, signed_out, None)

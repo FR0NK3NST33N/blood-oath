@@ -14,6 +14,8 @@ blood run oathserver.main -- serve
 
 The default server listens on IPv4 loopback at port `8787` and installs the schema in `./oath.db`. Use one process per SQLite file or [configure PostgreSQL](../../docs/storage.md). Press Ctrl-C or send SIGTERM to drain requests.
 
+Run `./bin/oath migrate --status [--config FILE.json]` to check the database before startup. Follow the [backup and migration guide](../../docs/storage.md#schema-migrations) before upgrading an existing installation.
+
 <details>
 <summary>Build a reusable executable</summary>
 

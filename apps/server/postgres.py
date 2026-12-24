@@ -12,6 +12,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from threading import Barrier
 
+from migrations import check_migrations
 from smoke import ROOT, request, running, smoke, totp
 
 
@@ -38,6 +39,22 @@ def postgres():
         yield container, f"postgres://oath:{password}@127.0.0.1:{port}/oath?sslmode=disable"
     finally:
         docker("rm", "-f", container)
+
+
+def postgres_migrations(container, url):
+    docker("exec", container, "createdb", "-U", "oath", "oath_upgrade")
+    env = dict(os.environ, OATH_DATABASE_URL=url.replace("/oath?", "/oath_upgrade?"))
+
+    def sql(statement):
+        return docker("exec", container, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+                      "-U", "oath", "-d", "oath_upgrade", "-c", statement)
+
+    def count():
+        return int(sql("SELECT COUNT(*) FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'oath_%'"))
+
+    with tempfile.TemporaryDirectory() as directory:
+        Path(directory, "test.json").write_bytes((ROOT / "apps/server/oath.postgres.example.json").read_bytes())
+        check_migrations(directory, env, sql, count)
 
 
 def check_writers(container, url):
@@ -148,6 +165,7 @@ def check_writers(container, url):
         for stack, _ in instances:
             stack.close()
         # Simulate sessions created before creation times were recorded.
+        sql("DROP TABLE oath_schema_migrations")
         sql("DROP TABLE oath_session_times")
         with running(directories[a], a, env):
             sessions = json.loads(request(a, "/api/auth/list-sessions", 200, cookie)[1])
@@ -158,5 +176,6 @@ def check_writers(container, url):
 
 if __name__ == "__main__":
     with postgres() as (container, url):
+        postgres_migrations(container, url)
         check_writers(container, url)
         smoke(postgres_url=url)

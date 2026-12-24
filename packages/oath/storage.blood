@@ -10,65 +10,99 @@ priv fn lock_auth(mut tx: sql.Tx) needs { sql.Db } fails { sql.Error } {
     }
 }
 
-pub fn install() needs { sql.Db } fails { sql.Error } {
-    let event_id = if sql.Db.dialect() is .Postgres {
+priv struct SchemaStep {
+    pub version: i64,
+    pub name: str,
+    pub statements: Vec<str>,
+}
+
+@derive(sql.Row)
+priv struct AppliedStep {
+    pub version: i64,
+    pub name: str,
+    pub checksum: str,
+}
+
+@derive(std.Json)
+pub struct MigrationStatus {
+    pub current: i64,
+    pub latest: i64,
+    pub state: str,
+}
+
+// Keep applied steps immutable. Each entry is one static statement, never user input.
+priv fn schema_steps(postgres: bool) -> Vec<SchemaStep> {
+    let event_id = if postgres {
         "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY"
     } else {
         "INTEGER PRIMARY KEY AUTOINCREMENT"
     }
-    // The PostgreSQL adapter sends the whole script as one simple query.
-    // Serialize first-time DDL when two standalone processes start together.
-    let guard = if sql.Db.dialect() is .Postgres { "SELECT pg_advisory_xact_lock(1868657768);" } else { "" }
-    sql.exec_script("""
-        $guard
+    let core = SchemaStep { version: 1, name: "accounts_and_sessions", statements: [
+        """
         CREATE TABLE IF NOT EXISTS oath_events (
             id $event_id,
             occurred_at BIGINT NOT NULL, action TEXT NOT NULL, user_id TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_event_time ON oath_events(occurred_at);
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_event_time ON oath_events(occurred_at)",
+        """
         CREATE TABLE IF NOT EXISTS oath_services (
             id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, disabled BIGINT NOT NULL DEFAULT 0
-        );
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS oath_api_keys (
             id TEXT PRIMARY KEY NOT NULL, digest TEXT NOT NULL UNIQUE,
             service_id TEXT NOT NULL REFERENCES oath_services(id) ON DELETE CASCADE,
             scopes TEXT NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
             revoked BIGINT NOT NULL DEFAULT 0, last_used_at BIGINT NOT NULL DEFAULT 0,
             uses BIGINT NOT NULL DEFAULT 0
-        );
-        CREATE INDEX IF NOT EXISTS oath_key_owner ON oath_api_keys(service_id);
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_key_owner ON oath_api_keys(service_id)",
+        """
         CREATE TABLE IF NOT EXISTS oath_service_sessions (
             digest TEXT PRIMARY KEY NOT NULL,
             service_id TEXT NOT NULL REFERENCES oath_services(id) ON DELETE CASCADE,
             expires_at BIGINT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_service_expiry ON oath_service_sessions(expires_at);
-        CREATE INDEX IF NOT EXISTS oath_service_owner ON oath_service_sessions(service_id);
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_service_expiry ON oath_service_sessions(expires_at)",
+        "CREATE INDEX IF NOT EXISTS oath_service_owner ON oath_service_sessions(service_id)",
+        """
         CREATE TABLE IF NOT EXISTS oath_users (
             id TEXT PRIMARY KEY NOT NULL,
             email TEXT NOT NULL UNIQUE,
             name TEXT NOT NULL,
             salt TEXT NOT NULL,
             password_hash TEXT NOT NULL
-        );
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS oath_passkeys (
             id TEXT PRIMARY KEY NOT NULL,
             user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             rp TEXT NOT NULL, point TEXT NOT NULL, backup BIGINT NOT NULL,
             sign_count BIGINT NOT NULL, label TEXT NOT NULL,
             created_at BIGINT NOT NULL, last_used BIGINT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_passkey_owner ON oath_passkeys(user_id,rp);
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_passkey_owner ON oath_passkeys(user_id,rp)",
+        """
         CREATE TABLE IF NOT EXISTS oath_verified (
             user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             email TEXT NOT NULL
-        );
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS oath_verifying (
             digest TEXT PRIMARY KEY NOT NULL,
             user_id TEXT UNIQUE NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             expires_at BIGINT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_verifying_expiry ON oath_verifying(expires_at);
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_verifying_expiry ON oath_verifying(expires_at)",
+        """
         CREATE TABLE IF NOT EXISTS oath_mail (
             digest TEXT PRIMARY KEY NOT NULL,
             user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
@@ -76,83 +110,191 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
             purpose TEXT NOT NULL,
             expires_at BIGINT NOT NULL,
             UNIQUE(user_id, purpose)
-        );
-        CREATE INDEX IF NOT EXISTS oath_mail_expiry ON oath_mail(expires_at);
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_mail_expiry ON oath_mail(expires_at)",
+        """
         CREATE TABLE IF NOT EXISTS oath_accounts (
             provider TEXT NOT NULL,
             subject TEXT NOT NULL,
             user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             PRIMARY KEY(provider, subject)
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS oath_user_provider ON oath_accounts(user_id,provider);
+        )
+        """,
+        "CREATE UNIQUE INDEX IF NOT EXISTS oath_user_provider ON oath_accounts(user_id,provider)",
+        """
         CREATE TABLE IF NOT EXISTS oath_pending (
             digest TEXT PRIMARY KEY NOT NULL,
             challenge TEXT NOT NULL,
             callback TEXT NOT NULL,
             expires_at BIGINT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_pending_expiry ON oath_pending(expires_at);
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_pending_expiry ON oath_pending(expires_at)",
+        """
         CREATE TABLE IF NOT EXISTS oath_sessions (
             digest TEXT PRIMARY KEY NOT NULL,
             user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             expires_at BIGINT NOT NULL
-        );
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS oath_session_times (
+            digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
+            created_at BIGINT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS oath_mfa (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            nonce TEXT NOT NULL, sealed TEXT NOT NULL, last_step BIGINT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS oath_setup (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            session_digest TEXT NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
+            nonce TEXT NOT NULL, sealed TEXT NOT NULL, expires_at BIGINT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS oath_recovery (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_mfa(user_id) ON DELETE CASCADE
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS oath_challenges (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_mfa(user_id) ON DELETE CASCADE,
+            expires_at BIGINT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_challenge_user ON oath_challenges(user_id)",
+        "CREATE INDEX IF NOT EXISTS oath_challenge_expiry ON oath_challenges(expires_at)",
+        """
+        CREATE TABLE IF NOT EXISTS oath_attempts (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            attempts BIGINT NOT NULL, expires_at BIGINT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS oath_request_limits (
+            bucket TEXT PRIMARY KEY NOT NULL,
+            hits BIGINT NOT NULL, expires_at BIGINT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_request_expiry ON oath_request_limits(expires_at)",
+        """
+        CREATE TABLE IF NOT EXISTS oath_devices (
+            digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
+            device TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_user_sessions ON oath_sessions(user_id)",
+        "CREATE INDEX IF NOT EXISTS oath_expiry ON oath_sessions(expires_at)",
+        """
+        CREATE TABLE IF NOT EXISTS oath_reset_queue (
+            address TEXT PRIMARY KEY NOT NULL, queued_at BIGINT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_reset_time ON oath_reset_queue(queued_at)",
+    ] }
+    let grants = SchemaStep { version: 2, name: "oauth_and_openid", statements: [
+        """
         CREATE TABLE IF NOT EXISTS oath_grants (
             code_digest TEXT PRIMARY KEY NOT NULL,
             session_digest TEXT NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
             binding TEXT NOT NULL, challenge TEXT NOT NULL, code_until BIGINT NOT NULL,
             access_digest TEXT NOT NULL DEFAULT '', access_until BIGINT NOT NULL DEFAULT 0
-        );
-        CREATE INDEX IF NOT EXISTS oath_grant_session ON oath_grants(session_digest);
-        CREATE INDEX IF NOT EXISTS oath_grant_access ON oath_grants(access_digest);
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_grant_session ON oath_grants(session_digest)",
+        "CREATE INDEX IF NOT EXISTS oath_grant_access ON oath_grants(access_digest)",
+        """
         CREATE TABLE IF NOT EXISTS oath_openid (
             grant_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_grants(code_digest) ON DELETE CASCADE,
             nonce TEXT NOT NULL, scope TEXT NOT NULL
-        );
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS oath_refresh (
             digest TEXT PRIMARY KEY NOT NULL,
             grant_id TEXT NOT NULL REFERENCES oath_grants(code_digest) ON DELETE CASCADE,
             spent BIGINT NOT NULL DEFAULT 0
-        );
-        CREATE INDEX IF NOT EXISTS oath_refresh_grant ON oath_refresh(grant_id);
-        CREATE TABLE IF NOT EXISTS oath_session_times (
-            digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
-            created_at BIGINT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS oath_mfa (
-            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
-            nonce TEXT NOT NULL, sealed TEXT NOT NULL, last_step BIGINT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS oath_setup (
-            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
-            session_digest TEXT NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
-            nonce TEXT NOT NULL, sealed TEXT NOT NULL, expires_at BIGINT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS oath_recovery (
-            digest TEXT PRIMARY KEY NOT NULL,
-            user_id TEXT NOT NULL REFERENCES oath_mfa(user_id) ON DELETE CASCADE
-        );
-        CREATE TABLE IF NOT EXISTS oath_challenges (
-            digest TEXT PRIMARY KEY NOT NULL,
-            user_id TEXT NOT NULL REFERENCES oath_mfa(user_id) ON DELETE CASCADE,
-            expires_at BIGINT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_challenge_user ON oath_challenges(user_id);
-        CREATE INDEX IF NOT EXISTS oath_challenge_expiry ON oath_challenges(expires_at);
-        CREATE TABLE IF NOT EXISTS oath_attempts (
-            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
-            attempts BIGINT NOT NULL, expires_at BIGINT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS oath_request_limits (
-            bucket TEXT PRIMARY KEY NOT NULL,
-            hits BIGINT NOT NULL, expires_at BIGINT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_request_expiry ON oath_request_limits(expires_at);
-        CREATE TABLE IF NOT EXISTS oath_devices (
-            digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
-            device TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_user_sessions ON oath_sessions(user_id);
-        CREATE INDEX IF NOT EXISTS oath_expiry ON oath_sessions(expires_at);
-        """)?
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_refresh_grant ON oath_refresh(grant_id)",
+    ] }
+    [core, grants]
+}
+
+priv fn step_checksum(step: SchemaStep) -> str {
+    sql.Migration.checksum(std.json.encode(step.statements))
+}
+
+priv fn inspect_history(steps: Vec<SchemaStep>, rows: Vec<AppliedStep>) -> MigrationStatus {
+    let latest = steps[steps.len() - 1].version
+    let current: i64 = 0
+    if !rows.is_empty() { current = rows[rows.len() - 1].version }
+    let result = MigrationStatus { current, latest, state: "pending" }
+    if current > latest {
+        result.state = "newer"
+        return result
+    }
+    for i in 0u64..rows.len() {
+        if i >= steps.len() || rows[i].version != steps[i].version || rows[i].name != steps[i].name ||
+            rows[i].checksum != step_checksum(steps[i]) {
+            result.state = "mismatch"
+            return result
+        }
+    }
+    if current == latest { result.state = "current" }
+    result
+}
+
+priv fn history(mut tx: sql.Tx) -> Vec<AppliedStep> needs { sql.Db } fails { sql.Error } {
+    tx.query_as<AppliedStep>(sql"SELECT version,name,checksum FROM oath_schema_migrations ORDER BY version")?
+}
+
+/// Inspect recorded versions without creating the ledger or running migrations.
+pub fn migration_status() -> MigrationStatus needs { sql.Db } fails { sql.Error } {
+    let pg = sql.Db.dialect() is .Postgres
+    let steps = schema_steps(pg)
+    sql.tx(|mut tx: sql.Tx| -> MigrationStatus {
+        let found = if pg {
+            tx.scalar<i64>(sql"SELECT CASE WHEN to_regclass('oath_schema_migrations') IS NULL THEN 0 ELSE 1 END")?
+        } else {
+            tx.scalar<i64>(sql"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='oath_schema_migrations'")?
+        }
+        if found == 0 { return inspect_history(steps, []) }
+        inspect_history(steps, history(mut tx)?)
+    })?
+}
+
+/// Serialize bootstrap, history validation, DDL and all version records as one commit.
+pub fn install() needs { sql.Db } fails { sql.Error } {
+    let pg = sql.Db.dialect() is .Postgres
+    let steps = schema_steps(pg)
+    sql.tx_write(|mut tx: sql.Tx| {
+        if pg {
+            let _ = tx.scalar<i64>(sql"SELECT 1 FROM pg_advisory_xact_lock(1868657768)")?
+        }
+        let _ = tx.exec(sql"CREATE TABLE IF NOT EXISTS oath_schema_migrations (version BIGINT PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL)")?
+        let rows = history(mut tx)?
+        let status = inspect_history(steps, rows)
+        if status.state == "newer" || status.state == "mismatch" {
+            fail sql.Error.MigrationMismatch { version: status.current }
+        }
+        for step in steps {
+            if step.version <= status.current { continue }
+            for statement in step.statements {
+                let _ = tx.exec(sql.unsafe_raw(statement))?
+            }
+            let checksum = step_checksum(step)
+            let version = step.version
+            let name = step.name
+            let _ = tx.exec(sql"INSERT INTO oath_schema_migrations(version,name,checksum) VALUES ($version,$name,$checksum)")?
+        }
+    })?
 }

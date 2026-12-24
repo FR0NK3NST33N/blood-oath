@@ -107,4 +107,4 @@ run = "python3 -B scripts/release.py"
 [tasks.resilience]
 description = "Check SQLite upgrades, failure recovery and concurrent session traffic"
 depends = ["build-server"]
-run = "python3 -B apps/server/resilience.py"
+run = "python3 -B apps/server/migrations.py && python3 -B apps/server/resilience.py"

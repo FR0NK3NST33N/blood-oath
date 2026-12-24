@@ -43,9 +43,13 @@ priv fn cleanup(days: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let _ = oath.purge_events_before(cutoff)?
 }
 
-priv fn manage(args: Vec<str>)
+priv fn manage(args: Vec<str>, status_only: bool)
     needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { oath.Error, sql.Error, std.sys.IoError } {
+    if args[0] == "migrate" {
+        migrate(status_only)?
+        return
+    }
     oath.install()?
     let action = args[1]
     let value = args[2]
@@ -80,22 +84,37 @@ priv fn manage(args: Vec<str>)
     }
 }
 
+priv fn migrate(status_only: bool) needs { sql.Db, std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
+    if !status_only { oath.install()? }
+    let status = oath.migration_status()?
+    std.sys.Stdio.write_out(std.json.encode(status))?
+    std.sys.Stdio.write_out("\n")?
+    if status.state == "newer" || status.state == "mismatch" {
+        fail sql.Error.MigrationMismatch { version: status.current }
+    }
+}
+
 pub fn main() fails { oath.Error, ConfigError, sql.Error, std.sys.IoError, std.Malformed, http.RouteConflict } {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.is_empty() || args[0] == "--help" {
-            std.sys.Stdio.write_out("Usage: oath serve [--config FILE.json]\n       oath service create NAME | issue ID | disable ID [--config FILE.json]\n       oath key create SERVICE_ID SCOPE[,SCOPE...] | list SERVICE_ID | rotate KEY_ID | revoke KEY_ID [--config FILE.json]\nDefault: http://localhost:8787 with ./oath.db\n")?
+            std.sys.Stdio.write_out("Usage: oath serve [--config FILE.json]\n       oath migrate [--status] [--config FILE.json]\n       oath service create NAME | issue ID | disable ID [--config FILE.json]\n       oath key create SERVICE_ID SCOPE[,SCOPE...] | list SERVICE_ID | rotate KEY_ID | revoke KEY_ID [--config FILE.json]\nDefault: http://localhost:8787 with ./oath.db\n")?
             return
         }
-        if args[0] == "service" || args[0] == "key" {
-            if args.len() < 3 { fail ConfigError.Usage }
-            let action = args[1]
-            if args[0] == "service" {
-                if action != "create" && action != "issue" && action != "disable" { fail ConfigError.Usage }
-            } else if action != "create" && action != "list" && action != "rotate" && action != "revoke" {
-                fail ConfigError.Usage
+        if args[0] == "migrate" || args[0] == "service" || args[0] == "key" {
+            let status_only = args[0] == "migrate" && args.len() > 1 && args[1] == "--status"
+            let size: u64 = if args[0] == "migrate" {
+                if status_only { 2 } else { 1 }
+            } else {
+                if args.len() < 3 { fail ConfigError.Usage }
+                let action = args[1]
+                if args[0] == "service" {
+                    if action != "create" && action != "issue" && action != "disable" { fail ConfigError.Usage }
+                } else if action != "create" && action != "list" && action != "rotate" && action != "revoke" {
+                    fail ConfigError.Usage
+                }
+                if args[0] == "key" && action == "create" { 4 } else { 3 }
             }
-            let size: u64 = if args[0] == "key" && action == "create" { 4 } else { 3 }
             if args.len() != size && args.len() != size + 2 { fail ConfigError.Usage }
             let settings = if args.len() == size {
                 load(["serve"])?
@@ -105,9 +124,12 @@ pub fn main() fails { oath.Error, ConfigError, sql.Error, std.sys.IoError, std.M
             let _ = validate(settings)?
             if settings.database_driver == "postgres" {
                 let pool = postgres_settings()?
-                provide { sql.pg.Open(pool) } { manage(args)? }
+                provide { sql.pg.Open(pool) } { manage(args, status_only)? }
+            } else if status_only && !std.sys.Fs.exists(settings.database)? {
+                // Opening a missing SQLite path would create the file.
+                provide { sql.sqlite.Memory } { migrate(true)? }
             } else {
-                provide { sql.sqlite.Open(settings.database, .{}) } { manage(args)? }
+                provide { sql.sqlite.Open(settings.database, .{}) } { manage(args, status_only)? }
             }
             return
         }
@@ -144,7 +166,6 @@ priv fn serve(settings: Settings, host: str, config: oath.Config, mailer: Option
     let addr = if settings.bind == "127.0.0.1" { http.LOOPBACK } else { http.ANY_ADDR }
     provide { http.DnsLookup, http.ClientFetch(.{}) } {
         oath.install()?
-        install_queue()?
         oath.check_mfa_key(config.mfa) catch {
             _ => { fail .InvalidMfaKey }
         }

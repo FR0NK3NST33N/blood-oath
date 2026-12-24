@@ -11,7 +11,7 @@ SQLite is the default. The `database` setting is a file path. Run one Oath proce
 1. Create a dedicated database and role with permission to create and update tables in its own schema.
 2. Set `databaseDriver` to `postgres` and omit `database`, as in the [example](../apps/server/oath.postgres.example.json).
 3. Supply `OATH_DATABASE_URL` through your environment manager. Keep credentials out of JSON and shell history.
-4. Use the same search path, MFA key, policies and mail settings on every instance. Oath creates missing tables on startup.
+4. Use the same search path, MFA key, policies and mail settings on every instance. Oath applies pending migrations on startup.
 
 **Switching drivers does not migrate data.** Keep the original database intact. Users, sessions and keys stay in that database.
 
@@ -48,6 +48,72 @@ provide { std.sys.Host } {
 }
 ```
 
+## Schema migrations
+
+The server, service and API key commands call `oath.install()` before using the database. Embedded applications call it at startup with their own `sql.Db`. To check the history from Blood without installing, call `oath.migration_status()?`.
+
+Use the same working directory, configuration and database environment as the server. Omit `--config` for the default `./oath.db`. For PostgreSQL, set `OATH_DATABASE_URL` and pass the PostgreSQL configuration. Neither command starts an HTTP listener.
+
+```sh
+./bin/oath migrate --status --config oath.json
+```
+
+The output is JSON, for example `{"current":1,"latest":2,"state":"pending"}`. Status skips schema and data changes. A missing SQLite file stays absent. Existing files use the normal SQLite connection, which can enable WAL and create sidecar files. Status requires normal database access.
+
+| State | Meaning and action |
+| --- | --- |
+| `pending` | Back up the database and check the target before applying. Version 0 covers both new databases and installations from before migration tracking. |
+| `current` | All recorded versions, names and checksums match this binary. |
+| `newer` | The database has a higher version. Use the matching or a newer compatible binary. |
+| `mismatch` | History has a gap or an unexpected name or checksum. Investigate the build and database before retrying. |
+
+The last two states return a nonzero exit code and block installation and startup. Do not delete history or change checksums to bypass the check. Binaries released before version tracking cannot enforce this guard. Stop older processes before upgrading.
+
+After rehearsing the upgrade on a restored copy, apply it explicitly or let the new server apply it on startup.
+
+```sh
+./bin/oath migrate --config oath.json
+./bin/oath migrate --status --config oath.json
+```
+
+The first migration adopts the existing account, session and reset queue tables. The second adds issuer grants, refresh tokens and OpenID data. Both use conditional creation to preserve legacy records. The `oath_schema_migrations` table belongs to Oath, separate from the application's history. SQLite takes an immediate write transaction. PostgreSQL takes a transaction-scoped advisory lock before reading history. All pending steps and their records commit together. A failed step rolls back that attempt. Correct the cause and retry.
+
+Status checks recorded history. It does not detect manual changes to every table, index or constraint. For development, append new numbered steps in [storage.blood](../packages/oath/storage.blood). Keep earlier statements unchanged, including whitespace, because the checksums cover their text.
+
+## Backup and recovery
+
+Stop all writers during the upgrade window. Save the exact binary, configuration and required secrets, including the MFA encryption key and any signing keys, in protected storage. Use a new, access-restricted backup location for each attempt. These examples assume a dedicated test database. For an embedded app, coordinate the backup and restore with the owner of the entire database.
+
+### SQLite
+
+Run from the directory containing the database. Substitute its real filename and use fresh backup and restore names. Committed records can still be in the [write-ahead log](https://www.sqlite.org/wal.html). Use the [SQLite shell](https://www.sqlite.org/cli.html) to take a consistent snapshot.
+
+```sh
+umask 077
+sqlite3 -readonly oath.db ".backup 'oath-backup.db'"
+sqlite3 restored.db ".restore oath-backup.db"
+sqlite3 restored.db 'PRAGMA integrity_check; PRAGMA foreign_key_check;'
+```
+
+Expect one `ok` line and no foreign key violations. Use a separate test configuration pointing to `restored.db`. Keep the original file and its sidecars together.
+
+### PostgreSQL
+
+Use a role with the necessary backup and restore privileges. Set the PostgreSQL client connection parameters separately from Oath. Replace `oath` with the source database name and choose an unused restore name.
+
+```sh
+umask 077
+pg_dump -Fc -f oath.dump oath
+createdb -T template0 oath_restore
+pg_restore --exit-on-error --single-transaction -d oath_restore oath.dump
+```
+
+Use a separate `OATH_DATABASE_URL` targeting `oath_restore`. See the PostgreSQL guides for [database dumps](https://www.postgresql.org/docs/16/backup-dump.html) and [restoring archives](https://www.postgresql.org/docs/16/app-pgrestore.html).
+
+### Verify before reopening traffic
+
+Check migration status against the restored database, rehearse the upgrade there and test an existing account, an active session and a revoked session. Isolate outbound mail and provider callbacks during rehearsal. If a committed upgrade must be reversed, restore the pre-upgrade backup into a separate database and use its matching binary and secrets. There is no automatic down migration. Restoring an older snapshot can lose newer writes and revive revoked credentials. Reconcile those changes and invalidate affected credentials before reopening traffic.
+
 ## Transaction boundaries
 
 - **SQLite** starts multi-step writes with an immediate transaction.
@@ -62,7 +128,8 @@ This coarse lock prioritizes consistent behavior over parallel write throughput.
 [Build the CLI](../apps/server/README.md#run-locally) and use Python 3 to check SQLite.
 
 ```sh SQLite
-python3 apps/server/smoke.py
+python3 -B apps/server/migrations.py
+python3 -B apps/server/smoke.py
 ```
 
 With Docker running, test PostgreSQL 16 in a disposable container. This uses a random credential and a loopback port, ignores your database URL and removes the container afterward.
@@ -71,7 +138,7 @@ With Docker running, test PostgreSQL 16 in a disposable container. This uses a r
 python3 -B apps/server/postgres.py
 ```
 
-The [shared HTTP suite](../apps/server/smoke.py) exercises registration, rate limits, MFA, revocation, policy changes, verification, password recovery and server restarts. The native Blood library tests use SQLite.
+Both drivers run the [migration contract](../apps/server/migrations.py) against disposable databases. It checks rollback, partial upgrades, repeat runs, conflicting histories and downgrade refusal. The [shared HTTP suite](../apps/server/smoke.py) exercises registration, rate limits, MFA, revocation, policy changes, verification, password recovery and server restarts. The native Blood library tests use SQLite.
 
 <details>
 <summary>What the two-process test checks</summary>
