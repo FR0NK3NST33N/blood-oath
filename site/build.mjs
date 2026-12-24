@@ -5,6 +5,9 @@ import {
   copyFileSync,
   existsSync,
 } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { renderCard } from './cards.mjs'
+import descriptions from './descriptions.json' with { type: 'json' }
 import { dirname, join } from 'node:path'
 import { Marked } from 'marked'
 import GithubSlugger, { slug } from 'github-slugger'
@@ -13,7 +16,30 @@ const repo = 'https://github.com/FR0NK3NST33N/blood-oath'
 const read = (path) => readFileSync(path, 'utf8')
 const write = (path, data) => writeFileSync('dist/' + path, data)
 const copy = (path, name = path) => copyFileSync(path, 'dist/' + name)
-mkdirSync('dist', { recursive: true })
+mkdirSync('dist/cards', { recursive: true })
+const site = 'https://fr0nk3nst33n.github.io/blood-oath/'
+const escapeHtml = (text) => text.replaceAll('&', '&amp;')
+  .replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+
+function metadata(page) {
+  const { id, title, group, url } = page
+  const description = descriptions[id]
+  if (!description?.trim()) throw Error('Missing page description for ' + id)
+  const home = id === 'index'
+  const label = home ? 'Authentication & sessions' : title
+  const image = renderCard(label, group)
+  const version = createHash('sha256').update(image).digest('hex').slice(0, 12)
+  const path = 'cards/' + id + '-' + version + '.png'
+  write(path, image)
+  return {
+    pageTitle: escapeHtml(home ? 'Blood Oath Docs · ' + label : title + ' · Blood Oath Docs'),
+    canonical: home ? site : site + url,
+    description: escapeHtml(description),
+    image: site + path,
+    imageAlt: escapeHtml('Blood Oath Docs · ' + group + ' · ' + label),
+  }
+}
+
 for (const file of ['style.css', 'app.js', 'mark.svg', 'print.svg']) copy(file)
 for (const [font, weight] of [
   ['anton', 400],
@@ -210,6 +236,7 @@ for (const [i, p] of pages.entries()) {
     .join('')
   const data = {
     ...p,
+    ...metadata(p),
     nav,
     toc,
     pager,
