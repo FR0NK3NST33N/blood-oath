@@ -338,7 +338,7 @@ test "explicit plugins start empty and API keys depend on services" {
     let legacy = configured_limits("{}")?
     assert legacy.plugins.api_keys && legacy.plugins.services
     for selection in [minimal.plugins, oath.Plugins { services: true }, oath.Plugins { api_keys: true }] {
-        let config = oath.Config { origin: minimal.origin.clone(), plugins: selection }
+        let config = oath.Config { origin: minimal.origin.clone(), plugins: selection.clone() }
         let builder = http.RouterBuilder.new()
         oath.mount(mut builder, config)?
         let routes = builder.compile()?

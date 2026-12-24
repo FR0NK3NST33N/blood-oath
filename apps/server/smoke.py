@@ -36,7 +36,7 @@ def request(port, path, expected, cookie="", data=None, *, window=60, bearer=Non
         body = json.dumps(data) if data is not None else None
         conn.request("POST" if body else "GET", path, body, headers)
         response = conn.getresponse()
-        if path in ("/api/auth/get-subject", "/api/auth/get-api-key"):
+        if path in ("/api/auth/get-subject", "/api/auth/get-api-key", "/api/auth/get-identity"):
             assert response.getheader("Cache-Control") == "no-store"
             assert response.getheader("Set-Cookie") is None
         if response.status == 429:

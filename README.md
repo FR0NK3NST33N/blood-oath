@@ -132,7 +132,7 @@ Follow the [protected endpoint walkthrough](contracts/v1/README.md#try-a-protect
 
 ### Register routes
 
-In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1044 for Oath.
+In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1045 for Oath.
 
 ```blood
 fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {

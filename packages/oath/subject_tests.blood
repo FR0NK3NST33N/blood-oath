@@ -70,3 +70,27 @@ test "service audit failure rolls back disable and storage failure returns unava
         assert request("GET", "get-subject", headers, "").status == 503
     }
 }
+
+priv layer ApplicationFields: SubjectResolver {
+    fn resolve(owner: SubjectInfo) -> Option<Attributes> fails { Error } {
+        .Some(Attributes { kind: "employee", properties: std.json.decode<std.json.Value>("{\"externalId\":${std.json.encode(owner.id)}}") ?? .Null })
+    }
+}
+
+test "application subject resolvers only extend an authenticated principal and must match the schema" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, ApplicationFields } {
+        let plugins = Plugins { subjects: [SubjectSchema { kind: "employee", fields: [SubjectField { name: "externalId" }] }] }
+        install(plugins)?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let req = wire_request("GET", "get-identity", "Cookie: __Host-oath=${login.token}\r\n", "")?
+        let principal = authenticate_subject(req)?
+        let resolved = resolve_identity(principal, plugins)?
+        assert resolved.subject.id == login.session.user.id
+        assert resolved.attributes.is_some()
+        assert (try resolve_identity(principal, Plugins {})) is .Err(Error.Unavailable)
+        let duplicate = std.json.decode<Attributes>(r#"{"kind":"employee","properties":{"externalId":"a","externalId":"b"}}"#)?
+        assert !plugins.accepts("user", duplicate)
+        assert !plugins.accepts("service", duplicate)
+        assert !(Plugins { subjects: [SubjectSchema { kind: "service", fields: [SubjectField { name: "admin" }] }] }).valid()
+    }
+}

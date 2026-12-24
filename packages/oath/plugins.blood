@@ -1,21 +1,24 @@
 namespace oath
 
 /// Explicit selections start empty. Omitted configuration preserves existing applications.
-@derive(Copy, std.Json)
+@derive(std.Json)
 @std.Json(rename_all: "camelCase", deny_unknown_fields: true)
 pub struct Plugins {
+    pub subjects: Vec<SubjectSchema> = [],
     pub services: bool = false,
     pub api_keys: bool = false,
 }
 
 pub fn Plugins.resolved(selection: Plugins) -> Plugins {
-    let enabled = selection
+    let enabled = selection.clone()
+    for schema in selection.subjects { if schema.source == "service" { enabled.services = true } }
     if enabled.api_keys { enabled.services = true }
     enabled
 }
 
 priv fn mount_plugins(mut b: http.RouterBuilder, selection: Plugins) fails { http.RouteConflict } {
     let enabled = selection.resolved()
+    if !enabled.subjects.is_empty() { b.add(.Get, "/api/auth/get-identity", IDENTITY_ROUTE)? }
     if enabled.api_keys { b.add(.Get, "/api/auth/get-api-key", 1031)? }
     if enabled.services { b.add(.Get, "/api/auth/get-subject", 1030)? }
 }
@@ -65,6 +68,11 @@ priv fn plugin_schemas(selection: Plugins) -> Vec<PluginSchema> {
     let enabled = selection.resolved()
     [
         PluginSchema { id: "services", enabled: enabled.services, steps: [service_step()] },
+        PluginSchema { id: "subjects", enabled: !enabled.subjects.is_empty(), steps: [
+            SchemaStep { version: 1, name: "subject_fields", statements: [
+                "CREATE TABLE IF NOT EXISTS oath_attributes (source TEXT NOT NULL, owner_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(source,owner_id))",
+            ] },
+        ] },
         PluginSchema { id: "apiKeys", enabled: enabled.api_keys, steps: [key_step()] },
     ]
 }

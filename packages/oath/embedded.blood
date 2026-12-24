@@ -1,6 +1,6 @@
 namespace oath
 
-/// Use a trusted canonical origin. Route IDs 1000–1044 are reserved for Oath.
+/// Use a trusted canonical origin. Route IDs 1000–1045 are reserved for Oath.
 pub struct Config {
     pub origin: str,
     pub providers: Providers = Providers {},
@@ -18,7 +18,7 @@ pub struct Config {
 
 pub const CALLBACK_ROUTE: u32 = 1012
 
-pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= 1044 }
+pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= IDENTITY_ROUTE }
 
 pub fn is_mfa_route(id: u32) -> bool { id >= 1018 && id <= 1021 }
 
@@ -26,7 +26,7 @@ pub fn is_mail_route(id: u32) -> bool { id >= 1013 && id <= 1017 }
 
 /// Mount at the root of the application's router, before compiling it.
 pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConflict } {
-    if !config.policy.valid() || (config.policy.password.require_email_verification && !config.mail) {
+    if !config.plugins.valid() || !config.policy.valid() || (config.policy.password.require_email_verification && !config.mail) {
         fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/api/auth", reason: "Invalid authentication policy" }
     }
     if !config.rate_limits.valid() {

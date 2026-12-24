@@ -8,6 +8,79 @@ Choose the credentials each endpoint accepts. In the [projects example](../examp
 | `/api/whoami` | User session or service token | `oath.authenticate_subject(req)` |
 | `/api/machine/status` | [API key](api-keys.md) with `status:read` | `oath.authenticate_key(req)` |
 
+## Custom subject schemas
+
+Add `plugins.subjects` to [your configuration](configuration.md#select-plugins) to associate one typed set of fields with an authenticated user or service. Use stable identifiers to look up business records in your application. The application still decides what that identity can do.
+
+```json
+{
+  "plugins": {
+    "subjects": [
+      {
+        "kind": "employee",
+        "fields": [
+          { "name": "teamId" },
+          { "name": "level", "kind": "integer" },
+          { "name": "active", "kind": "boolean", "required": false }
+        ]
+      },
+      {
+        "kind": "worker",
+        "source": "service",
+        "fields": [{ "name": "region" }]
+      }
+    ]
+  }
+}
+```
+
+Each kind has one source, `user` by default. A service schema enables the services dependency. Declare at most 32 unique kinds with 1–32 fields each. Names start with an ASCII letter and contain up to 64 letters, digits or underscores. The kind names `user` and `service` are reserved. Strings default to required and can contain up to 512 bytes. Integers must fit the JavaScript safe integer range. Null, arrays, nested objects, unknown fields, duplicate properties and missing required values are rejected.
+
+### Provision trusted attributes
+
+Save the following as `employee.json` on the administrative host. All these fields are visible to the identity owner. Keep secrets out of this file.
+
+```json
+{"kind":"employee","properties":{"teamId":"T1","level":3,"active":true}}
+```
+
+Use the same configuration as the server and an existing user's ID. Setting a record replaces the previous record atomically. Provisioning and clearing write audit events without copying the properties into the audit stream.
+
+```sh
+bin/oath subject set user "$user_id" employee.json --config oath.json
+# To remove the custom fields later
+bin/oath subject clear user "$user_id" --config oath.json
+```
+
+For a worker, use `service` instead of `user` and a payload matching the worker schema. There is no public write route. The JSON supplied at registration cannot assign a subject kind.
+
+### Read a resolved identity
+
+Use `GET /api/auth/get-identity` with a user session cookie or service bearer token. The existing `get-subject` and session contracts stay unchanged.
+
+```json
+{
+  "subject": {"kind":"user","id":"usr_example","name":"Ada"},
+  "attributes": {"kind":"employee","properties":{"teamId":"T1","level":3,"active":true}}
+}
+```
+
+An authenticated owner without assigned fields receives `attributes: null`. Invalid or ambiguous credentials return 401. Storage errors and assigned data that no longer matches the configured schema return 503. Re-provision or clear incompatible records after changing a schema. Removing all schemas disables the route and retains the records. Request handlers must enforce their required kind and permissions even when authentication succeeds.
+
+### Supply a resolver in Blood
+
+Set `oath.Plugins.subjects` to a vector of `oath.SubjectSchema` values and call `oath.install(config.plugins)?`. In a matched, host-validated handler, use the built-in resolver or provide your own implementation of `oath.SubjectResolver` that looks up properties by the verified owner kind and ID.
+
+```blood
+if req.route_id == oath.IDENTITY_ROUTE {
+    provide { oath.StoredSubjects } {
+        return oath.handle_identity(req, config.plugins)
+    }
+}
+```
+
+For business logic, call `oath.resolve_identity(principal, config.plugins)?` with the principal from `oath.authenticate_subject(req)?`. The resolver supplies attributes only. The authenticated subject remains the source of the owner ID. Scope `oath.ManageSubjects(config.plugins.clone())` and `oath.SubjectAdmin` to trusted provisioning code.
+
 ## Embedded Blood
 
 Run `oath.install()` for the compatibility defaults, or enable `services` and pass `config.plugins` to `oath.install` for an [explicit selection](configuration.md#select-plugins). The application chooses which identity providers to trust. Bind the Oath layer at the request boundary and pass the capability to business logic.

@@ -30,6 +30,8 @@ The standalone server and embedded router share a typed selection of built-in fe
 | `"plugins": {"services": true}` | Enable service sessions, `get-subject` and the `service` commands. |
 | `"plugins": {"apiKeys": true}` | Also enable `get-api-key` and the `key` commands. API keys always include their service dependency. |
 
+Use [custom subject schemas](subjects.md#custom-subject-schemas) under `plugins.subjects` to add application fields and enable `get-identity`.
+
 Restart after changing the file. Use the same configuration for administrative commands. Disabling a plugin retains records. Re-enabling it can make unexpired credentials usable again. Revoke unwanted keys or disable their service first. A selection controls mounted routes and the configured CLI. It cannot restrict trusted code or another process with direct database access.
 
 On a fresh database, machine tables are installed only when needed. See [plugin migrations](storage.md#plugin-migrations).

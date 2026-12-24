@@ -91,7 +91,7 @@ The page follows the [server configuration](../apps/server/README.md#configurati
 
 ## Embed in Blood
 
-Set `hosted_ui: true` and optionally `ui_theme: "forest"` on `oath.Config`. Set `policy.app_name` for the brand. Pass `appearance: oath.Appearance { layout: "split", mode: "system", show_powered_by: false }` for a split page with automatic color mode and no footer credit. Blood uses snake_case for the fields in the table above. Call `oath.mount` as usual and reserve IDs 1000–1044. After validating the request host and handling unmatched routes, dispatch the hosted routes before your normal auth handlers.
+Set `hosted_ui: true` and optionally `ui_theme: "forest"` on `oath.Config`. Set `policy.app_name` for the brand. Pass `appearance: oath.Appearance { layout: "split", mode: "system", show_powered_by: false }` for a split page with automatic color mode and no footer credit. Blood uses snake_case for the fields in the table above. Call `oath.mount` as usual and reserve IDs 1000–1045. After validating the request host and handling unmatched routes, dispatch the hosted routes before your normal auth handlers.
 
 ```blood
 if oath.is_hosted_route(req.route_id) {

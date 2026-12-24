@@ -1,0 +1,186 @@
+namespace oath
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct SubjectField {
+    pub name: str,
+    pub kind: str = "string",
+    pub required: bool = true,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct SubjectSchema {
+    pub kind: str,
+    pub source: str = "user",
+    pub fields: Vec<SubjectField>,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Attributes {
+    pub kind: str,
+    pub properties: std.json.Value,
+}
+
+priv fn attribute_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || name == "constructor" || name == "prototype" { return false }
+    let first = true
+    for b in std.bytes.of_str(name) {
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        if !letter && (first || (b != '_' && (b < '0' || b > '9'))) { return false }
+        first = false
+    }
+    true
+}
+
+pub fn Plugins.valid(p: Plugins) -> bool {
+    if p.subjects.len() > 32 { return false }
+    for schema in p.subjects {
+        if !attribute_name(schema.kind) || schema.kind == "user" || schema.kind == "service" ||
+            (schema.source != "user" && schema.source != "service") ||
+            schema.fields.is_empty() || schema.fields.len() > 32 { return false }
+        let seen = false
+        for other in p.subjects {
+            if schema.kind == other.kind {
+                if seen { return false }
+                seen = true
+            }
+        }
+        for field in schema.fields {
+            if !attribute_name(field.name) || (field.kind != "string" && field.kind != "boolean" && field.kind != "integer") { return false }
+            let duplicate = false
+            for other in schema.fields {
+                if other.name == field.name {
+                    if duplicate { return false }
+                    duplicate = true
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn field_matches(kind: str, input: std.json.Value) -> bool {
+    if input is .Str { value } { return kind == "string" && value.len() <= 512 }
+    if input is .Bool { .. } { return kind == "boolean" }
+    if input is .Number { value } {
+        let .Ok(number) = try std.json.decode<i64>(value.text) else { return false }
+        return kind == "integer" && number >= -9007199254740991 && number <= 9007199254740991
+    }
+    false
+}
+
+pub fn Plugins.accepts(p: Plugins, source: str, data: Attributes) -> bool {
+    let .Object { keys, values } = data.properties else { return false }
+    for schema in p.subjects {
+        if schema.kind != data.kind || source != schema.source { continue }
+        if keys.len() > schema.fields.len() { return false }
+        let matched: u64 = 0
+        for field in schema.fields {
+            let found = false
+            for i in 0u64..keys.len() {
+                if keys[i] == field.name {
+                    if found || !field_matches(field.kind, values[i]) { return false }
+                    found = true
+                    matched += 1
+                }
+            }
+            if field.required && !found { return false }
+        }
+        return matched == keys.len()
+    }
+    false
+}
+
+@derive(Copy)
+pub enum SubjectError { InvalidSubject, Unavailable }
+
+pub service SubjectAdmin {
+    fn set(source: str, id: str, attributes: Attributes) fails { SubjectError };
+    fn clear(source: str, id: str) fails { SubjectError };
+}
+
+pub layer ManageSubjects(plugins: Plugins): SubjectAdmin needs { sql.Db, std.sys.Clock } {
+    fn set(source: str, id: str, attributes: Attributes) fails { SubjectError } {
+        if !plugins.valid() || !plugins.accepts(source, attributes) { fail .InvalidSubject }
+        let body = std.json.encode(attributes)
+        sql.tx_write(|mut tx: sql.Tx| {
+            lock_auth(mut tx)?
+            provide { sql.InTx(tx.id()) } {
+                let owners = if source == "user" {
+                    sql"SELECT COUNT(*) FROM oath_users WHERE id=$id".scalar<i64>()?
+                } else {
+                    sql"SELECT COUNT(*) FROM oath_services WHERE id=$id AND disabled=0".scalar<i64>()?
+                }
+                if owners != 1 { fail SubjectError.InvalidSubject }
+                let _ = sql"INSERT INTO oath_attributes(source,owner_id,body) VALUES($source,$id,$body) ON CONFLICT(source,owner_id) DO UPDATE SET body=excluded.body".exec()?
+                record_event("subject.updated", id)?
+            }
+        }) catch {
+            SubjectError.InvalidSubject => { fail .InvalidSubject }
+            _ => { fail .Unavailable }
+        }
+    }
+
+    fn clear(source: str, id: str) fails { SubjectError } {
+        sql.tx_write(|mut tx: sql.Tx| {
+            lock_auth(mut tx)?
+            provide { sql.InTx(tx.id()) } {
+                let n = sql"DELETE FROM oath_attributes WHERE source=$source AND owner_id=$id".exec()?
+                if n != 1 { fail SubjectError.InvalidSubject }
+                record_event("subject.cleared", id)?
+            }
+        }) catch {
+            SubjectError.InvalidSubject => { fail .InvalidSubject }
+            _ => { fail .Unavailable }
+        }
+    }
+}
+
+pub service SubjectResolver {
+    fn resolve(owner: SubjectInfo) -> Option<Attributes> fails { Error };
+}
+
+pub layer StoredSubjects: SubjectResolver needs { sql.Db } {
+    fn resolve(owner: SubjectInfo) -> Option<Attributes> fails { Error } {
+        let .Ok(found) = try sql"SELECT body FROM oath_attributes WHERE source=${owner.kind} AND owner_id=${owner.id}".scalar_opt<str>() else { fail .Unavailable }
+        let .Some(body) = found else { return .None }
+        let .Ok(value) = try std.json.decode<Attributes>(body) else { fail .Unavailable }
+        .Some(value)
+    }
+}
+
+@derive(std.Json)
+pub struct ResolvedIdentity {
+    pub subject: SubjectInfo,
+    pub attributes: Option<Attributes>,
+}
+
+pub fn resolve_identity(principal: SubjectPrincipal, plugins: Plugins) -> ResolvedIdentity needs { SubjectResolver } fails { Error } {
+    let owner = principal.subject.info()
+    if !plugins.valid() || (owner.kind == "service" && !plugins.resolved().services) { fail .InvalidSession }
+    let attributes = SubjectResolver.resolve(owner)?
+    if attributes is .Some(data) && !plugins.accepts(owner.kind, data) { fail .Unavailable }
+    ResolvedIdentity { subject: owner, attributes }
+}
+
+pub const IDENTITY_ROUTE: u32 = 1045
+
+pub fn handle_identity(req: http.Request, plugins: Plugins) -> http.Response needs { sql.Db, std.sys.Clock, SubjectResolver } {
+    let response = identity_response(req, plugins)
+    response.with_header("Cache-Control", "no-store")
+}
+
+priv fn identity_response(req: http.Request, plugins: Plugins) -> http.Response needs { sql.Db, std.sys.Clock, SubjectResolver } {
+    if plugins.subjects.is_empty() { return http.Response.status_json(404) }
+    if req.method() != .Get { return http.Response.wrong_method_json("GET") }
+    if !plugins.resolved().services && req.header("Authorization").is_some() { return http.Response.status_json(401) }
+    let result = try authenticate_subject(req)
+    if result is .Err(Error.InvalidSession) { return http.Response.status_json(401) }
+    let .Ok(principal) = result else { return http.Response.status_json(503) }
+    let identity = try resolve_identity(principal, plugins)
+    if identity is .Err(Error.InvalidSession) { return http.Response.status_json(401) }
+    let .Ok(info) = identity else { return http.Response.status_json(503) }
+    http.Response.json(200, info)
+}

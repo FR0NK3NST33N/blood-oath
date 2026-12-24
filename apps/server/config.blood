@@ -73,6 +73,7 @@ priv fn auth_policy(settings: Settings) -> oath.Policy {
 }
 
 priv fn validate(settings: Settings) -> str fails { ConfigError } {
+    if !settings.plugins.valid() { fail .InvalidConfig }
     if settings.openid_provider && settings.oauth_clients.is_empty() { fail .InvalidConfig }
     if !oath.valid_clients(settings.oauth_clients) || (!settings.hosted_ui && !settings.oauth_clients.is_empty()) { fail .InvalidConfig }
     if !oath.valid_ui_theme(settings.ui_theme) || !settings.appearance.valid() { fail .InvalidConfig }
