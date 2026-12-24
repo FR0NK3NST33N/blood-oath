@@ -39,11 +39,41 @@ priv fn cleanup(days: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let _ = oath.purge_events_before(cutoff)?
 }
 
-pub fn main() fails { ConfigError, sql.Error, std.sys.IoError, std.Malformed, http.RouteConflict } {
+priv fn manage(action: str, value: str)
+    needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { oath.Error, sql.Error, std.sys.IoError } {
+    oath.install()?
+    provide { oath.ManageServices } {
+        if action == "create" {
+            let service = oath.ServiceAdmin.create(value)?
+            std.sys.Stdio.write_out("${service.id}\n")?
+        } else if action == "issue" {
+            let token = oath.ServiceAdmin.issue(value, 900)?
+            std.sys.Stdio.write_out("$token\n")?
+        } else {
+            oath.ServiceAdmin.disable(value)?
+        }
+    }
+}
+
+pub fn main() fails { oath.Error, ConfigError, sql.Error, std.sys.IoError, std.Malformed, http.RouteConflict } {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.is_empty() || args[0] == "--help" {
-            std.sys.Stdio.write_out("Usage: oath serve [--config FILE.json]\nDefault: http://localhost:8787 with ./oath.db\n")?
+            std.sys.Stdio.write_out("Usage: oath serve [--config FILE.json]\n       oath service create NAME | issue ID | disable ID [--config FILE.json]\nDefault: http://localhost:8787 with ./oath.db\n")?
+            return
+        }
+        if args[0] == "service" {
+            if args.len() != 3 && args.len() != 5 { fail ConfigError.Usage }
+            if args[1] != "create" && args[1] != "issue" && args[1] != "disable" { fail ConfigError.Usage }
+            let settings = if args.len() == 3 { load(["serve"])? } else { load(["serve", args[3].clone(), args[4].clone()])? }
+            let _ = validate(settings)?
+            if settings.database_driver == "postgres" {
+                let pool = postgres_settings()?
+                provide { sql.pg.Open(pool) } { manage(args[1], args[2])? }
+            } else {
+                provide { sql.sqlite.Open(settings.database, .{}) } { manage(args[1], args[2])? }
+            }
             return
         }
         let settings = load(args)?

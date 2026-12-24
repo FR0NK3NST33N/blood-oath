@@ -1,0 +1,59 @@
+namespace oath
+
+/// Provide only in trusted provisioning code with direct access to the auth database.
+pub service ServiceAdmin {
+    fn create(name: str) -> ServiceAccount fails { Error };
+    fn issue(id: str, seconds: i64) -> str fails { Error };
+    fn disable(id: str) fails { Error };
+}
+
+pub layer ManageServices: ServiceAdmin needs { sql.Db, std.sys.Random, std.sys.Clock } {
+    fn create(name: str) -> ServiceAccount fails { Error } {
+        if !valid_label(name) { fail .InvalidName }
+        let random = random_hex(16)?
+        let id = "svc_$random"
+        sql.tx_write(|mut tx: sql.Tx| {
+            lock_auth(mut tx)?
+            provide { sql.InTx(tx.id()) } {
+                let _ = sql"INSERT INTO oath_services(id,name) VALUES($id,$name)".exec()?
+                record_event("service.created", id)?
+            }
+        }) catch { _ => { fail .Unavailable } }
+        ServiceAccount { id, name: name.clone() }
+    }
+
+    fn issue(id: str, seconds: i64) -> str fails { Error } {
+        if seconds < 1 || seconds > 3600 { fail .InvalidToken }
+        let random = random_hex(32)?
+        let token = "oath_svc_$random"
+        let key = digest(token)
+        let expires = now() + seconds
+        sql.tx_write(|mut tx: sql.Tx| {
+            lock_auth(mut tx)?
+            provide { sql.InTx(tx.id()) } {
+                let n = sql"INSERT INTO oath_service_sessions(digest,service_id,expires_at) SELECT $key,id,$expires FROM oath_services WHERE id=$id AND disabled=0".exec()?
+                if n != 1 { fail .InvalidCredentials }
+                record_event("service.session_issued", id)?
+            }
+        }) catch {
+            Error.InvalidCredentials => { fail .InvalidCredentials }
+            _ => { fail .Unavailable }
+        }
+        token
+    }
+
+    fn disable(id: str) fails { Error } {
+        sql.tx_write(|mut tx: sql.Tx| {
+            lock_auth(mut tx)?
+            provide { sql.InTx(tx.id()) } {
+                let n = sql"UPDATE oath_services SET disabled=1 WHERE id=$id AND disabled=0".exec()?
+                if n != 1 { fail .InvalidCredentials }
+                let _ = sql"DELETE FROM oath_service_sessions WHERE service_id=$id".exec()?
+                record_event("service.disabled", id)?
+            }
+        }) catch {
+            Error.InvalidCredentials => { fail .InvalidCredentials }
+            _ => { fail .Unavailable }
+        }
+    }
+}

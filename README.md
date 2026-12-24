@@ -52,7 +52,7 @@ Run `mise run serve` and `mise run notes` in separate terminals. Follow the [Typ
 
 Run `mise run projects` for a [protected projects API and curl walkthrough](examples/blood-api/README.md). The [application](examples/blood-api/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](apps/playground/main.blood) adds OAuth and optional mail delivery.
 
-In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1029 for Oath.
+In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1030 for Oath.
 
 ```blood
 fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -84,6 +84,10 @@ Run `mise run demo` and open [http://localhost:14317](http://localhost:14317). U
 | [Discord application](https://docs.discord.com/developers/topics/oauth2) | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | `http://localhost:14317/api/auth/callback/discord` |
 
 Keep client secrets on the server. Use test accounts. An ordinary sign-in never links accounts by matching email. See the [Blood server](apps/playground/main.blood) and [single-page UI](apps/playground/index.html).
+
+## User and service identities
+
+[Identity subjects](docs/subjects.md) let a route accept a signed-in user or a service with a short-lived bearer token. The projects example exposes both through `GET /api/whoami` and keeps project ownership user-only.
 
 ## Library API
 
@@ -131,6 +135,7 @@ Pass the incoming `http.Request` to `oath.handle(req, "https://app.example.org")
 | --- | --- | --- |
 | POST `/sign-up/email` | `name`, `email`, `password` | 200, session and cookie, or 202 for required email verification |
 | POST `/sign-in/email` | `email`, `password` | 200, session and cookie, or 202 for MFA or email verification |
+| GET `/get-subject` | User cookie or service bearer | 200, kind, ID and name or `null` |
 | GET `/get-session` | — | 200, session or `null` |
 | GET `/list-sessions` | — | 200, array of active sessions |
 | POST `/revoke-session` | `id` from the list | 204, keeps the current cookie |

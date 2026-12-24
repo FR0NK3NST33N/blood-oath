@@ -11,7 +11,7 @@ test "passkey routes are opt-in and reject other origins" {
         install()?
         let builder = http.RouterBuilder.new()
         mount(mut builder, Config { origin: ORIGIN, policy: Policy { passkeys: true } })?
-        assert builder.compile()?.len() == 16
+        assert builder.compile()?.len() == 17
         let req = wire_request("POST", "passkeys/sign-in/options", "Origin: https://other.example.org\r\nContent-Type: application/json\r\n", "{}")?
         assert handle(req, ORIGIN).status == 404
         assert handle(req, ORIGIN, RateLimits {}, Policy { passkeys: true }).status == 403

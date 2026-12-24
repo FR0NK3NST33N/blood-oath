@@ -1,0 +1,87 @@
+namespace oath
+
+@derive(sql.Row)
+pub struct ServiceAccount {
+    pub id: str,
+    pub name: str,
+}
+
+pub enum Subject {
+    User(User),
+    Service(ServiceAccount),
+}
+
+@derive(std.Json)
+pub struct SubjectInfo {
+    pub kind: str,
+    pub id: str,
+    pub name: str,
+}
+
+pub fn Subject.info(subject: Subject) -> SubjectInfo {
+    match subject {
+        .User(user) => SubjectInfo { kind: "user", id: user.id.clone(), name: user.name.clone() }
+        .Service(service) => SubjectInfo { kind: "service", id: service.id.clone(), name: service.name.clone() }
+    }
+}
+
+pub service CurrentSubject {
+    fn subject() -> Subject;
+}
+
+pub struct SubjectPrincipal {
+    priv subject: Subject,
+}
+
+pub layer AuthenticatedSubject(principal: SubjectPrincipal): CurrentSubject {
+    fn subject() -> Subject { principal.subject.clone() }
+}
+
+// The HTTP helpers select the first header. Reject ambiguous credentials before lookup.
+priv fn has_bearer_header(req: http.Request) -> bool fails { Error } {
+    let span = req.head.headers
+    let start = span.off.to_u64()
+    let .Ok(lines) = try http.text(req.rx.view_of(), start, start + span.len.to_u64()) else { fail .InvalidSession }
+    let auth = false
+    let cookie = false
+    let session_count: u64 = 0
+    for line in lines.split("\r\n") {
+        let fields = line.split(":")
+        if fields[0].eq_ignore_ascii_case("Authorization") {
+            if auth { fail .InvalidSession }
+            auth = true
+        }
+        if fields[0].eq_ignore_ascii_case("Cookie") {
+            if cookie { fail .InvalidSession }
+            cookie = true
+            for part in (req.header("Cookie") ?? "").split(";") {
+                if http.Cookie.get(part, COOKIE).is_some() { session_count += 1 }
+            }
+        }
+    }
+    if session_count > 1 || (auth && session_count != 0) { fail .InvalidSession }
+    auth
+}
+
+pub fn authenticate_subject(req: http.Request) -> SubjectPrincipal needs { sql.Db, std.sys.Clock } fails { Error } {
+    if !has_bearer_header(req)? {
+        let principal = authenticate(req)?
+        return SubjectPrincipal { subject: .User(principal.session.user.clone()) }
+    }
+    let .Some(token) = req.bearer() else { fail .InvalidSession }
+    if !token.starts_with("oath_svc_") || token.len() != 73 { fail .InvalidSession }
+    let key = digest(token)
+    let time = now()
+    let .Ok(found) = try sql"SELECT a.id,a.name FROM oath_services a JOIN oath_service_sessions s ON s.service_id=a.id WHERE s.digest=$key AND s.expires_at>$time AND a.disabled=0".query_opt<ServiceAccount>() else { fail .Unavailable }
+    let .Some(account) = found else { fail .InvalidSession }
+    SubjectPrincipal { subject: .Service(account) }
+}
+
+priv fn subject_response(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } {
+    if req.method() != .Get { return http.Response.wrong_method_json("GET") }
+    let result = try authenticate_subject(req)
+    let anonymous: Option<SubjectInfo> = .None
+    if result is .Err(Error.InvalidSession) { return http.Response.json(200, anonymous) }
+    let .Ok(principal) = result else { return http.Response.status_json(503) }
+    http.Response.json(200, principal.subject.info())
+}

@@ -26,6 +26,16 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
             occurred_at BIGINT NOT NULL, action TEXT NOT NULL, user_id TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS oath_event_time ON oath_events(occurred_at);
+        CREATE TABLE IF NOT EXISTS oath_services (
+            id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, disabled BIGINT NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS oath_service_sessions (
+            digest TEXT PRIMARY KEY NOT NULL,
+            service_id TEXT NOT NULL REFERENCES oath_services(id) ON DELETE CASCADE,
+            expires_at BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_service_expiry ON oath_service_sessions(expires_at);
+        CREATE INDEX IF NOT EXISTS oath_service_owner ON oath_service_sessions(service_id);
         CREATE TABLE IF NOT EXISTS oath_users (
             id TEXT PRIMARY KEY NOT NULL,
             email TEXT NOT NULL UNIQUE,

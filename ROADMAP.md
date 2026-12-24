@@ -41,7 +41,7 @@ Keep the embedded library and opaque session service usable independently of any
 
 9. **Provider expansion.** Microsoft linking, Discord sign-in, [generic OpenID Connect](docs/oidc.md) and [Sign in with Apple](docs/apple.md) have simulated coverage. Document the identity key and email assurance for each. Require explicit linking when a provider cannot establish mailbox ownership.
 10. **Passkeys.** Discoverable ES256 credentials support registration, sign-in, listing and removal. Keep an original sign-in method for recovery. Test physical authenticators alongside the software and virtual authenticator checks.
-11. **Identity subjects.** Model users and services as typed identities. Preserve the trusted construction boundary for request capabilities and leave application permissions to the consumer.
+11. **Identity subjects.** [Typed user and service identities](docs/subjects.md) work through request capabilities and HTTP lookup. The host provisions short-lived service sessions and the application decides permissions.
 12. **API keys.** Add scoped credentials, rotation, revocation and audit events for machine access.
 13. **Hosted UI.** Offer optional, accessible sign-in, account management, recovery and MFA screens with application branding.
 14. **OAuth authorization server.** Design an opt-in issuer with registered clients, exact redirect matching, authorization codes, PKCE, token rotation and revocation. Document the revocation window for locally verified tokens.

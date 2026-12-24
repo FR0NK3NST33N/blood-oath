@@ -1,6 +1,6 @@
 namespace oath
 
-/// Only fixed action names and internal user IDs belong in the audit stream.
+/// Only fixed action names and internal subject IDs belong in the audit stream.
 @derive(sql.Row, std.Json)
 pub struct AuthEvent {
     pub id: i64,

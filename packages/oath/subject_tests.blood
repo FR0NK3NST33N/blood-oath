@@ -1,0 +1,72 @@
+namespace oath
+
+test "service subjects expire, never supply user sessions and are disabled together" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, ManageServices } {
+        install()?
+        assert (try ServiceAdmin.create("")) is .Err(Error.InvalidName)
+        let account = ServiceAdmin.create("Indexer")?
+        assert (try ServiceAdmin.issue(account.id, 0)) is .Err(Error.InvalidToken)
+        assert (try ServiceAdmin.issue(account.id, 3601)) is .Err(Error.InvalidToken)
+        let first = ServiceAdmin.issue(account.id, 60)?
+        let second = ServiceAdmin.issue(account.id, 90)?
+        let req = wire_request("GET", "get-subject", "Authorization: Bearer $first\r\n", "")?
+        assert (try authenticate(req)) is .Err(Error.InvalidSession)
+        assert get_session(first)?.is_none()
+        let principal = authenticate_subject(req)?
+        provide { AuthenticatedSubject(principal) } {
+            let info = CurrentSubject.subject().info()
+            assert info.kind == "service" && info.id == account.id && info.name == "Indexer"
+        }
+        let another = wire_request("GET", "get-subject", "Authorization: bearer $second\r\n", "")?
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        assert (try authenticate_subject(req)) is .Err(Error.InvalidSession)
+        let _ = purge_expired()?
+        let _ = authenticate_subject(another)?
+        ServiceAdmin.disable(account.id)?
+        assert (try authenticate_subject(another)) is .Err(Error.InvalidSession)
+        assert (try ServiceAdmin.issue(account.id, 60)) is .Err(Error.InvalidCredentials)
+        let events = events_after(0)?
+        assert events.len() == 4 && events[3].action == "service.disabled"
+        assert events[0].user_id == account.id && !std.json.encode(events).contains(first)
+    }
+}
+
+test "subject lookup refuses mixed credentials, repeated headers and identity hints" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, ManageServices } {
+        install()?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let account = ServiceAdmin.create("Indexer")?
+        let token = ServiceAdmin.issue(account.id, 60)?
+        let cookie = "Cookie: __Host-oath=${login.token}\r\n"
+        let auth = "Authorization: Bearer $token\r\n"
+        let req = wire_request("GET", "get-subject", cookie, "")?
+        let principal = authenticate_subject(req)?
+        provide { AuthenticatedSubject(principal) } {
+            assert CurrentSubject.subject().info().id == login.session.user.id
+        }
+        let headers: Vec<str> = ["$cookie$auth", "$auth$cookie", "$auth$auth", "$cookie$cookie",
+            "${cookie}Authorization: Basic invalid\r\n", "Authorization: Bearer ${login.token}\r\n",
+            "Cookie: __Host-oath=$token\r\n", "X-Service-Id: ${account.id}\r\n"]
+        for header in headers {
+            let invalid = wire_request("GET", "get-subject", header, "")?
+            assert (try authenticate_subject(invalid)) is .Err(Error.InvalidSession)
+        }
+    }
+}
+
+test "service audit failure rolls back disable and storage failure returns unavailable" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, ManageServices } {
+        install()?
+        let account = ServiceAdmin.create("Indexer")?
+        let token = ServiceAdmin.issue(account.id, 60)?
+        let headers = "Authorization: Bearer $token\r\n"
+        sql.exec_script("CREATE TRIGGER stop_service_event BEFORE INSERT ON oath_events WHEN NEW.action='service.disabled' BEGIN SELECT RAISE(ABORT,'stop'); END;")?
+        assert (try ServiceAdmin.disable(account.id)) is .Err(Error.Unavailable)
+        let req = wire_request("GET", "get-subject", headers, "")?
+        let _ = authenticate_subject(req)?
+        assert events_after(0)?.len() == 2
+        sql.exec_script("DROP TABLE oath_service_sessions;")?
+        assert (try authenticate_subject(req)) is .Err(Error.Unavailable)
+        assert request("GET", "get-subject", headers, "").status == 503
+    }
+}

@@ -23,14 +23,19 @@ from passkey_smoke import check_passkeys
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def request(port, path, expected, cookie="", data=None, *, window=60):
+def request(port, path, expected, cookie="", data=None, *, window=60, bearer=None):
     conn = HTTPConnection("127.0.0.1", port, timeout=3)
     headers = {"Host": f"localhost:{port}", "Origin": f"http://localhost:{port}",
                "Content-Type": "application/json", "Cookie": cookie}
+    if bearer is not None:
+        headers["Authorization"] = f"Bearer {bearer}"
     try:
         body = json.dumps(data) if data is not None else None
         conn.request("POST" if body else "GET", path, body, headers)
         response = conn.getresponse()
+        if path == "/api/auth/get-subject":
+            assert response.getheader("Cache-Control") == "no-store"
+            assert response.getheader("Set-Cookie") is None
         if response.status == 429:
             assert 1 <= int(response.getheader("Retry-After")) <= window
             assert response.getheader("Cache-Control") == "no-store"
@@ -200,6 +205,29 @@ def check_qr(port, setup):
     print("All three QR sizes decoded to their provisioning URIs")
 
 
+def check_subjects(directory, port, env, cookie, user):
+    def admin(action, value, success=True):
+        result = subprocess.run([ROOT / "bin/oath", "service", action, value, "--config", "test.json"],
+                                cwd=directory, env=env, capture_output=True, timeout=5, text=True)
+        assert (result.returncode == 0) == success, (action, result.stderr)
+        return result.stdout.strip()
+
+    def subject(cookie="", token=None):
+        return json.loads(request(port, "/api/auth/get-subject", 200, cookie, bearer=token)[1])
+
+    assert subject() is None
+    assert subject(cookie) == {"kind": "user", "id": user["id"], "name": user["name"]}
+    service = admin("create", "Indexer")
+    token = admin("issue", service)
+    assert subject(token=token) == {"kind": "service", "id": service, "name": "Indexer"}
+    assert subject(cookie, token) is None
+    assert subject(token=service) is None
+    assert json.loads(request(port, "/api/auth/get-session", 200, bearer=token)[1]) is None
+    admin("disable", service)
+    assert subject(token=token) is None
+    assert not admin("issue", service, success=False)
+
+
 def smoke(scan_qr=False, *, postgres_url=None):
     with tempfile.TemporaryDirectory() as directory:
         with socket.socket() as sock:
@@ -241,6 +269,7 @@ def smoke(scan_qr=False, *, postgres_url=None):
         with running(directory, port, env):
             _, body = request(port, "/api/auth/get-session", 200, cookie)
             assert json.loads(body)["user"] == user
+            check_subjects(directory, port, env, cookie, user)
             request(port, "/api/auth/revoke-sessions", 204, cookie, {})
             registration = {"name": "Grace", "email": "grace@example.org", "password": "short"}
 

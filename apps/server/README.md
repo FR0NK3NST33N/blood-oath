@@ -31,6 +31,10 @@ rm "$jar"
 
 The first session lookup returns the user and expiry. The second returns JSON `null` even when sent the old cookie. See the [route reference](../../README.md#http) for session and account management. Enable [email delivery](#email-delivery) to verify password accounts before provider linking or to support password recovery.
 
+## Service accounts
+
+Use `oath service create NAME`, `oath service issue ID` and `oath service disable ID` with the same database configuration as the server. See [identity subjects](../../docs/subjects.md) for a complete example and the `/api/auth/get-subject` contract.
+
 ## Configuration
 
 Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitly. Supply the listener, origin, provider flags and database settings for your chosen driver. The optional [authentication policy fields](../../docs/configuration.md) and `rateLimits` support partial overrides. Unknown keys are rejected.

@@ -1,6 +1,6 @@
 namespace oath
 
-/// Use a trusted canonical origin. Route IDs 1000–1029 are reserved for Oath.
+/// Use a trusted canonical origin. Route IDs 1000–1030 are reserved for Oath.
 pub struct Config {
     pub origin: str,
     pub providers: Providers = Providers {},
@@ -12,7 +12,7 @@ pub struct Config {
 
 pub const CALLBACK_ROUTE: u32 = 1012
 
-pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= 1029 }
+pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= 1030 }
 
 pub fn is_mfa_route(id: u32) -> bool { id >= 1018 && id <= 1021 }
 
@@ -32,6 +32,7 @@ pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConfli
     if config.providers.apple.is_some() && !apple_origin(config.origin) {
         fail http.RouteConflict.InvalidPattern { index: b.len(), path: APPLE_RETURN, reason: "Apple requires an HTTPS domain" }
     }
+    b.add(.Get, "/api/auth/get-subject", 1030)?
     b.add(.Get, "/api/auth/get-session", 1000)?
     b.add(.Post, "/api/auth/sign-in/email", 1001)?
     b.add(.Post, "/api/auth/sign-up/email", 1002)?
@@ -98,7 +99,8 @@ pub service CurrentUser {
     fn session() -> Session;
 }
 
-pub layer Authenticated(principal: Principal): CurrentUser {
+pub layer Authenticated(principal: Principal): CurrentUser, CurrentSubject {
+    fn subject() -> Subject { .User(principal.session.user.clone()) }
     fn id() -> str { principal.session.user.id.clone() }
     fn session() -> Session { principal.session.clone() }
 }

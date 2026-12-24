@@ -65,3 +65,21 @@ test "auth storage failures do not grant access" {
         assert http.call(.Get, "/api/projects", headers).status == 503
     }
 }
+
+test "a service can identify itself without gaining access to user projects" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, Api } {
+        install()?
+        let token = provide { oath.ManageServices } {
+            let account = oath.ServiceAdmin.create("Indexer")?
+            oath.ServiceAdmin.issue(account.id, 60)?
+        }
+        let headers = "${HOST}Authorization: Bearer $token\r\n"
+        assert http.call(.Get, "/api/whoami", HOST).status == 401
+        let response = http.call(.Get, "/api/whoami", headers)
+        assert response.status == 200
+        let info = std.json.decode<oath.SubjectInfo>(std.text.from_utf8_slice(response.body.as_bytes())?)?
+        assert info.kind == "service" && info.name == "Indexer"
+        assert http.call(.Get, "/api/projects", headers).status == 401
+        assert http.call(.Post, "/api/projects", "$headers$JSON", "{}").status == 401
+    }
+}
