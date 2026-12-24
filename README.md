@@ -31,6 +31,8 @@ cd blood-oath
 
 Run the commands below from this directory in a POSIX shell. For prebuilt binaries, see [server releases](docs/releases.md).
 
+For account investigation and session revocation, try the [isolated Blood admin console and CLI](apps/admin/README.md). The demo uses disposable data and runs separately on loopback.
+
 ### Start the API with Docker
 
 You’ll need Docker Compose v2, Linux containers (x86-64 or arm64) and curl.

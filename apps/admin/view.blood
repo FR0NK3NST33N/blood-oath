@@ -1,0 +1,109 @@
+namespace oathadmin
+
+priv fn escape(value: str) -> str {
+    value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "&#39;").replace("\"", "&quot;")
+}
+
+@derive(Copy)
+priv struct Rect { pub x: i64, pub y: i64, pub w: i64, pub h: i64 }
+
+// Bisect the longest axis near half the session count. Zeroes stay in the directory.
+priv fn tiles(accounts: Vec<Account>, start: u64, end: u64, total: i64, box: Rect) -> str {
+    if start == end || total == 0 { return "" }
+    if end == start + 1 {
+        let a = accounts[start]
+        let label = escape(a.name)
+        let short = escape(a.name.split(" ")[0])
+        let title = if box.w < 140 { short } else { label.clone() }
+        let count = a.active
+        return """
+            <foreignObject x='${box.x}' y='${box.y}' width='${box.w}' height='${box.h}'>
+              <button xmlns='http://www.w3.org/1999/xhtml' class='tile heat$count' data-user='${escape(a.id)}' aria-label='$label, $count active'>
+                <span>$title</span><strong>$count</strong>
+              </button>
+            </foreignObject>
+            """
+    }
+    let mid = start + 1
+    let weight = accounts[start].active
+    while mid < end - 1 && weight * 2 + accounts[mid].active <= total {
+        weight += accounts[mid].active
+        mid += 1
+    }
+    let left = box
+    let right = box
+    if box.w >= box.h {
+        left.w = box.w * weight / total
+        right.x += left.w
+        right.w -= left.w
+    } else {
+        left.h = box.h * weight / total
+        right.y += left.h
+        right.h -= left.h
+    }
+    let result = tiles(accounts, start, mid, weight, left)
+    result.push(tiles(accounts, mid, end, total - weight, right))
+    result
+}
+
+priv fn render(data: Snapshot) -> str {
+    let rows = ""
+    let details = ""
+    let audit = ""
+    let enrolled: u64 = 0
+    let active: u64 = 0
+    for a in data.accounts {
+        if a.active > 0 { active += 1 }
+        if a.mfa == 1 { enrolled += 1 }
+        let id = escape(a.id)
+        let name = escape(a.name)
+        let email = escape(a.email)
+        let status = if a.mfa == 1 { "Enabled" } else { "Off" }
+        rows.push("""
+            <button class='row' data-user='$id'><b>$name</b><span>$email</span><span class='mfa${a.mfa}'>$status</span><strong>${a.active}</strong></button>
+            """)
+        details.push("""
+            <article hidden id='$id'>
+              <header><small>Account inspector</small><code>$id</code></header>
+              <h2>$name</h2><p>$email</p>
+              <div class='pair'>Multi-factor authentication <b class='mfa${a.mfa}'>$status</b></div>
+              <h3>Active sessions <code>${a.active}</code></h3>
+            """)
+        if a.active == 0 { details.push("<p>No active sessions.</p>") }
+        for s in data.sessions {
+            if s.user_id != a.id { continue }
+            let handle = escape(s.id)
+            let device = escape(s.device)
+            details.push("""
+                <div class='device'><div><b>$device</b><code>$handle · <time data-ts='${s.created_at}'></time></code>
+                  <span>Expires <time data-ts='${s.expires_at}'></time></span></div>
+                  <button data-revoke='$handle' aria-label='Revoke $handle'>Revoke</button>
+                </div>
+                """)
+        }
+        details.push("</article>")
+    }
+    for e in data.events {
+        audit.push("<button class='event' data-user='${escape(e.user_id)}'><time data-ts='${e.occurred_at}'></time><b>${escape(e.action)}</b><code>${escape(e.user_id)}</code></button>")
+    }
+    let count = data.sessions.len()
+    let map = tiles(data.accounts, 0, active, count.to_i64(), Rect { x: 0, y: 0, w: 840, h: 380 })
+    let figure = if count == 0 { "<p>No active sessions.</p>" } else {
+        "<svg viewBox='0 0 840 380' aria-label='Accounts sized by active sessions'>$map</svg>"
+    }
+    """
+    <section class='overview'>
+      <header><h1>Session atlas</h1><button id='refresh'>↻ Refresh</button></header>
+      <div class='metrics'><div><strong>$count</strong> Active sessions</div><div><strong>$active</strong> Signed in</div><div><strong>$enrolled/${data.accounts.len()}</strong> MFA enabled</div></div>
+      <section id='map'><header><small>Session density</small><span>Fewer <i></i> More</span></header>$figure</section>
+      <nav><button id='directory' aria-pressed='true'>Accounts <code>${data.accounts.len()}</code></button><button id='history' aria-pressed='false'>Audit log</button></nav>
+      <section id='accounts'>
+        <input type='search' aria-label='Search accounts' placeholder='Search name, email or account ID'>
+        <div class='row'><small>Account</small><small>Email</small><small>MFA</small><small>Sessions</small></div>
+        $rows<p hidden id='empty'>No matching accounts.</p>
+      </section>
+      <section hidden id='events'>$audit</section>
+    </section>
+    <aside>$details</aside>
+    """
+}

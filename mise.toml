@@ -10,7 +10,7 @@ description = "Check the locked dependencies, source, and optimized native tests
 run = [
   "blood pkg fetch --frozen",
   "blood check",
-  "blood lint packages/oath/*.blood apps/playground/*.blood examples/blood-api/*.blood apps/server/*.blood",
+  "blood lint apps/admin/*.blood packages/oath/*.blood apps/playground/*.blood examples/blood-api/*.blood apps/server/*.blood",
   "blood test --engine native --release",
 ]
 

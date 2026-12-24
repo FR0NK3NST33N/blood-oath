@@ -18,6 +18,7 @@ COPY workspace.blood package.lock ./
 COPY packages/oath/*.blood packages/oath/
 COPY apps/server/*.blood apps/server/
 COPY apps/playground/*.blood apps/playground/
+COPY apps/admin/*.blood apps/admin/
 COPY examples/blood-api/*.blood examples/blood-api/
 RUN --mount=type=tmpfs,target=/src/.blood blood pkg fetch && blood pkg fetch --frozen && BLOOD_CPU=generic blood build oathserver.main --release -o /usr/local/bin/oath
 

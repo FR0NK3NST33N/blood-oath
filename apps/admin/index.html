@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Session atlas · Blood Oath</title>
+  <link rel="stylesheet" href="/console.css" />
+  <script defer src="/console.js"></script>
+  <header class="bar">
+    <!--brand-->
+    <small>Operator</small>
+    <span class="badge">Local demo</span>
+    <button hidden id="lock">Lock</button>
+  </header>
+  <form id="gate" autocomplete="off">
+    <svg class="seal" aria-hidden="true" viewBox="0 0 64 64">
+      <path
+        fill="#f22f49"
+        fill-rule="evenodd"
+        d="M32 1C27 14 9 29 9 40a23 23 0 0 0 46 0C55 29 37 14 32 1M27 51l2-11a6.5 6.5 0 1 1 6 0l2 11Z"
+      />
+    </svg>
+    <small>Blood Oath / Local access</small>
+    <h1>Session atlas</h1>
+    <p>Inspect accounts and revoke sessions in a disposable workspace.</p>
+    <label for="key">Operator key</label>
+    <input
+      id="key"
+      type="password"
+      required
+      autocomplete="off"
+      placeholder="Paste your demo key"
+      autofocus
+    />
+    <button class="primary">Unlock console →</button>
+  </form>
+  <div role="status" id="notice"></div>
+  <main hidden></main>
+  <dialog>
+    <small>End access</small>
+    <h2>Revoke this session?</h2>
+    <p id="target"></p>
+    <p>Other devices will stay signed in. This action will appear in the audit log.</p>
+    <footer>
+      <button id="cancel">Cancel</button
+      ><button id="confirm" class="primary">Revoke session</button>
+    </footer>
+  </dialog>
+</html>

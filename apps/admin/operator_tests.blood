@@ -28,6 +28,9 @@ test "console guards the read model and every mutation" {
         provide { Console(key, "page", "css", "js") } {
             assert http.call(.Get, "/", "Host: wrong").status == 403
             assert http.call(.Get, "/snapshot", host).status == 401
+            assert http.call(.Get, "/view", host).status == 401
+            assert http.call(.Get, "/view", "${host}Authorization: Bearer wrong").status == 401
+            assert http.call(.Get, "/view", valid).status == 200
             assert http.call(.Post, "/revoke", host, "S-1000").status == 401
             assert http.call(.Post, "/revoke", auth, "S-1000").status == 403
             assert http.call(.Post, "/revoke", "${auth}Origin: https://example.test", "S-1000").status == 403
@@ -39,5 +42,20 @@ test "console guards the read model and every mutation" {
             assert http.call(.Post, "/revoke", valid, "S-1000").status == 204
             assert http.call(.Post, "/revoke", valid, "S-1000").status == 404
         }
+    }
+}
+
+test "atlas omits empty accounts while the directory retains them" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        seed()?
+        let data = snapshot()?
+        let html = render(data)
+        assert html.split("<foreignObject").len() == 12
+        assert html.contains("Kai Gray")
+        assert escape("<'&>") == "&lt;&#39;&amp;&gt;"
+        for s in data.sessions { assert revoke(s.id)? }
+        let empty = render(snapshot()?)
+        assert !empty.contains("<foreignObject")
+        assert empty.contains("No active sessions.")
     }
 }

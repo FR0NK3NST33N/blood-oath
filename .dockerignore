@@ -4,6 +4,7 @@
 !packages/oath/*.blood
 !package.lock
 !apps/playground/*.blood
+!apps/admin/*.blood
 !examples/blood-api/*.blood
 !apps/server/*.blood
 !apps/server/container.json
