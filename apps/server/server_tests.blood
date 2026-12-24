@@ -240,3 +240,52 @@ test "Apple requires explicit credentials and mounts its cross-site form callbac
         }
     }
 }
+
+test "hosted UI is opt-in, host-bound and exposes only public settings" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), DisabledDelivery } {
+        let config = oath.Config { origin: "https://app.example.org" }
+        let headers = "Host: app.example.org\r\n"
+        provide { Server(config, "app.example.org") } {
+            assert http.call(.Get, "/auth", headers).status == 404
+            assert http.call(.Get, "/auth/settings", headers).status == 404
+        }
+        config.hosted_ui = true
+        config.ui_theme = "ocean"
+        config.policy.app_name = "North Wind"
+        config.policy.password.allow_registration = false
+        config.providers.google = .Some(oath.GoogleConfig { client_id: "private-client", client_secret: "private-secret" })
+        provide { Server(config, "app.example.org") } {
+            assert http.call(.Get, "/", headers).status == 404
+            assert http.call(.Get, "/auth", "Host: wrong.example.org").status == 403
+            assert http.call(.Post, "/auth", headers, "{}").status == 405
+            for path in ["/auth", "/auth/settings", "/auth/app.js", "/auth/style.css"] {
+                let response = http.call(.Get, path, headers)
+                assert response.status == 200
+                assert (response.header("Cache-Control") ?? "") == "no-store"
+                assert (response.header("Referrer-Policy") ?? "") == "no-referrer"
+                let policy = response.header("Content-Security-Policy") ?? ""
+                assert policy.contains("frame-ancestors 'none'") && !policy.contains("unsafe-inline")
+            }
+            let settings = http.call(.Get, "/auth/settings", headers)
+            let json = std.text.from_utf8_slice(settings.body.as_bytes())?
+            assert json.contains("North Wind") && json.contains("ocean") && json.contains("google")
+            assert json.contains("\"registration\":false") && !json.contains("private-")
+        }
+        config.ui_theme = "custom"
+        let router = http.RouterBuilder.new()
+        assert (try oath.mount(mut router, config)) is .Err(_)
+    }
+}
+
+test "hosted redirects preserve cookies and leave provider destinations untouched" {
+    for path in ["/", "/?verify=1", "/?mfa=1", "/api/auth/callback/apple", "https://example.org/"] {
+        let response = http.Response.empty(303).with_header("Location", path).with_header("Set-Cookie", "session=test")
+        let reply = oath.hosted_redirect(move response)
+        let target = reply.header("Location") ?? ""
+        assert (reply.header("Set-Cookie") ?? "") == "session=test"
+        if path == "/" { assert target == "/auth" }
+        else if path == "/?verify=1" { assert target == "/auth?verify=1" }
+        else if path == "/?mfa=1" { assert target == "/auth?mfa=1" }
+        else { assert target == path }
+    }
+}

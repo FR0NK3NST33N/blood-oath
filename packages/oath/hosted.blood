@@ -1,0 +1,60 @@
+namespace oath
+
+pub fn valid_ui_theme(theme: str) -> bool { theme == "ruby" || theme == "forest" || theme == "ocean" }
+
+pub fn is_hosted_route(id: u32) -> bool { id >= 1032 && id <= 1035 }
+
+/// Preserve all provider cookies and redirect only the three known local destinations.
+pub fn hosted_redirect(move response: http.Response) -> http.Response {
+    if response.status != 303 { return response }
+    let location = response.header("Location") ?? ""
+    if location == "/" { return response.with_header("Location", "/auth") }
+    if location == "/?mfa=1" { return response.with_header("Location", "/auth?mfa=1") }
+    if location == "/?verify=1" { return response.with_header("Location", "/auth?verify=1") }
+    response
+}
+
+@derive(std.Json)
+priv struct HostedSettings {
+    pub name: str,
+    pub theme: str,
+    pub registration: bool,
+    pub minimum: u64,
+    pub mail: bool,
+    pub mfa: bool,
+    pub passkeys: bool,
+    pub providers: Vec<str>,
+}
+
+priv fn hosted_settings(config: Config) -> HostedSettings {
+    let providers: Vec<str> = []
+    if config.providers.google.is_some() { providers.push("google") }
+    if config.providers.github.is_some() { providers.push("github") }
+    if config.providers.microsoft.is_some() { providers.push("microsoft") }
+    if config.providers.apple.is_some() { providers.push("apple") }
+    if config.providers.discord.is_some() { providers.push("discord") }
+    if config.providers.oidc.is_some() { providers.push("oidc") }
+    HostedSettings {
+        name: config.policy.app_name.clone(), theme: config.ui_theme.clone(),
+        registration: config.policy.password.allow_registration, minimum: config.policy.password.min_length,
+        mail: config.mail, mfa: config.mfa.is_some(), passkeys: config.policy.passkeys, providers,
+    }
+}
+
+pub fn handle_hosted(req: http.Request, config: Config) -> http.Response {
+    if !config.hosted_ui || !is_hosted_route(req.route_id) { return http.Response.status_json(404) }
+    if req.method() != .Get { return http.Response.wrong_method_json("GET") }
+    let response = if req.route_id == 1032 {
+        http.Response.text(200, HOSTED_HTML.clone()).with_content_type("text/html; charset=utf-8")
+    } else if req.route_id == 1033 {
+        http.Response.text(200, HOSTED_CSS.clone()).with_content_type("text/css; charset=utf-8")
+    } else if req.route_id == 1034 {
+        http.Response.text(200, HOSTED_JS.clone()).with_content_type("text/javascript; charset=utf-8")
+    } else {
+        http.Response.json(200, hosted_settings(config))
+    }
+    response.with_header("Cache-Control", "no-store")
+        .with_header("Referrer-Policy", "no-referrer")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+}

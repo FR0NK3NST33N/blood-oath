@@ -120,12 +120,12 @@ def check_mail(directory, port, config, env):
         message = messages.get(timeout=7)
         assert message["from"] == sender and message["to"] == "test@example.org"
         assert "North Wind" in message["subject"]
-        link = config["origin"] + "/#" + purpose + "="
+        link = config["origin"] + "/auth#" + purpose + "="
         value = message["text"].split(link)[1].split()[0]
         assert len(value) == 64
         return value
 
-    config.update(mail=True, passkeys=True, password={"requireEmailVerification": True})
+    config.update(mail=True, hostedUi=True, passkeys=True, password={"requireEmailVerification": True})
     Path(directory, "test.json").write_text(json.dumps(config))
     with HTTPServer(("127.0.0.1", 0), Receiver) as relay:
         thread = Thread(target=relay.serve_forever, daemon=True)

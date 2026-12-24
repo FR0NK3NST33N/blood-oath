@@ -50,6 +50,7 @@ const groups = {
       'examples/blood-api/README.md',
     ],
     ['server', 'Standalone server', 'server', 'apps/server/README.md'],
+    ['hosted-ui', 'Hosted UI', 'panels-top-left', 'docs/hosted-ui.md'],
     ['subjects', 'User & service identities', 'contact', 'docs/subjects.md'],
     ['api-keys', 'API keys', 'key-square', 'docs/api-keys.md'],
     ['storage', 'Storage', 'database', 'docs/storage.md'],

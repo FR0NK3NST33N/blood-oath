@@ -7,6 +7,7 @@ priv struct Relay {
     pub sender: str,
     pub origin: str,
     pub app: str,
+    pub hosted_ui: bool = false,
 }
 
 priv fn relay_config(settings: Settings) -> Option<Relay> needs { std.sys.Env } fails { ConfigError } {
@@ -20,7 +21,7 @@ priv fn relay_config(settings: Settings) -> Option<Relay> needs { std.sys.Env } 
         url.query.is_some() || url.fragment.is_some() || url.port is .Some(0) { fail .InvalidMailer }
     if !sender.contains("@") || sender.contains("\r") || sender.contains("\n") { fail .InvalidMailer }
     if (try http.ClientRequest.post(url.text).with_bearer(bearer)) is .Err(_) { fail .InvalidMailer }
-    .Some(Relay { local, url: url.text.clone(), sender, bearer, origin: settings.origin.clone(), app: settings.app_name.clone() })
+    .Some(Relay { hosted_ui: settings.hosted_ui, local, url: url.text.clone(), sender, bearer, origin: settings.origin.clone(), app: settings.app_name.clone() })
 }
 
 @derive(std.Json)
@@ -36,7 +37,8 @@ priv fn deliver(relay: Relay, message: oath.EmailToken, verification: bool)
     needs { http.Client } fails { oath.Error } {
     let action = if verification { "Verify your email" } else { "Reset your password" }
     let purpose = if verification { "verify-email" } else { "reset-password" }
-    let link = "${relay.origin}/#$purpose=${message.token}"
+    let path = if relay.hosted_ui { "/auth" } else { "/" }
+    let link = "${relay.origin}${path}#$purpose=${message.token}"
     let post = http.ClientRequest.post(relay.url).with_json(Outgoing {
         sender: relay.sender.clone(), to: message.email.clone(), subject: "$action for ${relay.app}",
         text: "$action for ${relay.app} by opening this link in your browser.\n\n$link\n\nIf you did not request this, ignore this email.",

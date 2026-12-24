@@ -1,6 +1,6 @@
 # Standalone Blood Oath
 
-This experimental HTTP service uses the same library as the [embedded example](../../examples/blood-api/README.md). It serves JSON under `/api/auth`. Bring your own UI. The binary includes no demo identities, simulated inbox or application tables. Use disposable accounts while Blood's cryptography and TLS remain unaudited.
+This experimental HTTP service uses the same library as the [embedded example](../../examples/blood-api/README.md). It serves JSON under `/api/auth`. Use your own frontend or enable the [hosted account page](../../docs/hosted-ui.md). The binary includes no demo identities, simulated inbox or application tables. Use disposable accounts while Blood's cryptography and TLS remain unaudited.
 
 ## Run locally
 
@@ -52,6 +52,8 @@ For a native build, run `cp -n apps/server/oath.example.json oath.json`, edit th
 | `databaseDriver` | Defaults to `sqlite`. For `postgres`, supply `OATH_DATABASE_URL` and omit `database`. See [the PostgreSQL example](oath.postgres.example.json). |
 | `database` | Persistent SQLite file relative to the working directory or an absolute path. The parent directory must exist and allow the service to write the database and its sidecars. |
 | `google` | Set true to read `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from the server environment. |
+| `hostedUi` | Defaults to false. Serve sign-in and account management at `/auth`. Proxy `/auth` and `/auth/*` alongside `/api/auth/*`. |
+| `uiTheme` | Choose `ruby` (default), `forest` or `ocean`. The page uses `appName` for branding. |
 | `passkeys` | Defaults to false. Enable [passkey enrollment and sign-in](../../docs/passkeys.md) for verified accounts. |
 | `apple` | Defaults to false. Set `APPLE_CLIENT_ID` and `APPLE_CLIENT_SECRET` and register an HTTPS domain for [Sign in with Apple](../../docs/apple.md). |
 | `oidcIssuer` | Optional HTTPS issuer. Set `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` for [OpenID Connect](../../docs/oidc.md). |
@@ -76,7 +78,7 @@ For a native build, run `cp -n apps/server/oath.example.json oath.json`, edit th
 
 For example, add `"rateLimits": {"signIn": 5, "windowSeconds": 120}` at the top level of the configuration file and restart the server. The window applies to all routes. The two mail settings take effect only in applications with mail routes mounted. To bypass HTTP limits locally, set `"rateLimits": {"enabled": false}`. MFA still checks codes and limits failed attempts.
 
-Enabled providers require both values at startup. Register the public origin plus `/api/auth/callback/{provider}`, using the lowercase provider name (`apple`, `google`, `github`, `discord`, `microsoft` or `oidc`). A successful OAuth callback returns to `/` on the public origin. Serve your frontend there. Keep credentials out of the JSON file and the image.
+Enabled providers require both values at startup. Register the public origin plus `/api/auth/callback/{provider}`, using the lowercase provider name (`apple`, `google`, `github`, `discord`, `microsoft` or `oidc`). A successful OAuth callback returns to `/auth` when the hosted UI is enabled and to `/` otherwise. Keep credentials out of the JSON file and the image.
 
 ## Email delivery
 
@@ -100,7 +102,7 @@ Set the following environment variables before launching the binary or Compose. 
 
 Oath sends a JSON POST with `Authorization: Bearer …` and four string fields, `from`, `to`, `subject` and `text`. Configure an HTTP mail provider that accepts this format, or adapt your delivery service. A 2xx response means accepted for delivery. Redirects and other responses fail. The transport has a three-second deadline and a 16 KiB response limit. No external requests are made by the test suite for mail.
 
-**Frontend integration.** The message contains a link to the configured origin with a fragment of `/#verify-email=TOKEN` or `/#reset-password=TOKEN`. Serve your frontend at the root. Read the fragment before loading third-party scripts, clear it with `history.replaceState`, and keep the token in memory. Ask for confirmation or a new password before POSTing to the [corresponding route](../../README.md#email-verification-and-recovery). Verification requires the original browser cookie. See [required verification](../../docs/configuration.md#require-email-verification) for the 202 response and follow-up sign-in.
+**Frontend integration.** The hosted page handles verification and reset links at `/auth`. When hosted UI is disabled, the message contains a link to the configured origin with a fragment of `/#verify-email=TOKEN` or `/#reset-password=TOKEN`. Serve your frontend at the root. Read the fragment before loading third-party scripts, clear it with `history.replaceState`, and keep the token in memory. Ask for confirmation or a new password before POSTing to the [corresponding route](../../README.md#email-verification-and-recovery). Verification requires the original browser cookie. See [required verification](../../docs/configuration.md#require-email-verification) for the 202 response and follow-up sign-in.
 
 **Delivery behavior.** Verification sends synchronously. A relay failure returns 500. Reset requests return 204 after queuing a valid address, before account lookup. The database queue temporarily contains normalized addresses and timestamps, never tokens. Duplicate pending addresses coalesce. The server claims one job per second, discards jobs aged five minutes or more and clears queued jobs when started with mail disabled. Only password accounts receive reset messages. A failed or interrupted delivery can lose a claimed job. Request a fresh link to retry. Relay calls run on the server loop and can delay other requests. This implementation is intended for low-volume testing.
 

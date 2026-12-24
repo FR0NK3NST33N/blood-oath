@@ -3,6 +3,8 @@
   "bind": "127.0.0.1",
   "port": 8787,
   "database": "oath.db",
+  "hostedUi": false,
+  "uiTheme": "ruby",
   "passkeys": false,
   "apple": false,
   "google": false,

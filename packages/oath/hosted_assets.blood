@@ -1,0 +1,428 @@
+namespace oath
+
+// Separate same-origin resources keep the page compatible with a strict script policy.
+priv const HOSTED_HTML: str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Account</title>
+<link rel="stylesheet" href="/auth/style.css">
+<script defer src="/auth/app.js"></script>
+</head>
+<body>
+<header>
+  <canvas width="1440" height="1800" aria-hidden="true"></canvas>
+  <div class="brand"><svg aria-hidden="true" viewBox="0 0 40 40" fill="currentColor">
+    <path d="M20 0 39 34H1zm0 10L9 29h6l5-9 5 9h6z" fill-rule="evenodd"/>
+  </svg><span id="brand"></span></div>
+</header>
+<main>
+  <article>
+    <h1 tabindex="-1">Account</h1>
+    <p id="intro">Loading your account…</p>
+    <noscript>Enable JavaScript to use this sign-in page.</noscript>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <div id="content"></div>
+  </article>
+  <footer><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="8" width="12" height="10" rx="2"/><path d="M6 8V6a4 4 0 0 1 8 0v2M10 12v3"/></svg>Blood Oath</footer>
+</main>
+</body>
+</html>"#
+
+priv const HOSTED_CSS: str = r#":root{--accent:#9f3024;--ink:#27211f;--paper:#f4e9d6;--line:#dedbd4;color:var(--ink);background:#fffefa;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+:root[data-theme=forest]{--accent:#22614d;--paper:#e4ebda}
+:root[data-theme=ocean]{--accent:#225687;--paper:#e5edf2}
+*{box-sizing:border-box}
+body{margin:0;display:grid;grid-template-columns:45% 1fr;min-height:100svh}
+header{position:sticky;top:0;height:100svh;background:var(--paper);color:var(--accent);overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 55%}
+.brand{display:flex;gap:12px;align-items:center;position:relative;padding:clamp(24px,4vw,68px);font:bold 26px/1.1 Georgia,serif;letter-spacing:-.8px;overflow-wrap:anywhere}
+.brand svg{width:38px;flex:none}
+main{display:flex;flex-direction:column;align-items:center;min-width:0;padding:60px 28px 22px}
+article{width:min(100%,400px);margin:auto;overflow-wrap:anywhere}
+h1{font:normal clamp(40px,4vw,56px)/1.08 Georgia,serif;letter-spacing:-.055em;margin:0}
+h1:focus{outline:none}
+p{margin:10px 0 24px;color:#625e57}
+#intro{margin-bottom:30px}
+#notice:not(:empty){border-left:3px solid var(--accent);padding:8px 12px;margin:0 0 20px;font-size:15px;background:var(--paper)}
+button,input{font:inherit;color:inherit}
+label{display:block;font-weight:600;font-size:14px;margin:0 0 18px}
+input{display:block;width:100%;margin-top:7px;border:1px solid #aba7a0;background:white;padding:13px;border-radius:7px;font-size:16px;font-weight:400}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+button{cursor:pointer;background:none;border:none;color:var(--accent);font-size:14px;font-weight:600;padding:7px 0}
+button:hover{text-decoration:underline}
+button:disabled{opacity:.6;cursor:wait}
+.primary,.option{width:100%;padding:14px 10px;border-radius:7px;font-size:16px;margin-top:8px}
+.primary{background:var(--accent);color:white}
+.primary:hover{filter:brightness(.91);text-decoration:none}
+.option{border:1px solid var(--line);color:var(--ink);background:white}
+.option:hover{background:var(--paper);text-decoration:none}
+.end{display:block;margin:-14px 0 6px auto}
+.switch{text-align:center;margin:22px 0 0;font-size:14px}
+.divider{display:flex;align-items:center;gap:16px;color:#726d68;font-size:14px;margin:22px 0 8px}
+.divider:before,.divider:after{content:'';height:1px;background:var(--line);flex:1}
+.row{display:flex;gap:18px;justify-content:space-between;align-items:center;border-top:1px solid var(--line);min-height:58px;padding:10px 0;font-size:15px}
+.row button{flex:none}
+small{display:block;color:#615c55;font-size:13px}
+img{display:block;width:min(240px,100%);margin:0 auto 16px}
+code{display:block;user-select:all;white-space:pre-wrap;background:var(--paper);padding:16px;margin-bottom:22px}
+footer{display:flex;align-items:center;gap:6px;margin-top:38px;font-size:13px;color:#726d68}
+footer svg{width:16px}
+@media(max-width:760px){body{display:block}header{position:relative;min-height:160px;height:auto;padding-bottom:90px}canvas{object-position:50% 42%}.brand{font-size:22px;padding:20px;background:linear-gradient(var(--paper) 78%,transparent)}.brand svg{width:30px}main{min-height:calc(100svh - 160px);padding:36px 24px 20px}article{margin:0 auto auto}}
+"#
+
+priv const HOSTED_JS: str = r#"'use strict'
+const $ = selector => document.querySelector(selector)
+const content = $('#content')
+const notice = $('#notice')
+const labels = {google:'Google',github:'GitHub',microsoft:'Microsoft',apple:'Apple',discord:'Discord',oidc:'OpenID Connect'}
+let settings, busy = false
+
+// A two-ink landscape, drawn locally at a fixed resolution.
+function landscape() {
+  const ctx = $('canvas').getContext('2d')
+  if (!ctx) return
+  const style = getComputedStyle(document.documentElement)
+  const ink = style.getPropertyValue('--accent'), paper = style.getPropertyValue('--paper')
+  let seed = 83
+  const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647
+  const line = (x,y,u,v,width) => {
+    ctx.lineWidth = width
+    ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(u,v); ctx.stroke()
+  }
+  ctx.fillStyle = ctx.strokeStyle = ink
+  ctx.beginPath(); ctx.arc(883,657,231,0,Math.PI*2); ctx.fill()
+  ctx.strokeStyle = paper
+  for(let y=635;y<890;y+=15) {
+    const w = Math.sqrt(231**2-(y-657)**2)
+    line(883-w,y,883+w,y,(y-610)/23)
+  }
+  ctx.strokeStyle = ink
+  for(const [x,y,s] of [[435,505,1],[506,460,.65],[345,490,.44],[526,546,.55],[392,569,.35]]) {
+    ctx.beginPath(); ctx.moveTo(x-34*s,y-9*s); ctx.quadraticCurveTo(x-12*s,y-9*s,x,y+5*s)
+    ctx.quadraticCurveTo(x+12*s,y-15*s,x+36*s,y-20*s); ctx.lineWidth=5*s; ctx.stroke()
+  }
+  const ridges = [[730,806,700,830,876,990,948,864,973],[1030,960,1050,985,1024,930,866,790,835],
+    [956,1040,1090,1170,1200,1140,1070,1088,920],[1370,1320,1360,1320,1290,1220,1140,1000,968],
+    [1125,1195,1330,1420,1500,1560,1490,1440,1350],[1740,1690,1650,1620,1550,1420,1380,1300,1160]]
+  ridges.forEach((points,i)=>{
+    const heights=[]
+    let noise=0
+    for(let x=0;x<1440;x++) {
+      const j=Math.floor(x/180)
+      noise=noise*.985+(rand()-.5)*8
+      heights.push(points[j]+(points[j+1]-points[j])*(x%180)/180+noise+9*Math.sin(x/32))
+    }
+    ctx.fillStyle=paper
+    ctx.beginPath(); ctx.moveTo(0,1800)
+    heights.forEach((y,x)=>ctx.lineTo(x,y))
+    ctx.lineTo(1440,1800); ctx.fill()
+    ctx.save(); ctx.clip()
+    for(let x=-800;x<2300;x+=6) {
+      const slope=i%2 ? -1 : 1
+      line(x,600,x+slope*650,1800,1+i*.85)
+    }
+    ctx.restore()
+    if(i>=2) for(let x=0;x<1440;x+=Math.floor(rand()*12)+3) {
+      const h=(12+rand()**3*15)*(i-1)**1.65, y=heights[x]+6
+      line(x,y,x,y-h,2)
+      for(let k=0;k<36;k++) {
+        const t=rand(), w=h*t*.17*(.4+rand()*.6)
+        line(x,y-h+h*t,x+(k%2?1:-1)*w,y-h+h*t+w*.65,1+h*.024)
+      }
+    }
+  })
+  ctx.fillStyle=ink
+  for(let i=0;i<68000;i++) {
+    ctx.globalAlpha=rand()*.15
+    ctx.fillRect(rand()*1440,rand()*1800,2,2)
+  }
+}
+
+function node(tag, text='', cls='') {
+  const el=document.createElement(tag)
+  el.textContent=text
+  el.className=cls
+  return el
+}
+function screen(title, intro) {
+  content.replaceChildren()
+  notice.textContent=''
+  $('h1').textContent=title
+  $('#intro').textContent=intro
+  document.title=title+' · '+settings.name
+  $('h1').focus({preventScroll:true})
+  scrollTo(0,0)
+}
+async function run(action) {
+  if(busy) return
+  busy=true
+  notice.textContent=''
+  content.setAttribute('aria-busy','true')
+  content.querySelectorAll('button').forEach(b=>b.disabled=true)
+  try { await action() }
+  catch(error) {
+    notice.textContent=error.name==='NotAllowedError'?'Passkey request cancelled or timed out.':error.message
+    notice.scrollIntoView({block:'nearest'})
+  } finally {
+    busy=false
+    content.removeAttribute('aria-busy')
+    content.querySelectorAll('button').forEach(b=>b.disabled=false)
+  }
+}
+function button(text, action, cls='', parent=content) {
+  const b=node('button',text,cls)
+  b.type='button'
+  b.onclick=()=>run(action)
+  parent.append(b)
+}
+function form(fields, submit, action, extra) {
+  const f=node('form')
+  f.method='post'
+  for(const [name,title,type,autocomplete] of fields) {
+    const label=node('label',title)
+    const input=node('input')
+    Object.assign(input,{type,name,autocomplete,required:true})
+    if(autocomplete==='new-password') input.minLength=settings.minimum
+    label.append(input); f.append(label)
+  }
+  if(extra) extra(f)
+  f.append(node('button',submit,'primary'))
+  f.onsubmit=e=>{
+    e.preventDefault()
+    run(()=>action(Object.fromEntries(new FormData(f))))
+  }
+  content.append(f)
+}
+function row(name, detail, label, action) {
+  const item=node('div','','row'), text=node('span',name)
+  if(detail) text.append(node('small',detail))
+  item.append(text)
+  if(action) button(label,action,'',item)
+  content.append(item)
+}
+async function api(path,data) {
+  const options={cache:'no-store',redirect:'error',credentials:'same-origin'}
+  if(data) Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+  const res=await fetch('/api/auth/'+path,options)
+  if(res.ok) return res.status===204?null:res.json()
+  const body=await res.json().catch(()=>({}))
+  if(res.status===429) throw Error('Too many attempts. Wait a few minutes and try again.')
+  if(res.status>=500) throw Error('The service is unavailable. Please try again.')
+  if(body.code==='FRESH_LOGIN_REQUIRED') throw Error('Sign out and sign in again before changing this setting.')
+  if(path==='verify-email'||path==='reset-password') throw Error('This link may have expired. Request a new link in the same browser.')
+  if(path.startsWith('mfa/')) throw Error('Check your code and try again. If it expired, sign in again.')
+  if(path==='sign-in/email') throw Error('Check your email and password and try again.')
+  if(path==='change-password') throw Error('Check your current password and choose a different new password.')
+  if(res.status===409) throw Error('This change conflicts with an existing account or sign-in method.')
+  if(res.status===401) throw Error('Your session may have ended. Sign in again.')
+  throw Error('Check your details and try again.')
+}
+const email=['email','Email address','email','email']
+const code=['code','Authenticator or recovery code','text','one-time-code']
+const password=name=>[name,'New password ('+settings.minimum+' characters minimum)','password','new-password']
+const back=()=>button('Back to sign in',()=>login())
+async function social(provider,link=false) {
+  const {url}=await api(link?'link-social':'sign-in/social',{provider})
+  if(new URL(url).protocol!=='https:') throw Error('The provider requires HTTPS.')
+  location.assign(url)
+}
+function login(signup=false) {
+  screen(signup?'Create account':'Welcome back',signup?'Set up your account with '+settings.name+'.':'Sign in to '+settings.name+' to continue.')
+  const fields=signup?[['name','Full name','text','name'],email,password('password')]:[email,['password','Password','password','current-password']]
+  form(fields,signup?'Create account':'Sign in',async data=>{
+    await finish(await api(signup?'sign-up/email':'sign-in/email',data))
+  },f=>{
+    if(!signup&&settings.mail) button('Forgot password?',recover,'end',f)
+  })
+  const passkeys=settings.passkeys&&window.PublicKeyCredential
+  if(settings.providers.length||passkeys) content.append(node('div','or','divider'))
+  if(passkeys) button('Sign in with a passkey',passkeyLogin,'option')
+  for(const provider of settings.providers) button('Continue with '+labels[provider],()=>social(provider),'option')
+  if(settings.registration) {
+    const toggle=node('p',signup?'Already have an account? ':'New here? ','switch')
+    button(signup?'Sign in':'Create account',()=>login(!signup),'',toggle)
+    content.append(toggle)
+  }
+}
+async function finish(result) {
+  if(result.mfaRequired) return challenge()
+  if(result.verificationRequired) return pending()
+  await account()
+  if($('input[name=email]')) notice.textContent='Sign-in requires cookies. Enable them and try again.'
+}
+function challenge() {
+  screen('Two-step sign-in','Enter the code from your authenticator app or a single-use recovery code.')
+  form([code],'Verify',async data=>{await api('mfa/verify',data); await account()})
+  back()
+}
+async function sendVerification() {
+  await api('send-verification-email',{})
+  notice.textContent='Email sent. Open the link in this browser.'
+}
+async function pending(send=true) {
+  screen('Verify your email','Confirm your email address before signing in.')
+  button(send?'Resend email':'Send verification email',sendVerification,'primary')
+  back()
+  if(send) await sendVerification()
+}
+function recover() {
+  screen('Reset password','Enter the email you use to sign in.')
+  form([email],'Send reset link',async data=>{
+    await api('request-password-reset',data)
+    notice.textContent='If this account uses a password, a reset link is on its way.'
+  })
+  back()
+}
+function reset(token) {
+  screen('Choose a password','A successful reset signs you out on all devices.')
+  form([password('newPassword')],'Reset password',async data=>{
+    await api('reset-password',{...data,token})
+    login()
+    notice.textContent='Password updated. Sign in with your new password.'
+  })
+  button('Request a new link',recover)
+}
+function verify(token) {
+  screen('Confirm email','Confirm your address in the browser where you requested this link.')
+  button('Verify email',async()=>{
+    await api('verify-email',{token})
+    await account()
+    notice.textContent='Email verified.'
+  },'primary')
+  back()
+}
+async function account() {
+  const session=await api('get-session')
+  if(!session) return login()
+  const {user}=session
+  screen('Your account',user.name+' · '+user.email)
+  button('Sign out',async()=>{await api('sign-out',{}); login()},'end')
+  const {password:hasPassword,verified,accounts}=await api('list-accounts')
+  if(settings.mail) row('Email address',verified?'Verified':'Unverified','Send link',verified?null:sendVerification)
+  if(hasPassword) row('Password','','Change',changePassword)
+  if(settings.mfa) {
+    const {enabled}=await api('mfa/status')
+    row('Authenticator app',enabled?'Two-step sign-in is on':'Two-step sign-in is off',enabled?'Replace':'Set up',()=>setup(enabled))
+  }
+  if(settings.passkeys&&verified&&window.PublicKeyCredential) row('Passkeys','','Manage',passkeys)
+  for(const provider of settings.providers) {
+    const linked=accounts.some(a=>a.provider===provider)
+    if(linked) row(labels[provider],'Connected','Unlink',async()=>{
+      if(!confirm('Unlink this account and sign out other sessions?')) return
+      await api('unlink-account',{provider}); await account()
+    })
+    else if(verified) row(labels[provider],'','Connect',()=>social(provider,true))
+  }
+  row('Active sessions','','Review',sessions)
+}
+function changePassword() {
+  screen('Change password','This will sign you out on other devices.')
+  form([['currentPassword','Current password','password','current-password'],password('newPassword')],'Save password',async data=>{
+    await api('change-password',data); await account(); notice.textContent='Password updated.'
+  })
+  button('Cancel',account)
+}
+async function sessions() {
+  const items=await api('list-sessions')
+  screen('Active sessions','Review where you are signed in.')
+  for(const s of items) row(s.device,s.current?'This session':'Signed in '+new Date(s.created_at*1000).toLocaleString(),'Sign out',s.current?null:async()=>{
+    await api('revoke-session',{id:s.id}); await sessions()
+  })
+  button('Sign out everywhere',async()=>{
+    if(!confirm('Sign out on all devices, including this one?')) return
+    await api('revoke-sessions',{}); login()
+  },'option')
+  button('Back to account',account)
+}
+async function setup(enabled) {
+  if(!enabled) return enroll({code:''})
+  screen('Replace authenticator','Verify your existing authenticator before setting up a new one.')
+  form([code],'Continue',enroll)
+  button('Cancel',account)
+}
+async function enroll(data) {
+  const {secret,qr_svg}=await api('mfa/setup',data)
+  screen('Set up authenticator','Scan the QR code or enter this key in your authenticator app.')
+  if(qr_svg) {
+    const img=node('img')
+    img.alt='Authenticator setup QR code'
+    img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(qr_svg)
+    content.append(img)
+  }
+  content.append(node('code',secret))
+  form([['code','Six-digit code','text','one-time-code']],'Confirm setup',async proof=>{
+    const {codes}=await api('mfa/confirm',proof)
+    screen('Recovery codes','Save these single-use codes somewhere safe. You will only see them once.')
+    content.append(node('code',codes.join('\n')))
+    button('I saved my codes',account,'primary')
+  })
+  button('Cancel',account)
+}
+function webBytes(text) {
+  const raw=atob(text.replace(/-/g,'+').replace(/_/g,'/'))
+  return Uint8Array.from(raw,c=>c.charCodeAt(0))
+}
+function webString(bytes) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')
+}
+async function passkeyLogin() {
+  const options=await api('passkeys/sign-in/options',{})
+  const credential=await navigator.credentials.get({publicKey:{
+    challenge:webBytes(options.challenge),rpId:options.rpId,userVerification:'required',timeout:120000
+  }})
+  const response=credential.response
+  if(!response.userHandle) throw new Error('Choose a discoverable passkey.')
+  const result=await api('passkeys/sign-in/verify',{
+    id:webString(credential.rawId),userHandle:webString(response.userHandle),
+    clientDataJSON:webString(response.clientDataJSON),authenticatorData:webString(response.authenticatorData),
+    signature:webString(response.signature)
+  })
+  await finish(result)
+}
+async function passkeys() {
+  const keys=await api('passkeys/list')
+  screen('Passkeys','Add or remove a passkey within five minutes of signing in.')
+  for(const key of keys) row(key.label,'','Remove',async()=>{
+    if(!confirm('Remove this passkey and sign out other sessions?')) return
+    await api('passkeys/remove',{id:key.id}); await passkeys()
+  })
+  form([['label','Passkey name','text','off']],'Add passkey',async ({label})=>{
+    const options=await api('passkeys/register/options',{})
+    const credential=await navigator.credentials.create({publicKey:{
+      challenge:webBytes(options.challenge),rp:{id:options.rpId,name:options.rpName},
+      user:{id:webBytes(options.user.id),name:options.user.email,displayName:options.user.name},
+      pubKeyCredParams:[{type:'public-key',alg:-7}],attestation:'none',timeout:120000,
+      authenticatorSelection:{residentKey:'required',requireResidentKey:true,userVerification:'required'},
+      excludeCredentials:options.exclude.map(key=>({type:'public-key',id:webBytes(key.id)}))
+    }})
+    await api('passkeys/register/verify',{id:webString(credential.rawId),label,
+      clientDataJSON:webString(credential.response.clientDataJSON),
+      attestationObject:webString(credential.response.attestationObject)})
+    await passkeys()
+  })
+  button('Back to account',account)
+}
+
+async function start() {
+  const flags=new URLSearchParams(location.search)
+  const proof=new URLSearchParams(location.hash.slice(1))
+  history.replaceState(null,'','/auth')
+  const response=await fetch('/auth/settings',{cache:'no-store',redirect:'error'})
+  if(!response.ok) throw Error('Unable to load sign-in options. Reload to retry.')
+  settings=await response.json()
+  document.documentElement.dataset.theme=settings.theme
+  $('#brand').textContent=settings.name
+  try { landscape() } catch { $('canvas').hidden=true }
+  if(settings.mail&&proof.has('verify-email')) return verify(proof.get('verify-email'))
+  if(settings.mail&&proof.has('reset-password')) return reset(proof.get('reset-password'))
+  if(settings.mfa&&flags.get('mfa')==='1') return challenge()
+  if(settings.mail&&flags.get('verify')==='1') return pending(false)
+  await account()
+}
+window.addEventListener('hashchange',()=>{if(location.hash) location.reload()})
+window.addEventListener('pageshow',event=>{if(event.persisted) location.reload()})
+run(start)
+"#

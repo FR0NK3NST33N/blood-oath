@@ -2,7 +2,7 @@
 
 # Blood Oath
 
-Add email and password sign-in, social accounts, two-step verification and session management to your application. You can [embed Oath in Blood](#embed-oath-in-a-blood-service) or [run a JSON API](apps/server/README.md) for a backend in another language. Your app supplies the UI and decides what each user can access.
+Add email and password sign-in, social accounts, two-step verification and session management to your application. You can [embed Oath in Blood](#embed-oath-in-a-blood-service) or [run a JSON API](apps/server/README.md) for a backend in another language. Use the optional [hosted account page](docs/hosted-ui.md) or supply your own UI. Your app decides what each user can access.
 
 > **Experimental.** [Blood](https://github.com/anomalyco/blood) is pre-alpha. Its cryptography and TLS are unaudited. Use disposable accounts on a private development machine or test server. Keep Oath out of production.
 
@@ -90,7 +90,7 @@ For your own app, [install Oath with `blood pkg add`](docs/embedded.md) and decl
 
 To try the included example instead, follow [native setup](#install-blood-for-native-development) and run `blood run projects.main` for a [protected projects API and curl walkthrough](examples/blood-api/README.md). The [application](examples/blood-api/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](apps/playground/main.blood) adds OAuth and optional mail delivery.
 
-In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1031 for Oath.
+In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1035 for Oath.
 
 ```blood
 fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {

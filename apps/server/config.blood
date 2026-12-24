@@ -15,6 +15,8 @@ priv struct Settings {
     pub passkeys: bool = false,
     pub oidc_issuer: str = "",
     pub microsoft: bool = false,
+    pub hosted_ui: bool = false,
+    pub ui_theme: str = "ruby",
     pub mail: bool = false,
     pub audit_retention_days: i64 = 30,
     pub app_name: str = "Blood Oath",
@@ -65,6 +67,7 @@ priv fn auth_policy(settings: Settings) -> oath.Policy {
 }
 
 priv fn validate(settings: Settings) -> str fails { ConfigError } {
+    if !oath.valid_ui_theme(settings.ui_theme) { fail .InvalidConfig }
     if settings.audit_retention_days < 1 || settings.audit_retention_days > 3650 { fail .InvalidConfig }
     if settings.password.require_email_verification && !settings.mail { fail .MailerRequired }
     if !auth_policy(settings).valid() { fail .InvalidPolicy }

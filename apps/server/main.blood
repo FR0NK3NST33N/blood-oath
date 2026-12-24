@@ -20,6 +20,7 @@ priv layer Server(config: oath.Config, host: str): http.App
             return http.Response.empty(status).with_header("Cache-Control", "no-store")
         }
         if (req.header("Host") ?? "") != host { return http.Response.status_json(403) }
+        if oath.is_hosted_route(req.route_id) { return oath.handle_hosted(req, config) }
         if oath.is_mail_route(req.route_id) {
             provide { ServerMailer } {
                 return oath.handle_email(req, config.origin, config.rate_limits, config.policy)
@@ -29,7 +30,9 @@ priv layer Server(config: oath.Config, host: str): http.App
             let .Some(key) = config.mfa else { return http.Response.status_json(503) }
             return oath.handle_mfa(req, config.origin, key, config.policy)
         }
-        oath.handle_with_providers(req, config.origin, config.providers, config.rate_limits, config.policy)
+        let response = oath.handle_with_providers(req, config.origin, config.providers, config.rate_limits, config.policy)
+        if config.hosted_ui { return oath.hosted_redirect(move response) }
+        response
     }
 }
 
@@ -111,7 +114,7 @@ pub fn main() fails { oath.Error, ConfigError, sql.Error, std.sys.IoError, std.M
         let host = validate(settings)?
         let mailer = relay_config(settings)?
         let enabled = provide { http.DnsLookup, http.ClientFetch(.{}) } { providers(settings)? }
-        let config = oath.Config { mail: settings.mail, origin: settings.origin.clone(), providers: enabled, policy: auth_policy(settings), rate_limits: settings.rate_limits }
+        let config = oath.Config { hosted_ui: settings.hosted_ui, ui_theme: settings.ui_theme.clone(), mail: settings.mail, origin: settings.origin.clone(), providers: enabled, policy: auth_policy(settings), rate_limits: settings.rate_limits }
         if std.sys.Env.var("OATH_MFA_KEY") is .Some(hex) {
             let .Ok(key) = try oath.mfa_key(hex) else { fail .InvalidMfaKey }
             config.mfa = .Some(key)

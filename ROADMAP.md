@@ -43,7 +43,7 @@ Keep the embedded library and opaque session service usable independently of any
 10. **Passkeys.** Discoverable ES256 credentials support registration, sign-in, listing and removal. Keep an original sign-in method for recovery. Test physical authenticators alongside the software and virtual authenticator checks.
 11. **Identity subjects.** [Typed user and service identities](docs/subjects.md) work through request capabilities and HTTP lookup. The host provisions short-lived service sessions and the application decides permissions.
 12. **API keys.** Service accounts support scoped keys, atomic rotation, individual revocation, usage tracking and audit events.
-13. **Hosted UI.** Offer optional, accessible sign-in, account management, recovery and MFA screens with application branding.
+13. **Hosted UI.** The optional [hosted account page](docs/hosted-ui.md) provides branded sign-in, registration, account management, recovery, passkeys and MFA at `/auth`.
 14. **OAuth authorization server.** Design an opt-in issuer with registered clients, exact redirect matching, authorization codes, PKCE, token rotation and revocation. Document the revocation window for locally verified tokens.
 15. **OpenID Connect.** Add discovery, ID tokens, signing key rotation, JWKS and conformance testing with independent clients.
 16. **Distribution.** Publish versioned SDKs, native binaries and container images with reproducible release checks.
