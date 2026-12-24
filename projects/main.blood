@@ -62,9 +62,13 @@ priv fn protected_request(req: http.Request) -> http.Response
     }
 }
 
+priv fn auth_config() -> oath.Config {
+    oath.Config { origin: ORIGIN }
+}
+
 priv layer Api: http.App needs { sql.Db, std.sys.Clock, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        oath.mount(mut b, oath.Config { origin: ORIGIN })?
+        oath.mount(mut b, auth_config())?
         b.add(.Get, "/api/projects", 1)?
         b.add(.Get, "/api/projects/{id}", 2)?
         b.add(.Post, "/api/projects", 3)?
@@ -73,7 +77,10 @@ priv layer Api: http.App needs { sql.Db, std.sys.Clock, std.sys.Random } {
     fn handle(mut req: http.Request) -> http.Response {
         if (req.header("Host") ?? "") != "localhost:14318" { return http.Response.status_json(403) }
         if http.unmatched_response(req) is .Some(reply) { return reply }
-        if oath.is_auth_route(req.route_id) { return oath.handle(req, ORIGIN) }
+        if oath.is_auth_route(req.route_id) {
+            let config = auth_config()
+            return oath.handle(req, config.origin, config.rate_limits)
+        }
         protected_request(req).with_header("Cache-Control", "no-store")
     }
 }

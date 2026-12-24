@@ -58,3 +58,30 @@ test "server probes distinguish liveness from readiness and demo endpoints stay 
         assert std.text.from_utf8_slice(session.body.as_bytes())?.contains("ada@example.org")
     }
 }
+
+priv fn configured_limits(fields: str) -> Settings fails { std.json.Bad } {
+    let prefix = r#"{"origin":"http://localhost:8787","bind":"127.0.0.1","port":8787,"database":"test.db","google":false,"github":false,"rateLimits":"#
+    let text = "$prefix$fields"
+    text.push("}")
+    std.json.decode<Settings>(text)?
+}
+
+test "server accepts legacy JSON and partial camelCase rate limits, rejecting mistakes" {
+    let old = r#"{"origin":"http://localhost:8787","bind":"127.0.0.1","port":8787,"database":"test.db","google":false,"github":false}"#
+    let defaults = std.json.decode<Settings>(old)?
+    assert defaults.rate_limits.enabled && defaults.rate_limits.window_seconds == 60
+    let partial = configured_limits(r#"{"windowSeconds":120,"signIn":2,"signUp":1}"#)?
+    assert validate(partial)? == "localhost:8787"
+    assert partial.rate_limits.window_seconds == 120 && partial.rate_limits.sign_in == 2
+    assert partial.rate_limits.sign_up == 1 && partial.rate_limits.change_password == 5
+    assert partial.rate_limits.password_reset == 3 && partial.rate_limits.verification_email == 3
+    let off = configured_limits(r#"{"enabled":false}"#)?
+    assert !off.rate_limits.enabled
+    for bad in [r#"{"signInn":1}"#, r#"{"enabled":0}"#, "null"] {
+        assert (try configured_limits(bad)) is .Err(_)
+    }
+    for invalid in [r#"{"windowSeconds":0}"#, r#"{"windowSeconds":86401}"#, r#"{"enabled":false,"passwordReset":-1}"#] {
+        let settings = configured_limits(invalid)?
+        assert (try validate(settings)) is .Err(ConfigError.InvalidRateLimits)
+    }
+}

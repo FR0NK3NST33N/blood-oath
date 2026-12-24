@@ -44,7 +44,7 @@ fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 }
 ```
 
-Handle unmatched requests first. Use `oath.is_auth_route(req.route_id)` to dispatch matched Oath routes to `oath.handle(req, origin)`. For configured providers use `oath.handle_with_providers(req, config.origin, config.providers)`. Set `mail: true` only when you can dispatch `oath.is_mail_route(req.route_id)` to `oath.handle_email` with a mailer in scope.
+Handle unmatched requests first. Use `oath.is_auth_route(req.route_id)` to dispatch matched Oath routes to `oath.handle(req, config.origin, config.rate_limits)`. For configured providers use `oath.handle_with_providers(req, config.origin, config.providers, config.rate_limits)`. Set `mail: true` only when you can dispatch `oath.is_mail_route(req.route_id)` to `oath.handle_email` with a mailer in scope.
 
 Use `oath.session(req)` for optional login. For protected requests, `oath.authenticate(req)` returns a principal or fails with `InvalidSession` or `Unavailable`. Provide `oath.Authenticated(principal)` only for that request. Helpers requiring `oath.CurrentUser` can access the user ID and session without receiving a bearer secret. The application controls which layer it supplies and must enforce its own authorization rules.
 
@@ -255,15 +255,28 @@ The workspace contains the library, standalone server, projects API and OAuth de
 
 ## HTTP rate limits
 
-The embedded and standalone HTTP handlers share SQLite counters. Each route has a separate 60-second window per normalized email address, starting on its first request. For authenticated requests the address comes from the session. Both successful and unsuccessful attempts count.
+The embedded and standalone HTTP handlers share SQLite counters. By default each route has a separate 60-second window per normalized email address, starting on its first request. For authenticated requests the address comes from the session. Both successful and unsuccessful attempts count.
 
-| Route under `/api/auth` | Requests per window |
+| Route under `/api/auth` | Default requests per window |
 |---|---:|
 | `sign-in/email` | 10 |
 | `sign-up/email` | 5 |
 | `change-password` | 5 |
 | `request-password-reset` (mail enabled) | 3 |
 | `send-verification-email` (mail enabled) | 3 |
+
+Override only the fields you need. For example, allow five sign-ins per two minutes and use the same two-minute window for the other routes with their default counts.
+
+```blood
+let config = oath.Config {
+    origin: "https://app.example.org",
+    rate_limits: oath.RateLimits { sign_in: 5, window_seconds: 120 },
+}
+```
+
+Pass the same config to `oath.mount(mut b, config)?` and its `config.rate_limits` as the final argument to `handle`, `handle_with_providers`, `handle_with_social` or `handle_email`. Omitting that argument selects defaults. See the [embedded example](example/main.blood) and [standalone JSON settings](server/README.md#configuration).
+
+The Blood fields are `enabled`, `window_seconds`, `sign_in`, `sign_up`, `change_password`, `password_reset` and `verification_email`. The window accepts 1–86,400 seconds and each count accepts 1–2,147,483,647. Mounting rejects invalid values even when disabled. For local development, `enabled: false` bypasses these counters and leaves MFA checks in place. Existing counters keep their original expiry across restarts. New counts apply immediately, and new window lengths take effect on the next window.
 
 Excess requests receive HTTP 429 with `RATE_LIMITED` and a `Retry-After` header in seconds. Retries leave the deadline unchanged. Reset requests for unknown addresses use the same allowance. A counter storage failure returns 503. MFA has its own [failed-code limit](#two-step-sign-in).
 

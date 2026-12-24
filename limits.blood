@@ -1,21 +1,44 @@
 namespace oath
 
+/// Independent per-address budgets over a shared window length in seconds.
+@derive(Copy, std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields: true)
+pub struct RateLimits {
+    pub enabled: bool = true,
+    pub window_seconds: i64 = 60,
+    pub sign_in: i64 = 10,
+    pub sign_up: i64 = 5,
+    pub change_password: i64 = 5,
+    pub password_reset: i64 = 3,
+    pub verification_email: i64 = 3,
+}
+
+pub fn RateLimits.valid(limits: RateLimits) -> bool {
+    if limits.window_seconds < 1 || limits.window_seconds > 86400 { return false }
+    for maximum in [limits.sign_in, limits.sign_up, limits.change_password, limits.password_reset, limits.verification_email] {
+        if maximum < 1 || maximum > 2147483647 { return false }
+    }
+    true
+}
+
 @derive(Copy, sql.Row)
 priv struct RequestWindow { pub hits: i64, pub expires_at: i64 }
 
 // Reserve a slot before hashing a password or queuing mail. The first rejected
 // hit is a sentinel; retries cannot extend the window or overflow the counter.
-priv fn limit_request(path: str, address: str, maximum: i64) -> Option<http.Response>
+priv fn limit_request(path: str, address: str, maximum: i64, limits: RateLimits) -> Option<http.Response>
     needs { sql.Db, std.sys.Clock } {
+    if !limits.enabled { return .None }
     let .Ok(email) = try email_key(address) else { return .None }
-    limit_address(path, email, maximum)
+    limit_address(path, email, maximum, limits)
 }
 
-priv fn limit_address(path: str, email: str, maximum: i64) -> Option<http.Response>
+priv fn limit_address(path: str, email: str, maximum: i64, limits: RateLimits) -> Option<http.Response>
     needs { sql.Db, std.sys.Clock } {
+    if !limits.enabled { return .None }
     let bucket = digest("$path:$email")
     let time = now()
-    let expires = time + 60
+    let expires = time + limits.window_seconds
     let .Ok(row) = try sql"""
         INSERT INTO oath_request_limits(bucket,hits,expires_at) VALUES($bucket,1,$expires)
         ON CONFLICT(bucket) DO UPDATE SET
@@ -30,9 +53,10 @@ priv fn limit_address(path: str, email: str, maximum: i64) -> Option<http.Respon
         .with_header("Retry-After", "$wait"))
 }
 
-priv fn limit_session_request(path: str, token: str, maximum: i64) -> Option<http.Response>
+priv fn limit_session_request(path: str, token: str, maximum: i64, limits: RateLimits) -> Option<http.Response>
     needs { sql.Db, std.sys.Clock } {
+    if !limits.enabled { return .None }
     let .Ok(found) = try get_session(token) else { return .Some(http.Response.status_json(503)) }
     let .Some(session) = found else { return .None }
-    limit_address(path, session.user.email, maximum)
+    limit_address(path, session.user.email, maximum, limits)
 }

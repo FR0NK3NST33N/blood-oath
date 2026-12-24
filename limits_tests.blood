@@ -80,3 +80,44 @@ test "password changes share an allowance across sessions without blocking sign-
         assert request("POST", "sign-out", second, "").status == 204
     }
 }
+
+test "custom limits expire on schedule and invalid configuration cannot mount" {
+    let router = http.RouterBuilder.new()
+    let bad = Config { origin: ORIGIN, rate_limits: RateLimits { sign_up: 0 } }
+    assert (try mount(mut router, bad)) is .Err(_)
+    assert router.len() == 0
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let config = Config { origin: ORIGIN, rate_limits: RateLimits { sign_in: 1, window_seconds: 120 } }
+        mount(mut router, config)?
+        let body = r#"{"email":"ada@example.org","password":"wrong password"}"#
+        let first = wire_request("POST", "sign-in/email", LIMIT_HEADERS, body)?
+        assert handle(first, config.origin, config.rate_limits).status == 401
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        let next = wire_request("POST", "sign-in/email", LIMIT_HEADERS, body)?
+        let denied = handle(next, config.origin, config.rate_limits)
+        assert denied.status == 429 && (denied.header("Retry-After") ?? "") == "60"
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        let retry = wire_request("POST", "sign-in/email", LIMIT_HEADERS, body)?
+        assert handle(retry, config.origin, config.rate_limits).status == 401
+    }
+}
+
+test "mail overrides and disabled limits work without touching disabled counters" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, TestMailer } {
+        install()?
+        sql.exec_script("CREATE TABLE delivery(token TEXT)")?
+        let body = r#"{"email":"ada@example.org"}"#
+        let limits = RateLimits { password_reset: 1 }
+        for status in [204u16, 429u16] {
+            let req = wire_request("POST", "request-password-reset", LIMIT_HEADERS, body)?
+            assert handle_email(req, ORIGIN, limits).status == status
+        }
+        sql.exec_script("DROP TABLE oath_request_limits")?
+        let off = RateLimits { enabled: false }
+        let mail = wire_request("POST", "request-password-reset", LIMIT_HEADERS, body)?
+        assert handle_email(mail, ORIGIN, off).status == 204
+        let sign_in = wire_request("POST", "sign-in/email", LIMIT_HEADERS, r#"{"email":"ada@example.org","password":"wrong password"}"#)?
+        assert handle(sign_in, ORIGIN, off).status == 401
+    }
+}

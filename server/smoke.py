@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def request(port, path, expected, cookie="", data=None):
+def request(port, path, expected, cookie="", data=None, *, window=60):
     conn = HTTPConnection("127.0.0.1", port, timeout=3)
     headers = {"Host": f"localhost:{port}", "Origin": f"http://localhost:{port}",
                "Content-Type": "application/json", "Cookie": cookie}
@@ -26,7 +26,7 @@ def request(port, path, expected, cookie="", data=None):
         conn.request("POST" if body else "GET", path, body, headers)
         response = conn.getresponse()
         if response.status == 429:
-            assert 1 <= int(response.getheader("Retry-After")) <= 60
+            assert 1 <= int(response.getheader("Retry-After")) <= window
             assert response.getheader("Cache-Control") == "no-store"
             assert response.getheader("Set-Cookie") is None
         if expected is None:
@@ -151,6 +151,18 @@ def smoke(scan_qr=False):
                 login, body = request(port, "/api/auth/mfa/verify", 200, challenge, {"code": code})
                 assert login.startswith("__Host-oath=") and json.loads(body)["user"] == user
                 request(port, "/api/auth/mfa/verify", 401, challenge, {"code": codes[1]})
+        config["rateLimits"] = {"windowSeconds": 120, "signUp": 1}
+        Path(directory, "test.json").write_text(json.dumps(config))
+        registration["email"] = "limits@example.org"
+        with running(directory, port, env):
+            request(port, "/api/auth/sign-up/email", 400, data=registration)
+            request(port, "/api/auth/sign-up/email", 429, data=registration, window=120)
+        config["rateLimits"]["enabled"] = False
+        Path(directory, "test.json").write_text(json.dumps(config))
+        with running(directory, port, env):
+            request(port, "/api/auth/sign-up/email", 400, data=registration)
+            challenge, _ = request(port, "/api/auth/sign-in/email", 202, data=credentials)
+            assert challenge.startswith("__Host-oath-mfa=")
     print("Persistence, rate limits, revocation, MFA, key checks and graceful shutdown passed")
 
 

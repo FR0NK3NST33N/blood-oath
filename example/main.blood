@@ -63,13 +63,13 @@ priv layer Site(page: str, config: oath.Config, simulated: bool): http.App
             if req.route_id == 3 {
                 return inbox(req, box).with_header("Cache-Control", "no-store")
             }
-            provide { Inbox(box) } { return oath.handle_email(req, ORIGIN) }
+            provide { Inbox(box) } { return oath.handle_email(req, config.origin, config.rate_limits) }
         }
         if oath.is_mfa_route(req.route_id) {
             let .Some(key) = config.mfa else { return http.Response.status_json(503) }
             return oath.handle_mfa(req, config.origin, key)
         }
-        let response = oath.handle_with_providers(req, config.origin, config.providers)
+        let response = oath.handle_with_providers(req, config.origin, config.providers, config.rate_limits)
         if req.route_id == oath.CALLBACK_ROUTE && response.status >= 400 {
             // Remove callback parameters from the address bar before rendering errors.
             return http.Response.empty(303).with_header("Location", "/?error=${response.status}")

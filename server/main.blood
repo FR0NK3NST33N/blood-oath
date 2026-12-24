@@ -24,7 +24,7 @@ priv layer Server(config: oath.Config, host: str): http.App
             let .Some(key) = config.mfa else { return http.Response.status_json(503) }
             return oath.handle_mfa(req, config.origin, key)
         }
-        oath.handle_with_providers(req, config.origin, config.providers)
+        oath.handle_with_providers(req, config.origin, config.providers, config.rate_limits)
     }
 }
 
@@ -37,7 +37,7 @@ pub fn main() fails { ConfigError, sql.Error, std.sys.IoError, std.Malformed, ht
         }
         let settings = load(args)?
         let host = validate(settings)?
-        let config = oath.Config { origin: settings.origin.clone(), providers: providers(settings)? }
+        let config = oath.Config { origin: settings.origin.clone(), providers: providers(settings)?, rate_limits: settings.rate_limits }
         if std.sys.Env.var("OATH_MFA_KEY") is .Some(hex) {
             let .Ok(key) = try oath.mfa_key(hex) else { fail .InvalidMfaKey }
             config.mfa = .Some(key)

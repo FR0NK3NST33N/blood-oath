@@ -20,9 +20,9 @@ priv struct ResetConfirmation { pub token: str, pub newPassword: str }
 priv struct VerificationStatus { pub verified: bool }
 
 /// Mount for the email verification and recovery routes only.
-pub fn handle_email(req: http.Request, origin: str) -> http.Response
+pub fn handle_email(req: http.Request, origin: str, limits: RateLimits = RateLimits {}) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, Mailer } {
-    let response = email_dispatch(req, origin) catch {
+    let response = email_dispatch(req, origin, limits) catch {
         Error.InvalidSession => http.Response.status_json(401)
         Error.InvalidToken => http.Response.error_json(400, "INVALID_TOKEN", "Invalid or expired token")
         Error.InvalidPassword => http.Response.error_json(400, "INVALID_PASSWORD", "Invalid password")
@@ -33,8 +33,9 @@ pub fn handle_email(req: http.Request, origin: str) -> http.Response
     response.with_header("Cache-Control", "no-store")
 }
 
-priv fn email_dispatch(req: http.Request, origin: str) -> http.Response
+priv fn email_dispatch(req: http.Request, origin: str, limits: RateLimits) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, Mailer } fails { Error } {
+    if !limits.valid() { return http.Response.status_json(503) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let session = http.cookie_str_opt(req.wire(), req.rx.view_of(), COOKIE) ?? ""
     if path == "/api/auth/email-status" {
@@ -54,7 +55,7 @@ priv fn email_dispatch(req: http.Request, origin: str) -> http.Response
     let media = (req.header("Content-Type") ?? "").split(";")
     if std.text.ascii_lower_str(media[0].trim()) != "application/json" { return http.Response.status_json(415) }
     if path == "/api/auth/send-verification-email" {
-        if limit_session_request(path, session, 3) is .Some(reply) { return reply }
+        if limit_session_request(path, session, limits.verification_email, limits) is .Some(reply) { return reply }
         Mailer.verification(request_verification(session)?)?
     } else if path == "/api/auth/verify-email" {
         let .Ok(data) = try req.json<Confirmation>() else { return http.Response.status_json(400) }
@@ -62,7 +63,7 @@ priv fn email_dispatch(req: http.Request, origin: str) -> http.Response
     } else if path == "/api/auth/request-password-reset" {
         let .Ok(data) = try req.json<ResetRequest>() else { return http.Response.status_json(400) }
         let .Ok(address) = try email_key(data.email) else { return http.Response.no_content() }
-        if limit_address(path, address, 3) is .Some(reply) { return reply }
+        if limit_address(path, address, limits.password_reset, limits) is .Some(reply) { return reply }
         Mailer.queue_reset(address)?
     } else {
         let .Ok(data) = try req.json<ResetConfirmation>() else { return http.Response.status_json(400) }

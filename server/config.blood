@@ -1,6 +1,7 @@
 namespace oathserver
 
 @derive(std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields: true)
 priv struct Settings {
     pub origin: str,
     pub bind: str,
@@ -8,6 +9,7 @@ priv struct Settings {
     pub database: str,
     pub google: bool,
     pub github: bool,
+    pub rate_limits: oath.RateLimits = oath.RateLimits {},
 }
 
 @derive(Copy)
@@ -15,6 +17,7 @@ pub enum ConfigError {
     Usage,
     InvalidConfig,
     InvalidMfaKey,
+    InvalidRateLimits,
     InvalidOrigin,
     InvalidListener,
     InvalidDatabase,
@@ -34,6 +37,7 @@ priv fn load(args: Vec<str>) -> Settings needs { std.sys.Fs } fails { ConfigErro
 }
 
 priv fn validate(settings: Settings) -> str fails { ConfigError } {
+    if !settings.rate_limits.valid() { fail .InvalidRateLimits }
     if settings.port == 0 || (settings.bind != "127.0.0.1" && settings.bind != "0.0.0.0") {
         fail .InvalidListener
     }

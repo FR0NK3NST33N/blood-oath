@@ -69,17 +69,18 @@ priv fn login_response(req: http.Request, result: Result<Login, Error>) -> http.
 }
 
 /// Mount at /api/auth. Pass a fixed HTTPS or localhost origin from trusted configuration.
-pub fn handle(req: http.Request, origin: str) -> http.Response
+pub fn handle(req: http.Request, origin: str, limits: RateLimits = RateLimits {}) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock } {
-    let response = match (try dispatch(req, origin)) {
+    let response = match (try dispatch(req, origin, limits)) {
         .Ok(reply) => reply
         .Err(_) => http.Response.status_json(500)
     }
     response.with_header("Cache-Control", "no-store")
 }
 
-priv fn dispatch(req: http.Request, origin: str) -> http.Response
+priv fn dispatch(req: http.Request, origin: str, limits: RateLimits) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock } fails { sql.Error } {
+    if !limits.valid() { return http.Response.status_json(503) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), COOKIE) ?? ""
     if path == "/api/auth/list-accounts" || path == "/api/auth/unlink-account" {
@@ -142,15 +143,15 @@ priv fn dispatch(req: http.Request, origin: str) -> http.Response
     }
     if path == "/api/auth/sign-up/email" {
         let .Ok(data) = try req.json<Registration>() else { return http.Response.status_json(400) }
-        if limit_request(path, data.email, 5) is .Some(reply) { return reply }
+        if limit_request(path, data.email, limits.sign_up, limits) is .Some(reply) { return reply }
         return login_response(req, try sign_up(data.name, data.email, data.password))
     }
     if path == "/api/auth/change-password" {
         let .Ok(data) = try req.json<PasswordChange>() else { return http.Response.status_json(400) }
-        if limit_session_request(path, token, 5) is .Some(reply) { return reply }
+        if limit_session_request(path, token, limits.change_password, limits) is .Some(reply) { return reply }
         return login_response(req, try change_password(token, data.currentPassword, data.newPassword))
     }
     let .Ok(data) = try req.json<Credentials>() else { return http.Response.status_json(400) }
-    if limit_request(path, data.email, 10) is .Some(reply) { return reply }
+    if limit_request(path, data.email, limits.sign_in, limits) is .Some(reply) { return reply }
     password_response(req, data)
 }

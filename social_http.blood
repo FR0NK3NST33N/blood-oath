@@ -27,7 +27,7 @@ priv fn requested_provider(req: http.Request, origin: str) -> Result<str, http.R
 }
 
 /// Mount in place of handle when a Provider layer is in scope.
-pub fn handle_with_social(req: http.Request, origin: str) -> http.Response
+pub fn handle_with_social(req: http.Request, origin: str, limits: RateLimits = RateLimits {}) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, Provider } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if path == "/api/auth/list-accounts" || path == "/api/auth/unlink-account" {
@@ -43,7 +43,7 @@ pub fn handle_with_social(req: http.Request, origin: str) -> http.Response
     if path == "/api/auth/callback/${Provider.id()}" {
         return social_headers(social_callback(req, origin))
     }
-    handle(req, origin)
+    handle(req, origin, limits)
 }
 
 priv fn social_start(req: http.Request, origin: str, id: str) -> http.Response
@@ -115,7 +115,7 @@ pub struct Providers {
     pub github: Option<GitHubConfig> = .None,
 }
 
-pub fn handle_with_providers(req: http.Request, origin: str, providers: Providers) -> http.Response
+pub fn handle_with_providers(req: http.Request, origin: str, providers: Providers, limits: RateLimits = RateLimits {}) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, http.Client } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if path == "/api/auth/list-accounts" || path == "/api/auth/unlink-account" {
@@ -133,7 +133,7 @@ pub fn handle_with_providers(req: http.Request, origin: str, providers: Provider
     } else if path == "/api/auth/callback/github" {
         "github"
     } else {
-        return handle(req, origin)
+        return handle(req, origin, limits)
     }
     if id == "google" {
         if providers.google is .Some(config) {

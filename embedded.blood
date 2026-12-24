@@ -4,6 +4,7 @@ namespace oath
 pub struct Config {
     pub origin: str,
     pub providers: Providers = Providers {},
+    pub rate_limits: RateLimits = RateLimits {},
     pub mail: bool = false,
     pub mfa: Option<MfaKey> = .None,
 }
@@ -18,6 +19,9 @@ pub fn is_mail_route(id: u32) -> bool { id >= 1013 && id <= 1017 }
 
 /// Mount at the root of the application's router, before compiling it.
 pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConflict } {
+    if !config.rate_limits.valid() {
+        fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/api/auth", reason: "Invalid rate limits" }
+    }
     if !valid_origin(config.origin) {
         fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/api/auth", reason: "Expected an HTTPS or localhost origin" }
     }
