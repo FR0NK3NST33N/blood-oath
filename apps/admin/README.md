@@ -24,7 +24,7 @@ Stop the server and unset OATH_ADMIN_KEY when finished. Run `blood test --engine
 
 ## Walkthrough
 
-The [Leech demo](https://x.com/kuqd/status/2135886962959458417) inspired the use of area and red intensity. Blood renders a binary treemap from active session counts. A larger, brighter tile means more sessions, without implying risk. The account list includes signed-out users and replaces the map on small screens.
+The [Leech demo](https://x.com/kuqd/status/2135886962959458417) inspired the use of area and red intensity. Blood renders a binary treemap from active session counts. A larger, brighter tile means more sessions, without implying risk. On larger selected tiles, each bright dot around the Blood Oath mark represents one active session. The account list includes signed-out users and replaces the map on small screens.
 
 1. Select Mira Chen or search for `acct_100`. Check the MFA flag, session start and expiry times. Times use the browser’s local timezone.
 2. Choose **Revoke** for S-1000. Check the account, device and handle in the confirmation. Cancel or confirm. Confirmation removes that session only.

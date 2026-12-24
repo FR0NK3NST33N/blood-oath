@@ -112,6 +112,7 @@ main.oninput = (event) => {
 main.onclick = (event) => {
   const button = event.target.closest('button')
   if (!button) return
+  $('#notice').textContent = ''
   if (button.dataset.user) {
     select(button.dataset.user)
     if (matchMedia('(max-width: 900px)').matches) $('aside').scrollIntoView()
