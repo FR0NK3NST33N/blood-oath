@@ -9,6 +9,7 @@ priv struct Settings {
     pub database: str,
     pub google: bool,
     pub github: bool,
+    pub audit_retention_days: i64 = 30,
     pub app_name: str = "Blood Oath",
     pub session: oath.SessionConfig = oath.SessionConfig {},
     pub password: oath.PasswordConfig = oath.PasswordConfig {},
@@ -51,6 +52,7 @@ priv fn auth_policy(settings: Settings) -> oath.Policy {
 }
 
 priv fn validate(settings: Settings) -> str fails { ConfigError } {
+    if settings.audit_retention_days < 1 || settings.audit_retention_days > 3650 { fail .InvalidConfig }
     if settings.password.require_email_verification { fail .MailerRequired }
     if !auth_policy(settings).valid() { fail .InvalidPolicy }
     if !settings.rate_limits.valid() { fail .InvalidRateLimits }

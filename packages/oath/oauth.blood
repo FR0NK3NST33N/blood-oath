@@ -117,6 +117,7 @@ priv fn social_login(provider: str, identity: Identity, policy: Policy) -> SignI
         provide { sql.InTx(tx.id()) } {
             let row = resolve_account(provider, identity, new_id)?
             let user = User { id: row.id.clone(), email: row.email.clone(), name: row.name.clone() }
+            record_event("oauth.accepted", user.id)?
             first_factor(user, token, row.password_hash, policy)?
         }
     }) catch {
@@ -128,7 +129,7 @@ priv fn social_login(provider: str, identity: Identity, policy: Policy) -> SignI
 }
 
 priv fn resolve_account(provider: str, identity: Identity, id: str) -> Account
-    needs { sql.Db } fails { sql.Error, Error } {
+    needs { sql.Db, std.sys.Clock } fails { sql.Error, Error } {
     let subject = identity.subject.clone()
     let found = sql"SELECT u.id,u.email,u.name,u.password_hash FROM oath_accounts a JOIN oath_users u ON a.user_id=u.id WHERE a.provider=$provider AND a.subject=$subject".query_opt<Account>()?
     if found is .Some(row) {
@@ -140,6 +141,7 @@ priv fn resolve_account(provider: str, identity: Identity, id: str) -> Account
     // Never silently link an existing account by email.
     let n = sql"INSERT INTO oath_users(id,email,name,salt,password_hash) VALUES($id,$email,$name,'','') ON CONFLICT(email) DO NOTHING".exec()?
     if n != 1 { fail .EmailTaken }
+    record_event("user.registered", id)?
     record_verified_email(id, email)?
     let _ = sql"INSERT INTO oath_accounts(provider,subject,user_id) VALUES($provider,$subject,$id)".exec()?
     Account { id: id.clone(), email, name, password_hash: "" }

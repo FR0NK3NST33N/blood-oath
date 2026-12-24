@@ -110,7 +110,7 @@ test "HTTP linking uses the session and verifier cookies without replacing the l
     }
 }
 
-priv layer RevokingProvider(token: str): Provider needs { sql.Db } {
+priv layer RevokingProvider(token: str): Provider needs { sql.Db, std.sys.Clock } {
     fn id() -> str { "revoking" }
     fn authorize(_callback: str, _state: str, _challenge: str) -> str fails { Error } {
         "https://example.org/authorize"

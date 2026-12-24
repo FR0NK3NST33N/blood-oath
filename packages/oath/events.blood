@@ -1,0 +1,39 @@
+namespace oath
+
+/// Only fixed action names and internal user IDs belong in the audit stream.
+@derive(sql.Row, std.Json)
+pub struct AuthEvent {
+    pub id: i64,
+    pub occurred_at: i64,
+    pub action: str,
+    pub user_id: str,
+}
+
+priv fn record_event(action: str, user: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let time = now()
+    let _ = sql"INSERT INTO oath_events(occurred_at,action,user_id) VALUES($time,$action,$user)".exec()?
+}
+
+/// Read one page of committed events outside the authentication transaction.
+pub fn events_after(cursor: i64) -> Vec<AuthEvent> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id,occurred_at,action,user_id FROM oath_events WHERE id>$cursor ORDER BY id LIMIT 100".query_as<AuthEvent>()?
+}
+
+pub service EventSink {
+    fn receive(event: AuthEvent) fails { Error };
+}
+
+/// Persist the returned cursor only after success. Consumers must tolerate replay.
+pub fn dispatch_events(cursor: i64) -> i64 needs { sql.Db, EventSink } fails { Error } {
+    let .Ok(events) = try events_after(cursor) else { fail .Unavailable }
+    let last = cursor
+    for event in events {
+        EventSink.receive(event)?
+        last = event.id
+    }
+    last
+}
+
+pub fn purge_events_before(cutoff: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"DELETE FROM oath_events WHERE occurred_at<$cutoff".exec()?
+}

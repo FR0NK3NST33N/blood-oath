@@ -46,6 +46,7 @@ pub fn complete_link(origin: str, token: str, input: Callback)
             if !email_verified(user)? { fail .UnverifiedEmail }
             let n = sql"INSERT INTO oath_accounts(provider,subject,user_id) VALUES($provider,$subject,${user.id}) ON CONFLICT DO NOTHING".exec()?
             if n != 1 { fail .AccountConflict }
+            record_event("account.linked", user.id)?
         }
     }) catch {
         Error.InvalidSession => { fail .InvalidSession }
@@ -79,6 +80,7 @@ priv fn unlink_with_providers(token: str, provider: str, configured: Option<Enab
             let user = active_user(token)?
             let n = sql"DELETE FROM oath_accounts WHERE user_id=${user.id} AND provider=$provider".exec()?
             if n != 1 { fail .NotLinked }
+            record_event("account.unlinked", user.id)?
             let remaining = list_accounts(token)?
             if !usable_method(remaining, configured) { fail .LastMethod }
             let keep = digest(token)

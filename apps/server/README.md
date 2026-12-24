@@ -43,6 +43,7 @@ Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitl
 | `database` | Persistent SQLite file relative to the working directory or an absolute path. The parent directory must exist and allow the service to write the database and its sidecars. |
 | `google` | Set true to read `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from the server environment. |
 | `github` | Set true to read `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` from the server environment. |
+| `auditRetentionDays` | Optional [authentication event](../../docs/events.md) retention, 1–3650 days. Defaults to 30. |
 | `rateLimits` | Optional [per-address HTTP limits](../../README.md#http-rate-limits). Omitted values inherit the defaults below. |
 
 ```json

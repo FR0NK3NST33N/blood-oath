@@ -253,6 +253,10 @@ The workspace contains the library, standalone server, projects API and OAuth de
 
 `mise run model` runs the [replay models](packages/oath/replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). The OAuth model explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The email model explores 8 verification states and 32 password reset states, including two password resets that both pass the initial lookup before either commits. It checks single use, expiry, replacement, owner and purpose. The MFA model explores six states with two challenges competing for the same proof. All models assume atomic database claims. They do not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
 
+## Authentication events
+
+See [authentication events](docs/events.md) for the redacted SQLite audit stream, `oath.EventSink` hooks, retention and cursor handling. Direct `sign_out` calls now require `std.sys.Clock` alongside `sql.Db` to timestamp the event.
+
 ## Configuration
 
 See the [shared policy guide](docs/configuration.md) for app identity, session lifetime, password registration, email token lifetimes and MFA options. The documented route behavior assumes default settings.

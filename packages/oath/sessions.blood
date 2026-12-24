@@ -22,6 +22,7 @@ priv fn issue(user: User, token: str, hash: str, policy: Policy) -> Login needs 
     let .Ok(n) = try sql"INSERT INTO oath_sessions(digest,user_id,expires_at) SELECT $key,id,$expires_at FROM oath_users WHERE id=${user.id} AND password_hash=$hash".exec() else { fail .Unavailable }
     if n != 1 { fail .InvalidCredentials }
     let .Ok(_) = try sql"INSERT INTO oath_session_times(digest,created_at) VALUES($key,$created)".exec() else { fail .Unavailable }
+    let .Ok(_) = try record_event("session.created", user.id) else { fail .Unavailable }
     Login { token: token.clone(), session: Session { user: user.clone(), expires_at } }
 }
 
@@ -43,11 +44,19 @@ pub fn get_session(token: str) -> Option<Session> needs { sql.Db, std.sys.Clock 
     .Some(Session { user, expires_at: row.expires_at })
 }
 
-pub fn sign_out(token: str) needs { sql.Db } fails { sql.Error } {
+@derive(sql.Row)
+priv struct SessionOwner { pub user_id: str }
+
+pub fn sign_out(token: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     if token.len() != 64 { return }
     let key = digest(token)
-    let _ = sql"DELETE FROM oath_verifying WHERE digest=$key".exec()?
-    let _ = sql"DELETE FROM oath_sessions WHERE digest=$key".exec()?
+    sql.tx_write(|mut tx: sql.Tx| {
+        provide { sql.InTx(tx.id()) } {
+            let _ = sql"DELETE FROM oath_verifying WHERE digest=$key".exec()?
+            let removed = sql"DELETE FROM oath_sessions WHERE digest=$key RETURNING user_id".query_opt<SessionOwner>()?
+            if removed is .Some(row) { record_event("session.signed_out", row.user_id)? }
+        }
+    })?
 }
 
 pub fn revoke_sessions(token: str) needs { sql.Db, std.sys.Clock } fails { Error } {
@@ -55,6 +64,7 @@ pub fn revoke_sessions(token: str) needs { sql.Db, std.sys.Clock } fails { Error
     let key = digest(token)
     let time = now()
     sql.tx_write(|mut tx: sql.Tx| {
+        let _ = tx.exec(sql"INSERT INTO oath_events(occurred_at,action,user_id) SELECT $time,'sessions.revoked',user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time")?
         let _ = tx.exec(sql"DELETE FROM oath_verifying WHERE user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
         let _ = tx.exec(sql"DELETE FROM oath_challenges WHERE user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
         let n = tx.exec(sql"DELETE FROM oath_sessions WHERE user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
@@ -128,8 +138,15 @@ pub fn revoke_session(token: str, id: str) -> bool needs { sql.Db, std.sys.Clock
         if row.digest != key && public_id(row.digest) == id {
             // Recheck both sessions and ownership at deletion time.
             let time = now()
-            let .Ok(n) = try sql"DELETE FROM oath_sessions WHERE digest=${row.digest} AND expires_at>$time AND user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)".exec() else { fail .Unavailable }
-            return n == 1
+            let done = sql.tx_write(|mut tx: sql.Tx| -> bool {
+                provide { sql.InTx(tx.id()) } {
+                    let found = sql"DELETE FROM oath_sessions WHERE digest=${row.digest} AND expires_at>$time AND user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time) RETURNING user_id".query_opt<SessionOwner>()?
+                    let .Some(owner) = found else { return false }
+                    record_event("session.revoked", owner.user_id)?
+                    true
+                }
+            }) catch { _ => { fail .Unavailable } }
+            return done
         }
     }
     false

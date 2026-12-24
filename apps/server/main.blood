@@ -28,6 +28,12 @@ priv layer Server(config: oath.Config, host: str): http.App
     }
 }
 
+priv fn cleanup(days: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = oath.purge_expired()?
+    let cutoff = std.sys.Clock.wall().ns / 1_000_000_000 - days * 86400
+    let _ = oath.purge_events_before(cutoff)?
+}
+
 pub fn main() fails { ConfigError, sql.Error, std.sys.IoError, std.Malformed, http.RouteConflict } {
     provide { std.sys.Host } {
         let args = std.os.args()
@@ -48,7 +54,8 @@ pub fn main() fails { ConfigError, sql.Error, std.sys.IoError, std.Malformed, ht
             oath.check_mfa_key(config.mfa) catch {
                 _ => { fail .InvalidMfaKey }
             }
-            let _ = oath.purge_expired()?
+            let retention = settings.audit_retention_days
+            cleanup(retention)?
             let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
             defer { std.sys.Signals.close(move signals) ?? () }
             let listener = http.listen_on(addr, settings.port)?
@@ -57,7 +64,7 @@ pub fn main() fails { ConfigError, sql.Error, std.sys.IoError, std.Malformed, ht
             provide { Server(config, host) } {
                 let options = http.ServeOptions { config: http.Config { max_body: 8192 }, tick_ms: .Some(60000) }
                 http.serve_on_signals(listener, signals, options, |_ms: u64| -> http.TickAction {
-                    if (try oath.purge_expired()) is .Err(_) {
+                    if (try cleanup(retention)) is .Err(_) {
                         std.sys.Stdio.eprintln("Oath cleanup failed. Retrying on the next tick.")
                     }
                     .Continue

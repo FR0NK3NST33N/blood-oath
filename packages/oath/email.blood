@@ -70,6 +70,7 @@ pub fn verify_email(session_token: str, token: str)
             let row = claim_email(token, "verify", owner.id)?
             let _ = sql"DELETE FROM oath_verifying WHERE user_id=${row.id}".exec()?
             record_verified_email(row.id, row.email)?
+            record_event("email.verified", row.id)?
         }
     }) catch {
         Error.InvalidSession => { fail .InvalidSession }
@@ -106,6 +107,7 @@ pub fn reset_password(token: str, replacement: str, policy: Policy = Policy {})
             let n = sql"UPDATE oath_users SET salt=$salt,password_hash=$hash WHERE id=${row.id} AND password_hash<>''".exec()?
             if n != 1 { fail .InvalidToken }
             let _ = sql"DELETE FROM oath_verifying WHERE user_id=${row.id}".exec()?
+            record_event("password.reset", row.id)?
             let _ = sql"DELETE FROM oath_challenges WHERE user_id=${row.id}".exec()?
             let _ = sql"DELETE FROM oath_sessions WHERE user_id=${row.id}".exec()?
             let _ = sql"DELETE FROM oath_mail WHERE user_id=${row.id}".exec()?

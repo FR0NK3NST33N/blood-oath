@@ -1,0 +1,91 @@
+namespace oath
+
+priv layer AuditReceiver: EventSink needs { sql.Db } {
+    fn receive(event: AuthEvent) fails { Error } {
+        let .Ok(_) = try sql"INSERT OR IGNORE INTO received(id) VALUES(${event.id})".exec() else { fail .Unavailable }
+    }
+}
+
+test "event pages are ordered, redacted and replayable from a consumer cursor" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, AuditReceiver } {
+        install()?
+        sql.exec_script("CREATE TABLE received(id INTEGER PRIMARY KEY)")?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let events = events_after(0)?
+        assert events.len() == 2
+        assert events[0].action == "user.registered" && events[1].action == "session.created"
+        assert events[0].user_id == login.session.user.id && events[1].occurred_at == now()
+        let encoded = std.json.encode(events)
+        assert !encoded.contains(login.token) && !encoded.contains(digest(login.token))
+        assert !encoded.contains("ada@example.org") && !encoded.contains("correct horse")
+        let cursor = dispatch_events(0)?
+        assert cursor == events[1].id
+        assert dispatch_events(cursor)? == cursor
+        assert dispatch_events(0)? == cursor
+        assert sql"DELETE FROM received".exec()? == 2
+        std.sys.Clock.Test.advance(std.time.seconds(5))
+        assert purge_events_before(now())? == 2
+        sign_out(login.token)?
+        sign_out(login.token)?
+        let after = events_after(cursor)?
+        assert after.len() == 1 && after[0].action == "session.signed_out"
+        assert after[0].id > cursor
+    }
+}
+
+test "audit insert failure rolls back registration and failed credentials contain no user detail" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        sql.exec_script("CREATE TRIGGER stop_event BEFORE INSERT ON oath_events WHEN NEW.action='session.created' BEGIN SELECT RAISE(ABORT,'stop'); END;")?
+        assert (try sign_up("Ada", "ada@example.org", "correct horse")) is .Err(_)
+        assert events_after(0)?.is_empty()
+        assert sql"DELETE FROM oath_users".exec()? == 0
+        assert (try sign_in("ada@example.org", "wrong password")) is .Err(Error.InvalidCredentials)
+        let events = events_after(0)?
+        assert events.len() == 1 && events[0].action == "password.rejected" && events[0].user_id.is_empty()
+    }
+}
+
+test "password, email, MFA and revocation actions produce committed records" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let mail = request_verification(login.token)?
+        verify_email(login.token, mail.token)?
+        let next = change_password(login.token, "correct horse", "fresh password")?
+        let key = test_key()?
+        let setup = begin_enrollment(key, next.token, "")?
+        let recovery = confirm_enrollment(key, next.token, current_code(setup)?)?
+        let .Challenge(ch) = begin_sign_in("ada@example.org", "fresh password")? else { assert false; return }
+        assert (try complete_mfa(key, ch, "bad")) is .Err(Error.InvalidCode)
+        let full = complete_mfa(key, ch, recovery.codes[0])?
+        revoke_sessions(full.token)?
+        let .Some(reset) = request_password_reset("ada@example.org")? else { assert false; return }
+        reset_password(reset.token, "another password")?
+        let json = std.json.encode(events_after(0)?)
+        for action in ["email.verified","password.changed","mfa.enrolled","mfa.challenged","mfa.rejected","mfa.recovery_used","mfa.verified","sessions.revoked","password.reset"] {
+            assert json.contains(action)
+        }
+        for secret in [setup.secret.clone(), recovery.codes[0].clone(), reset.token.clone(), ch.clone(), mail.token.clone()] { assert !json.contains(secret) }
+    }
+}
+
+priv layer FailingReceiver: EventSink {
+    fn receive(event: AuthEvent) fails { Error } {
+        if event.id == 2 { fail .Unavailable }
+    }
+}
+
+test "a failed sink does not advance the cursor or undo a login and pages stop at 100" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, FailingReceiver } {
+        install()?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        assert (try dispatch_events(0)) is .Err(Error.Unavailable)
+        assert get_session(login.token)?.is_some()
+        for _ in 0..99 { record_event("password.rejected", "")? }
+        let page = events_after(0)?
+        assert page.len() == 100
+        let tail = events_after(page[99].id)?
+        assert tail.len() == 1 && tail[0].id == 101
+    }
+}

@@ -25,6 +25,7 @@ priv fn first_factor(user: User, token: str, hash: str, policy: Policy) -> SignI
     let expires = now() + policy.mfa.challenge_expires_in
     let n = sql"INSERT INTO oath_challenges(digest,user_id,expires_at) SELECT $key,id,$expires FROM oath_users WHERE id=${user.id} AND password_hash=$hash".exec()?
     if n != 1 { fail .InvalidCredentials }
+    record_event("mfa.challenged", user.id)?
     .Challenge(token.clone())
 }
 
@@ -46,7 +47,9 @@ priv fn prove(key: MfaKey, id: str, factor: Factor, code: str) -> bool
     needs { sql.Db, std.sys.Clock } fails { sql.Error, Error } {
     if code.len() == 32 {
         let hashed = digest("recovery.$id.$code")
-        return sql"DELETE FROM oath_recovery WHERE user_id=$id AND digest=$hashed".exec()? == 1
+        let used = sql"DELETE FROM oath_recovery WHERE user_id=$id AND digest=$hashed".exec()? == 1
+        if used { record_event("mfa.recovery_used", id)? }
+        return used
     }
     if code.len() != 6 { return false }
     let seed = open_seed(key, id, factor)?
@@ -67,7 +70,12 @@ pub fn complete_mfa(key: MfaKey, challenge: str, code: str, policy: Policy = Pol
             let found = sql"SELECT u.id,u.email,u.name,u.password_hash FROM oath_challenges c JOIN oath_users u ON u.id=c.user_id WHERE c.digest=$hashed AND c.expires_at>$time".query_opt<Account>()?
             let .Some(row) = found else { return .None }
             let .Some(factor) = factor_for(row.id)? else { return .None }
-            if !allow_attempt(row.id, policy)? || !prove(key, row.id, factor, code)? { return .None }
+            if !allow_attempt(row.id, policy)? { return .None }
+            if !prove(key, row.id, factor, code)? {
+                record_event("mfa.rejected", row.id)?
+                return .None
+            }
+            record_event("mfa.verified", row.id)?
             let n = sql"DELETE FROM oath_challenges WHERE digest=$hashed".exec()?
             if n != 1 { fail .InvalidCode }
             accepted(row.id)?
@@ -161,6 +169,7 @@ pub fn confirm_enrollment(key: MfaKey, token: str, code: str, policy: Policy = P
                 let _ = sql"INSERT INTO oath_recovery(digest,user_id) VALUES($hashed,$id)".exec()?
                 codes.push(recovery)
             }
+            record_event("mfa.enrolled", id)?
             .Some(RecoveryCodes { codes })
         }
     }) catch {

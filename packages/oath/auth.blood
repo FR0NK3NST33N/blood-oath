@@ -42,6 +42,11 @@ pub struct Login {
 
 pub fn install() needs { sql.Db } fails { sql.Error } {
     sql.exec_script("""
+        CREATE TABLE IF NOT EXISTS oath_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            occurred_at BIGINT NOT NULL, action TEXT NOT NULL, user_id TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_event_time ON oath_events(occurred_at);
         CREATE TABLE IF NOT EXISTS oath_users (
             id TEXT PRIMARY KEY NOT NULL,
             email TEXT NOT NULL UNIQUE,
@@ -194,6 +199,7 @@ pub fn begin_sign_up(name: str, email: str, password: str, policy: Policy = Poli
         if n == 0 { fail .EmailTaken }
         let user = User { id: id.clone(), email: key.clone(), name: display.clone() }
         provide { sql.InTx(tx.id()) } {
+            record_event("user.registered", id)?
             first_factor(user, token, hash, policy)?
         }
     }) catch {
@@ -241,11 +247,18 @@ pub fn sign_in(email: str, password: str, policy: Policy = Policy {}) -> Login
 pub fn begin_sign_in(email: str, password: str, policy: Policy = Policy {}) -> SignIn
     needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
     let .Ok(key) = try email_key(email) else { fail .InvalidCredentials }
-    let row = verify(key, password)?
+    let row = verify(key, password) catch {
+        Error.InvalidCredentials => {
+            let .Ok(_) = try record_event("password.rejected", "") else { fail .Unavailable }
+            fail .InvalidCredentials
+        }
+        _ => { fail .Unavailable }
+    }
     let user = User { id: row.id.clone(), email: key, name: row.name.clone() }
     let token = random_hex(32)?
     sql.tx_write(|mut tx: sql.Tx| -> SignIn {
         provide { sql.InTx(tx.id()) } {
+            record_event("password.accepted", user.id)?
             first_factor(user, token, row.password_hash, policy)?
         }
     }) catch {
@@ -276,6 +289,7 @@ pub fn change_password(token: str, current: str, replacement: str, policy: Polic
         let _ = tx.exec(sql"DELETE FROM oath_mail WHERE user_id=${row.id}")?
         let _ = tx.exec(sql"DELETE FROM oath_sessions WHERE user_id=${row.id}")?
         provide { sql.InTx(tx.id()) } {
+            record_event("password.changed", row.id)?
             issue(session.user, fresh, hash, policy)?
         }
     }) catch {
