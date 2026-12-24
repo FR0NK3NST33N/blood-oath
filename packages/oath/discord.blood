@@ -1,0 +1,35 @@
+namespace oath
+
+pub struct DiscordConfig {
+    pub client_id: str,
+    pub client_secret: str,
+}
+
+@derive(std.Json)
+priv struct DiscordProfile {
+    pub id: str,
+    pub username: str,
+    pub email: Option<str>,
+    pub verified: Option<bool>,
+}
+
+pub layer Discord(p: DiscordConfig): Provider needs { http.Client } {
+    fn id() -> str { "discord" }
+
+    fn authorize(callback: str, state: str, challenge: str) -> str fails { Error } {
+        if p.client_id.trim().is_empty() || p.client_secret.trim().is_empty() { fail .ProviderRejected }
+        let url = "https://discord.com/oauth2/authorize?client_id=${component(p.client_id)}"
+        url.push("&redirect_uri=${component(callback)}&response_type=code&scope=identify%20email")
+        url.push("&state=$state&code_challenge=$challenge&code_challenge_method=S256")
+        url
+    }
+
+    fn fetch_user(callback: str, code: str, verifier: str) -> Identity fails { Error } {
+        let token = exchange_code("https://discord.com/api/oauth2/token", p.client_id, p.client_secret, CodeExchange { callback: callback.clone(), code: code.clone(), verifier: verifier.clone() })?
+        let .Ok(req) = try http.ClientRequest.get("https://discord.com/api/v10/users/@me").with_bearer(token) else { fail .ProviderRejected }
+        let profile = provider_json<DiscordProfile>(move req)?
+        let .Some(email) = profile.email else { fail .UnverifiedEmail }
+        if email.trim().is_empty() { fail .UnverifiedEmail }
+        Identity { subject: profile.id.clone(), email: email.clone(), verified: profile.verified ?? false, name: profile.username.clone() }
+    }
+}

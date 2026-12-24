@@ -35,6 +35,18 @@ test "providers require explicit enablement and both credentials" {
         assert (try providers(settings)) is .Err(ConfigError.MissingGitHubCredentials)
         std.sys.Env.Test.set("GITHUB_CLIENT_SECRET", "test")
         assert providers(settings)?.github.is_some()
+        assert providers(settings)?.discord.is_none()
+        settings.discord = true
+        std.sys.Env.Test.set("DISCORD_CLIENT_ID", "test")
+        assert (try providers(settings)) is .Err(ConfigError.MissingDiscordCredentials)
+        std.sys.Env.Test.set("DISCORD_CLIENT_SECRET", "test")
+        assert providers(settings)?.discord.is_some()
+        assert providers(settings)?.microsoft.is_none()
+        settings.microsoft = true
+        std.sys.Env.Test.set("MICROSOFT_CLIENT_ID", "test")
+        assert (try providers(settings)) is .Err(ConfigError.MissingMicrosoftCredentials)
+        std.sys.Env.Test.set("MICROSOFT_CLIENT_SECRET", "test")
+        assert providers(settings)?.microsoft.is_some()
     }
 }
 

@@ -1,0 +1,30 @@
+namespace oath
+
+pub struct MicrosoftConfig {
+    pub client_id: str,
+    pub client_secret: str,
+}
+
+@derive(std.Json)
+priv struct MicrosoftProfile { pub sub: str }
+
+/// UserInfo authenticates a subject, not mailbox ownership. Only an existing
+/// verified account can opt into this sign-in method.
+pub layer Microsoft(p: MicrosoftConfig): Provider needs { http.Client } {
+    fn id() -> str { "microsoft" }
+
+    fn authorize(callback: str, state: str, challenge: str) -> str fails { Error } {
+        if p.client_id.trim().is_empty() || p.client_secret.trim().is_empty() { fail .ProviderRejected }
+        let url = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=${component(p.client_id)}"
+        url.push("&redirect_uri=${component(callback)}&response_type=code&scope=openid")
+        url.push("&state=$state&code_challenge=$challenge&code_challenge_method=S256")
+        url
+    }
+
+    fn fetch_user(callback: str, code: str, verifier: str) -> Identity fails { Error } {
+        let token = exchange_code("https://login.microsoftonline.com/common/oauth2/v2.0/token", p.client_id, p.client_secret, CodeExchange { callback: callback.clone(), code: code.clone(), verifier: verifier.clone() })?
+        let .Ok(req) = try http.ClientRequest.get("https://graph.microsoft.com/oidc/userinfo").with_bearer(token) else { fail .ProviderRejected }
+        let profile = provider_json<MicrosoftProfile>(move req)?
+        Identity { subject: profile.sub.clone(), email: "", verified: false, name: "", linked_only: true }
+    }
+}

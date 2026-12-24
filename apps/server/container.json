@@ -4,5 +4,7 @@
   "port": 8787,
   "database": "/data/oath.db",
   "google": false,
-  "github": false
+  "github": false,
+  "discord": false,
+  "microsoft": false
 }

@@ -10,6 +10,8 @@ priv struct Settings {
     pub database_driver: str = "sqlite",
     pub google: bool,
     pub github: bool,
+    pub discord: bool = false,
+    pub microsoft: bool = false,
     pub mail: bool = false,
     pub audit_retention_days: i64 = 30,
     pub app_name: str = "Blood Oath",
@@ -34,6 +36,8 @@ pub enum ConfigError {
     InvalidDatabase,
     MissingGoogleCredentials,
     MissingGitHubCredentials,
+    MissingDiscordCredentials,
+    MissingMicrosoftCredentials,
 }
 
 priv fn load(args: Vec<str>) -> Settings needs { std.sys.Fs } fails { ConfigError, std.sys.IoError, std.Malformed } {
@@ -92,6 +96,18 @@ priv fn providers(settings: Settings) -> oath.Providers needs { std.sys.Env } fa
         let secret = std.sys.Env.var("GITHUB_CLIENT_SECRET") ?? ""
         if id.trim().is_empty() || secret.trim().is_empty() { fail .MissingGitHubCredentials }
         enabled.github = .Some(oath.GitHubConfig { client_id: id, client_secret: secret })
+    }
+    if settings.microsoft {
+        let id = std.sys.Env.var("MICROSOFT_CLIENT_ID") ?? ""
+        let secret = std.sys.Env.var("MICROSOFT_CLIENT_SECRET") ?? ""
+        if id.trim().is_empty() || secret.trim().is_empty() { fail .MissingMicrosoftCredentials }
+        enabled.microsoft = .Some(oath.MicrosoftConfig { client_id: id, client_secret: secret })
+    }
+    if settings.discord {
+        let id = std.sys.Env.var("DISCORD_CLIENT_ID") ?? ""
+        let secret = std.sys.Env.var("DISCORD_CLIENT_SECRET") ?? ""
+        if id.trim().is_empty() || secret.trim().is_empty() { fail .MissingDiscordCredentials }
+        enabled.discord = .Some(oath.DiscordConfig { client_id: id, client_secret: secret })
     }
     enabled
 }

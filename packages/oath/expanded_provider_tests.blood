@@ -1,0 +1,135 @@
+namespace oath
+
+priv fn microsoft_app() -> MicrosoftConfig {
+    MicrosoftConfig { client_id: "app", client_secret: "server&only" }
+}
+
+priv fn discord_app() -> DiscordConfig {
+    DiscordConfig { client_id: "app", client_secret: "server&only" }
+}
+
+test "Microsoft requires an explicit link, ignores email and rejects sign-in after unlink" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), Microsoft(microsoft_app()) } {
+        install()?
+        let user = verified_login("ada@example.org")?
+        http.ClientStubCtrl.on_post("/common/oauth2/v2.0/token", 200, r#"{"access_token":"temporary","id_token":"ignored"}"#)
+        http.ClientStubCtrl.on_get("/oidc/userinfo", 200, r#"{"sub":"subject","email":"ada@example.org","email_verified":true}"#)
+        let start = begin_social(ORIGIN)?
+        assert start.url.starts_with("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?")
+        let query = start.url.split("?")[1].clone()
+        assert std.url.query_param(query, "scope")? == "openid"
+        assert std.url.query_param(query, "code_challenge")? == pkce(start.verifier)
+        assert std.url.query_param(query, "code_challenge_method")? == "S256"
+        assert !start.url.contains("server")
+        assert (try complete_social(ORIGIN, callback_for(start))) is .Err(Error.ProviderRejected)
+        assert (try complete_social(ORIGIN, callback_for(start))) is .Err(Error.InvalidState)
+        assert list_accounts(user.token)?.accounts.is_empty()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2
+        assert sent[0].url == "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+        assert sent[1].url == "https://graph.microsoft.com/oidc/userinfo"
+        assert (sent[1].headers.get("Authorization") ?? "") == "Bearer temporary"
+        let .Bytes { data } = sent[0].body else { assert false; return }
+        let form = std.text.from_utf8_slice(data)?
+        assert std.url.query_param(form, "code_verifier")? == start.verifier
+        assert std.url.query_param(form, "redirect_uri")? == "$ORIGIN/api/auth/callback/microsoft"
+        let link = begin_link(ORIGIN, user.token)?
+        complete_link(ORIGIN, user.token, callback_for(link))?
+        let other = verified_login("another@example.org")?
+        let conflict = begin_link(ORIGIN, other.token)?
+        assert (try complete_link(ORIGIN, other.token, callback_for(conflict))) is .Err(Error.AccountConflict)
+        let login = complete_social(ORIGIN, callback_for(begin_social(ORIGIN)?))?
+        assert login.session.user.id == user.session.user.id
+        unlink_account(user.token, "microsoft")?
+        assert get_session(login.token)?.is_none()
+        assert (try complete_social(ORIGIN, callback_for(begin_social(ORIGIN)?))) is .Err(Error.ProviderRejected)
+    }
+}
+
+test "Microsoft needs no profile email and cannot replace the verified local address" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), Microsoft(microsoft_app()) } {
+        install()?
+        http.ClientStubCtrl.on_post("/common/oauth2/v2.0/token", 200, r#"{"access_token":"temporary"}"#)
+        http.ClientStubCtrl.on_get("/oidc/userinfo", 200, r#"{"sub":"subject"}"#)
+        let user = verified_login("ada@example.org")?
+        complete_link(ORIGIN, user.token, callback_for(begin_link(ORIGIN, user.token)?))?
+        let login = complete_social(ORIGIN, callback_for(begin_social(ORIGIN)?))?
+        assert login.session.user.email == "ada@example.org"
+        assert login.session.user.name == "Original"
+    }
+}
+
+test "Discord verifies the profile over bearer auth and uses the PKCE verifier once" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), Discord(discord_app()) } {
+        install()?
+        http.ClientStubCtrl.on_post("/api/oauth2/token", 200, r#"{"access_token":"temporary"}"#)
+        http.ClientStubCtrl.on_get("/api/v10/users/@me", 200, r#"{"id":"123","username":"Ada","email":"Ada@example.org","verified":true}"#)
+        let start = begin_social(ORIGIN)?
+        assert start.url.starts_with("https://discord.com/oauth2/authorize?")
+        let query = start.url.split("?")[1].clone()
+        assert std.url.query_param(query, "scope")? == "identify email"
+        assert std.url.query_param(query, "code_challenge")? == pkce(start.verifier)
+        assert std.url.query_param(query, "code_challenge_method")? == "S256"
+        assert !start.url.contains("server")
+        let login = complete_social(ORIGIN, callback_for(start))?
+        assert login.session.user.email == "ada@example.org"
+        assert list_accounts(login.token)?.verified
+        assert (try complete_social(ORIGIN, callback_for(start))) is .Err(Error.InvalidState)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2
+        assert sent[0].url == "https://discord.com/api/oauth2/token"
+        assert sent[1].url == "https://discord.com/api/v10/users/@me"
+        assert (sent[1].headers.get("Authorization") ?? "") == "Bearer temporary"
+        let .Bytes { data } = sent[0].body else { assert false; return }
+        let form = std.text.from_utf8_slice(data)?
+        assert std.url.query_param(form, "code_verifier")? == start.verifier
+        assert std.url.query_param(form, "redirect_uri")? == "$ORIGIN/api/auth/callback/discord"
+        assert std.url.query_param(form, "client_secret")? == "server&only"
+    }
+}
+
+test "Discord rejects unverified and absent email claims" {
+    for body in [r#"{"id":"123","username":"Ada","email":"ada@example.org","verified":false}"#, r#"{"id":"123","username":"Ada","email":null,"verified":true}"#, r#"{"id":"123","username":"Ada","email":"ada@example.org"}"#] {
+        provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), Discord(discord_app()) } {
+            install()?
+            http.ClientStubCtrl.on_post("/api/oauth2/token", 200, r#"{"access_token":"temporary"}"#)
+            http.ClientStubCtrl.on_get("/api/v10/users/@me", 200, body)
+            assert (try complete_social(ORIGIN, callback_for(begin_social(ORIGIN)?))) is .Err(Error.UnverifiedEmail)
+        }
+    }
+}
+
+test "Discord and Microsoft callbacks preserve the last configured sign-in method" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        install()?
+        http.ClientStubCtrl.on_post("/api/oauth2/token", 200, r#"{"access_token":"discord"}"#)
+        http.ClientStubCtrl.on_get("/api/v10/users/@me", 200, r#"{"id":"123","username":"Ada","email":"ada@example.org","verified":true}"#)
+        http.ClientStubCtrl.on_post("/common/oauth2/v2.0/token", 200, r#"{"access_token":"microsoft"}"#)
+        http.ClientStubCtrl.on_get("/oidc/userinfo", 200, r#"{"sub":"subject"}"#)
+        let providers = Providers { discord: .Some(discord_app()), microsoft: .Some(microsoft_app()) }
+        let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\n"
+        let cookie = ""
+        for id in ["discord", "microsoft"] {
+            let route = if id == "discord" { "sign-in/social" } else { "link-social" }
+            let start = handle_with_providers(wire_request("POST", route, "$headers$cookie", "{\"provider\":\"$id\"}")?, ORIGIN, providers)
+            assert start.status == 200
+            let verifier = (start.header("Set-Cookie") ?? "").split(";")[0].clone()
+            let redirect = std.json.decode<Redirect>(std.text.from_utf8_slice(start.body.as_bytes())?)?
+            let state = std.url.query_param(redirect.url.split("?")[1], "state")?
+            let path = "callback/$id?code=test&state=$state"
+            let cookies = if cookie.is_empty() { "Cookie: $verifier\r\n" } else { "${cookie.trim()}; $verifier\r\n" }
+            let result = handle_with_providers(wire_request("GET", path, cookies, "")?, ORIGIN, providers)
+            assert result.status == 303
+            if id == "discord" {
+                let value = (result.header("Set-Cookie") ?? "").split(";")[0].clone()
+                assert value.starts_with("__Host-oath=")
+                cookie = "Cookie: $value\r\n"
+            }
+        }
+        let remove = wire_request("POST", "unlink-account", "$headers$cookie", r#"{"provider":"discord"}"#)?
+        assert handle_with_providers(remove, ORIGIN, Providers { discord: .Some(discord_app()) }).status == 409
+        assert handle_with_providers(remove, ORIGIN, providers).status == 204
+        let last = wire_request("POST", "unlink-account", "$headers$cookie", r#"{"provider":"microsoft"}"#)?
+        assert handle_with_providers(last, ORIGIN, providers).status == 409
+    }
+}

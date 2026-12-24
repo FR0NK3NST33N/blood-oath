@@ -8,12 +8,16 @@ priv struct Settings {
     pub mfa: bool,
     pub google: bool,
     pub github: bool,
+    pub discord: bool,
+    pub microsoft: bool,
 }
 
 priv fn providers(simulated: bool) -> oath.Providers needs { std.sys.Env } {
     if simulated {
         return oath.Providers {
             google: .Some(oath.GoogleConfig { client_id: "demo", client_secret: "demo" }),
+            microsoft: .Some(oath.MicrosoftConfig { client_id: "demo", client_secret: "demo" }),
+            discord: .Some(oath.DiscordConfig { client_id: "demo", client_secret: "demo" }),
             github: .Some(oath.GitHubConfig { client_id: "demo", client_secret: "demo" }),
         }
     }
@@ -27,6 +31,16 @@ priv fn providers(simulated: bool) -> oath.Providers needs { std.sys.Env } {
     let github_secret = std.sys.Env.var("GITHUB_CLIENT_SECRET") ?? ""
     if !github.is_empty() && !github_secret.is_empty() {
         config.github = .Some(oath.GitHubConfig { client_id: github, client_secret: github_secret })
+    }
+    let microsoft = std.sys.Env.var("MICROSOFT_CLIENT_ID") ?? ""
+    let microsoft_secret = std.sys.Env.var("MICROSOFT_CLIENT_SECRET") ?? ""
+    if !microsoft.is_empty() && !microsoft_secret.is_empty() {
+        config.microsoft = .Some(oath.MicrosoftConfig { client_id: microsoft, client_secret: microsoft_secret })
+    }
+    let discord = std.sys.Env.var("DISCORD_CLIENT_ID") ?? ""
+    let discord_secret = std.sys.Env.var("DISCORD_CLIENT_SECRET") ?? ""
+    if !discord.is_empty() && !discord_secret.is_empty() {
+        config.discord = .Some(oath.DiscordConfig { client_id: discord, client_secret: discord_secret })
     }
     config
 }
@@ -54,7 +68,7 @@ priv layer Site(page: str, config: oath.Config, simulated: bool): http.App
                 .with_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
         }
         if req.route_id == 2 {
-            let flags = Settings { simulated, mfa: config.mfa.is_some(), google: config.providers.google.is_some(), github: config.providers.github.is_some() }
+            let flags = Settings { simulated, mfa: config.mfa.is_some(), google: config.providers.google.is_some(), github: config.providers.github.is_some(), discord: config.providers.discord.is_some(), microsoft: config.providers.microsoft.is_some() }
             return http.Response.json(200, flags).with_header("Cache-Control", "no-store")
         }
         if simulated && (oath.is_mail_route(req.route_id) || req.route_id == 3) {
@@ -108,6 +122,10 @@ pub fn main() fails { oath.Error, sql.Error, std.sys.IoError, std.Malformed, htt
     provide { std.sys.Host } {
         if (std.sys.Env.var("OATH_DEMO") ?? "") == "1" {
             provide { sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+                http.ClientStubCtrl.on_post("/common/oauth2/v2.0/token", 200, r#"{"access_token":"mock"}"#)
+                http.ClientStubCtrl.on_get("/oidc/userinfo", 200, r#"{"sub":"demo-microsoft"}"#)
+                http.ClientStubCtrl.on_post("/api/oauth2/token", 200, r#"{"access_token":"mock"}"#)
+                http.ClientStubCtrl.on_get("/api/v10/users/@me", 200, r#"{"id":"789","username":"sky","email":"sky@example.org","verified":true}"#)
                 http.ClientStubCtrl.on_post("/token", 200, r#"{"access_token":"mock"}"#)
                 http.ClientStubCtrl.on_get("/v1/userinfo", 200, r#"{"sub":"123","name":"Sam Rivera","email":"sam@example.org","email_verified":true}"#)
                 http.ClientStubCtrl.on_post("/login/oauth/access_token", 200, r#"{"access_token":"mock"}"#)

@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from queue import Queue
 from threading import Barrier, Thread
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -154,6 +155,25 @@ def check_mail(directory, port, config, env):
     print("Local mail relay, required verification, reset and replay checks passed")
 
 
+def check_providers(directory, port, config, env):
+    # Stop at the authorization URL. No live provider account or network is needed.
+    for provider, host in [("discord", "discord.com"), ("microsoft", "login.microsoftonline.com")]:
+        settings = dict(config, **{provider: True})
+        Path(directory, "test.json").write_text(json.dumps(settings))
+        credentials = {provider.upper() + "_CLIENT_ID": "test-id",
+                       provider.upper() + "_CLIENT_SECRET": "test-secret"}
+        with running(directory, port, dict(env, **credentials)):
+            cookie, body = request(port, "/api/auth/sign-in/social", 200, data={"provider": provider})
+            assert cookie.startswith("__Host-oath-oauth=")
+            url = urlsplit(json.loads(body)["url"])
+            assert url.scheme == "https" and url.hostname == host and b"test-secret" not in body
+            query = parse_qs(url.query)
+            assert query["redirect_uri"] == [config["origin"] + "/api/auth/callback/" + provider]
+            assert query["client_id"] == ["test-id"] and query["code_challenge_method"] == ["S256"]
+            assert len(query["state"][0]) == 64
+    print("Standalone Discord and Microsoft authorization starts passed")
+
+
 def check_qr(port, setup):
     # Optional test-only dependencies. Render at the demo's actual CSS width.
     import io
@@ -284,6 +304,7 @@ def smoke(scan_qr=False, *, postgres_url=None):
         with running(directory, port, env):
             request(port, "/api/auth/sign-up/email", 403, data=registration)
             assert json.loads(request(port, "/api/auth/get-session", 200, cookie)[1]) is not None
+        check_providers(directory, port, config, env)
         check_mail(directory, port, config, env)
     print("Persistence, policy overrides, rate limits, revocation, MFA, key checks and graceful shutdown passed")
 

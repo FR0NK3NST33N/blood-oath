@@ -9,6 +9,10 @@ services:
       - OATH_MAIL_URL
       - OATH_MAIL_FROM
       - OATH_MAIL_TOKEN
+      - DISCORD_CLIENT_ID
+      - DISCORD_CLIENT_SECRET
+      - MICROSOFT_CLIENT_ID
+      - MICROSOFT_CLIENT_SECRET
     ports:
       - "127.0.0.1:8787:8787"
     volumes:

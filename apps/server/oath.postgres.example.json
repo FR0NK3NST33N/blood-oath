@@ -4,5 +4,7 @@
   "port": 8787,
   "databaseDriver": "postgres",
   "google": false,
-  "github": false
+  "github": false,
+  "discord": false,
+  "microsoft": false
 }

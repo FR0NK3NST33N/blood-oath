@@ -44,11 +44,11 @@ test "Google denies unverified email even when UserInfo has a subject" {
     }
 }
 
-test "one handler selects both providers and limits HTTP origins to localhost" {
+test "one handler selects all built-in providers and limits HTTP origins to localhost" {
     provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
         install()?
-        let providers = Providers { github: .Some(github_app()), google: .Some(google_app()) }
-        for id in ["google", "github"] {
+        let providers = Providers { github: .Some(github_app()), google: .Some(google_app()), microsoft: .Some(microsoft_app()), discord: .Some(discord_app()) }
+        for id in ["google", "github", "microsoft", "discord"] {
             let origin = "http://localhost:14317"
             let headers = "Origin: $origin\r\nContent-Type: application/json\r\n"
             let req = wire_request("POST", "sign-in/social", headers, "{\"provider\":\"$id\"}")?

@@ -28,7 +28,7 @@ description = "Check OAuth, email, password rotation and MFA transaction models"
 run = "blood test --engine native packages/oath/replay_tests.blood"
 
 [tasks.demo]
-description = "Local app with simulated Google and GitHub and temporary SQLite"
+description = "Local app with simulated OAuth providers and temporary SQLite"
 env = { OATH_DEMO = "1" }
 run = "blood run demo.main"
 

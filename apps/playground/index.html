@@ -86,6 +86,10 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 <button id="google" disabled><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#ea4335" d="M12 5.4c1.6 0 3 .6 4.1 1.6l3.2-3.1A11 11 0 0 0 2.2 7l3.7 2.9A6.5 6.5 0 0 1 12 5.4"/><path fill="#fbbc05" d="M5.9 9.9 2.2 7a11 11 0 0 0 0 10l3.7-2.9a6.5 6.5 0 0 1 0-4.2"/><path fill="#34a853" d="M5.9 14.1 2.2 17a11 11 0 0 0 17.1 3.5l-3.6-2.8a6.5 6.5 0 0 1-9.8-3.6"/><path fill="#4285f4" d="M22.6 12.2q0-1.1-.2-2.2H12v4.3h6a5.2 5.2 0 0 1-2.3 3.4l3.6 2.8c2.1-2 3.3-4.8 3.3-8.3"/></svg>Google</button>
 <button id="github" disabled><svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .7a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.2.8-.6v-2.2c-3.2.7-3.9-1.4-3.9-1.4-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0C17.2 4.9 18 5.2 18 5.2c.7 1.6.3 2.8.2 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .4.2.7.8.6A11.5 11.5 0 0 0 12 .7"/></svg>GitHub</button>
 </div>
+<div class="row">
+<button id="discord" disabled>Discord</button>
+<button id="microsoft" disabled title="Link Microsoft in your account first">Microsoft (linked)</button>
+</div>
 <div class="divider">or use email</div>
 <form id="auth">
 <label id="nameField" hidden>Name<input id="name" autocomplete="name"></label>
@@ -119,6 +123,8 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 <h2>Sign-in methods</h2>
 <div class="method" id="passwordMethod">Password <small>Active</small></div>
 <div class="method" id="googleMethod">Google <small></small><button id="googleAction"></button></div>
+<div class="method" id="microsoftMethod">Microsoft <small></small><button id="microsoftAction"></button></div>
+<div class="method" id="discordMethod">Discord <small></small><button id="discordAction"></button></div>
 <div class="method" id="githubMethod">GitHub <small></small><button id="githubAction"></button></div>
 <p id="methodHint"></p>
 </div>
@@ -402,7 +408,9 @@ async function authorize(provider,path) {
   const state=new URL(url).searchParams.get('state')
   location.assign('/api/auth/callback/'+provider+'?code=demo&state='+encodeURIComponent(state))
 }
-for(const provider of ['google','github']) {
+const providerNames={google:'Google',github:'GitHub',discord:'Discord',microsoft:'Microsoft'}
+const providerIds=Object.keys(providerNames)
+for(const provider of providerIds) {
   el(provider).onclick=()=>run(()=>authorize(provider,'sign-in/social'))
 }
 async function showMethods() {
@@ -411,7 +419,7 @@ async function showMethods() {
   el('send').hidden=verified || !settings.simulated
   el('passwordMethod').hidden=!password
   const linked=new Set(accounts.map(account=>account.provider))
-  for(const provider of ['google','github']) {
+  for(const provider of providerIds) {
     const row=el(provider+'Method')
     const button=el(provider+'Action')
     const connected=linked.has(provider)
@@ -422,7 +430,7 @@ async function showMethods() {
     button.disabled=connected?last:!verified
     button.onclick=()=>run(async()=>{
       if(!connected) return authorize(provider,'link-social')
-      const name=provider==='github'?'GitHub':'Google'
+      const name=providerNames[provider]
       if(!confirm('Unlink '+name+' and sign out on all other devices?')) return
       await api('unlink-account',{provider})
       await showMethods()
@@ -483,8 +491,8 @@ run(async()=>{
   settings=await (await fetch('/settings')).json()
   el('mode').textContent=settings.simulated?'Simulation':'Live OAuth'
   el('hint').textContent=settings.simulated?'Try a simulated provider or use a test email.':
-    settings.github && settings.google?'Choose a provider or use email.':'Set OAuth credentials to enable unavailable providers.'
-  for(const id of ['google','github']) el(id).disabled=!settings[id]
+    providerIds.every(id=>settings[id])?'Choose a provider or use email.':'Set OAuth credentials to enable unavailable providers.'
+  for(const id of providerIds) el(id).disabled=!settings[id]
   if(settings.simulated) {
     box=sessionStorage.demoInbox ||= Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('')
     el('inbox').hidden=false
@@ -498,7 +506,7 @@ run(async()=>{
   const error=new URLSearchParams(location.search).get('error')
   if(error) {
     history.replaceState(null,'','/')
-    const messages={400:'Sign-in expired or the browser cookie was missing. Start again.',401:'Provider sign-in was declined or your email could not be verified.',409:'That email or provider account is already in use. Sign in with the original method.',503:'The provider is unavailable. Try again later.'}
+    const messages={400:'Sign-in expired or the browser cookie was missing. Start again.',401:'Provider sign-in failed. For Microsoft, sign in another way first and link it under Sign-in methods.',409:'That email or provider account is already in use. Sign in with the original method.',503:'The provider is unavailable. Try again later.'}
     el('message').textContent=messages[error] || 'Sign-in failed. Please try again.'
   }
 })

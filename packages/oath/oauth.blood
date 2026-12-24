@@ -12,6 +12,8 @@ pub struct Identity {
     pub subject: str,
     pub email: str,
     pub verified: bool,
+    // Subject-only providers can link to a verified session but cannot register.
+    pub linked_only: bool = false,
     pub name: str,
 }
 
@@ -96,7 +98,7 @@ priv fn exchange_identity(origin: str, input: Callback, binding: str) -> Identit
     if n != 1 { fail .InvalidState }
     if input.code.is_empty() || input.code.len() > 4096 { fail .ProviderRejected }
     let identity = Provider.fetch_user(callback, input.code, input.verifier)?
-    if !identity.verified { fail .UnverifiedEmail }
+    if !identity.linked_only && !identity.verified { fail .UnverifiedEmail }
     if identity.subject.is_empty() || identity.subject.len() > 255 { fail .ProviderRejected }
     identity
 }
@@ -122,6 +124,7 @@ priv fn social_login(provider: str, identity: Identity, policy: Policy) -> SignI
             first_factor(user, token, row.password_hash, policy)?
         }
     }) catch {
+        Error.ProviderRejected => { fail .ProviderRejected }
         Error.EmailTaken => { fail .EmailTaken }
         Error.InvalidEmail => { fail .InvalidEmail }
         Error.InvalidName => { fail .InvalidName }
@@ -136,6 +139,7 @@ priv fn resolve_account(provider: str, identity: Identity, id: str) -> Account
     if found is .Some(row) {
         return row
     }
+    if identity.linked_only { fail .ProviderRejected }
     let email = email_key(identity.email)?
     let name = identity.name.trim()
     if name.is_empty() || name.len() > 128 { fail .InvalidName }

@@ -111,17 +111,19 @@ priv fn social_callback(req: http.Request, origin: str, policy: Policy) -> http.
     reply.with_added_header("Set-Cookie", flow_cookie("", 0))
 }
 
-/// Configure either or both built-in providers. Custom layers can use handle_with_social.
+/// Configure any combination of built-in providers. Custom layers can use handle_with_social.
 pub struct Providers {
     pub google: Option<GoogleConfig> = .None,
     pub github: Option<GitHubConfig> = .None,
+    pub discord: Option<DiscordConfig> = .None,
+    pub microsoft: Option<MicrosoftConfig> = .None,
 }
 
 pub fn handle_with_providers(req: http.Request, origin: str, providers: Providers, limits: RateLimits = RateLimits {}, policy: Policy = Policy {}) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, http.Client } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if path == "/api/auth/list-accounts" || path == "/api/auth/unlink-account" {
-        let enabled = EnabledProviders { google: providers.google.is_some(), github: providers.github.is_some() }
+        let enabled = EnabledProviders { google: providers.google.is_some(), github: providers.github.is_some(), discord: providers.discord.is_some(), microsoft: providers.microsoft.is_some() }
         return social_headers(account_request(req, origin, path, .Some(enabled)))
     }
     let starting = path == "/api/auth/sign-in/social" || path == "/api/auth/link-social"
@@ -132,6 +134,10 @@ pub fn handle_with_providers(req: http.Request, origin: str, providers: Provider
         }
     } else if path == "/api/auth/callback/google" {
         "google"
+    } else if path == "/api/auth/callback/microsoft" {
+        "microsoft"
+    } else if path == "/api/auth/callback/discord" {
+        "discord"
     } else if path == "/api/auth/callback/github" {
         "github"
     } else {
@@ -140,6 +146,16 @@ pub fn handle_with_providers(req: http.Request, origin: str, providers: Provider
     if id == "google" {
         if providers.google is .Some(config) {
             provide { Google(config) } { return run_provider(req, origin, starting, policy) }
+        }
+    }
+    if id == "microsoft" {
+        if providers.microsoft is .Some(config) {
+            provide { Microsoft(config) } { return run_provider(req, origin, starting, policy) }
+        }
+    }
+    if id == "discord" {
+        if providers.discord is .Some(config) {
+            provide { Discord(config) } { return run_provider(req, origin, starting, policy) }
         }
     }
     if id == "github" {

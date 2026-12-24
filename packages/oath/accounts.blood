@@ -62,13 +62,20 @@ pub fn unlink_account(token: str, provider: str) needs { sql.Db, std.sys.Clock }
 }
 
 @derive(Copy)
-priv struct EnabledProviders { pub google: bool, pub github: bool }
+priv struct EnabledProviders {
+    pub google: bool = false,
+    pub github: bool = false,
+    pub discord: bool = false,
+    pub microsoft: bool = false,
+}
 
 priv fn usable_method(methods: SignInMethods, configured: Option<EnabledProviders>) -> bool {
     if methods.password { return true }
     let .Some(enabled) = configured else { return !methods.accounts.is_empty() }
     for account in methods.accounts {
         if account.provider == "google" && enabled.google { return true }
+        if account.provider == "microsoft" && enabled.microsoft { return true }
+        if account.provider == "discord" && enabled.discord { return true }
         if account.provider == "github" && enabled.github { return true }
     }
     false

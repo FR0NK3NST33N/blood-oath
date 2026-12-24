@@ -2,7 +2,7 @@
 
 # blood-oath
 
-A [Better Auth](https://better-auth.com/docs/authentication/email-password)-inspired authentication library with email/password, Google and GitHub OAuth for Blood. Call the `oath` API directly or mount its JSON handler under `/api/auth`. This first release has its own response format and does not implement the Better Auth client protocol.
+A [Better Auth](https://better-auth.com/docs/authentication/email-password)-inspired authentication library with email/password, Google, GitHub, Discord and linked Microsoft sign-in for Blood. Call the `oath` API directly or mount its JSON handler under `/api/auth`. This first release has its own response format and does not implement the Better Auth client protocol.
 
 > **Experimental.** [Blood](https://github.com/anomalyco/blood) is pre-alpha. Its cryptography and TLS are unaudited. Use test accounts and keep this out of production.
 
@@ -69,17 +69,19 @@ Use `oath.session(req)` for optional login. For protected requests, `oath.authen
 
 Run `mise run demo` and open [http://localhost:14317](http://localhost:14317). Use the hostname `localhost` exactly. The server listens on IPv4 loopback and checks the Host header. Use a browser that supports Secure cookies on localhost, such as Chrome.
 
-- **Simulation** uses temporary SQLite and fixed test identities. Select Google or GitHub to exercise the callback, provider adapter and session cookie without leaving localhost. The page skips the provider consent screen and the HTTP client returns fixture data. Anyone using this mode can sign in as the fixtures. Restarting clears all accounts.
+- **Simulation** uses temporary SQLite and fixed test identities. Select Google, GitHub or Discord to exercise the callback, provider adapter and session cookie without leaving localhost. The page skips the provider consent screen and the HTTP client returns fixture data. Anyone using this mode can sign in as the fixtures. Restarting clears all accounts.
 - **Simulated inbox** works only in simulation. Create an account, select **Send verification email**, then **Verify email** in the inbox. Sign out, choose **Forgot password?**, and use the same address to try recovery. The inbox shows the latest active message for this tab. Anyone who can reach the demo can request a reset for any demo password account. Use disposable data only and never expose the demo to a network.
-- **Linked accounts** appear under **Sign-in methods**. Verify a password account in the simulated inbox, then select **Link** beside Google or GitHub. Sign out and sign in through that provider to check the user ID. Use **Unlink** to disconnect it. Start with a fresh simulation if another account already owns the fixture.
+- **Linked accounts** appear under **Sign-in methods**. Verify a password account in the simulated inbox, then select **Link** beside a provider. Microsoft requires this step before the first sign-in. Sign out and sign in through that provider to check the user ID. Use **Unlink** to disconnect it. Start with a fresh simulation if another account already owns the fixture.
 - **Two-step sign-in** is available in simulation. Within five minutes of signing in, open **Two-step sign-in**, select **Set up authenticator** and add the key to a test authenticator app. Confirm with its six-digit code, save all ten recovery codes, then sign out. Wait for a new code before signing in again. Restarting the demo discards both the database and the encryption key.
 - **Active sessions** lists each sign-in separately. Sign in to the same account in a second browser or private window. Open **Active sessions** in the first browser and choose **Sign out** beside the other session. Refresh the second window to confirm it has been signed out.
-- **Live OAuth** uses a separate persistent database at `apps/playground/oath.db`. Stop the demo first with Ctrl-C. Export one or both credential pairs in the server shell, then run `mise run example`. Only configured providers are enabled. Email registration, sign-in, session details and sign-out work in both modes.
+- **Live OAuth** uses a separate persistent database at `apps/playground/oath.db`. Stop the demo first with Ctrl-C. Export the desired credential pairs in the server shell, then run `mise run example`. Only configured providers are enabled. Email registration, sign-in, session details and sign-out work in both modes.
 
 | Provider | Environment variables | Exact authorized callback |
 | --- | --- | --- |
 | [Google web application](https://developers.google.com/identity/protocols/oauth2/web-server) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `http://localhost:14317/api/auth/callback/google` |
 | [GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | `http://localhost:14317/api/auth/callback/github` |
+| [Microsoft web app](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | `http://localhost:14317/api/auth/callback/microsoft` |
+| [Discord application](https://docs.discord.com/developers/topics/oauth2) | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | `http://localhost:14317/api/auth/callback/discord` |
 
 Keep client secrets on the server. Use test accounts. An ordinary sign-in never links accounts by matching email. See the [Blood server](apps/playground/main.blood) and [single-page UI](apps/playground/index.html).
 
@@ -185,12 +187,14 @@ The [simulation layer](apps/playground/inbox.blood) runs the worker inline and s
 
 ## Social sign-in
 
-Use `oath.handle_with_providers(req, origin, providers)` to mount both built-in adapters alongside the email routes. Each configuration is optional. The request body selects `google` or `github` and the callback path selects the same adapter.
+Use `oath.handle_with_providers(req, origin, providers)` to mount the built-in adapters alongside the email routes. Each configuration is optional. The request body selects `google`, `github`, `discord` or `microsoft` and the callback path selects the same adapter.
 
 ```blood
 let providers = oath.Providers {
     google: .Some(oath.GoogleConfig { client_id: google_id, client_secret: google_secret }),
     github: .Some(oath.GitHubConfig { client_id: github_id, client_secret: github_secret }),
+    discord: .Some(oath.DiscordConfig { client_id: discord_id, client_secret: discord_secret }),
+    microsoft: .Some(oath.MicrosoftConfig { client_id: microsoft_id, client_secret: microsoft_secret }),
 }
 oath.handle_with_providers(req, "https://app.example.org", providers)
 ```
@@ -231,6 +235,16 @@ The browser carries the PKCE verifier in a ten-minute `__Host-oath-oauth` HttpOn
 
 The GitHub adapter requests `read:user` and `user:email`. It requires a [verified primary email](https://docs.github.com/en/rest/users/emails) and identifies returning users by provider ID and stable numeric GitHub ID. Provider tokens are never persisted. A different identity with the same email gets 409. Social-only accounts cannot use password login. Provider profile changes do not overwrite local account details.
 
+### Discord
+
+The [Discord adapter](packages/oath/discord.blood) requests `identify email` and reads [the current user](https://docs.discord.com/developers/resources/user#get-current-user). It requires a nonempty email and an explicit `verified: true`. The Discord user ID identifies the account. Register `/api/auth/callback/discord` and send `{"provider":"discord"}` to the social sign-in or linking route.
+
+### Microsoft
+
+The [Microsoft adapter](packages/oath/microsoft.blood) uses the common v2.0 authority with the `openid` scope. It reads only the subject from [Microsoft UserInfo](https://learn.microsoft.com/en-us/entra/identity-platform/userinfo). Microsoft [does not guarantee the email claim](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference). Oath ignores it, along with any ID token.
+
+Register `/api/auth/callback/microsoft` as a web redirect URI. First sign in to a verified Oath account and send `{"provider":"microsoft"}` to `POST /api/auth/link-social`. After linking, the same body works with `POST /api/auth/sign-in/social`. An unknown or unlinked Microsoft subject gets 401 at callback. Keep the same app registration because the subject is app-specific. This adapter does not enforce tenant membership.
+
 ### Linking and unlinking
 
 Run `install()` on existing databases to add the unique index on user and provider. Each user can link one identity per provider. Each provider subject belongs to one user. Linking allows different verified addresses and preserves the local email, name and password. It never merges users or transfers an existing link.
@@ -243,13 +257,13 @@ Both social handlers expose these routes under `/api/auth`. All require a sessio
 | POST `/link-social` | Send `{"provider":"github"}` or another configured provider. Navigate to the returned URL. The existing callback completes the link and redirects to `/` without replacing the session. |
 | POST `/unlink-account` | Send the provider as above. Returns 204 and revokes every other session. Missing links return 404. Removing the last sign-in method returns 409. |
 
-The local email must be verified before linking. In live mode a new password user needs a mailer for this step. The provider must also report a verified email. The pending state binds the operation to the initiating session, callback and PKCE verifier. A session revoked during exchange cannot complete the link. An existing link conflict returns 409. Unlinking removes the local sign-in association only. It does not revoke the provider's consent grant.
+The local email must be verified before linking. In live mode a new password user needs a mailer for this step. Google, GitHub and Discord also require verified provider email. Microsoft requires only an authenticated subject for linking. The pending state binds the operation to the initiating session, callback and PKCE verifier. A session revoked during exchange cannot complete the link. An existing link conflict returns 409. Unlinking removes the local sign-in association only. It does not revoke the provider's consent grant.
 
 For a custom transport use `list_accounts(token)`, `begin_link(origin, token)`, `complete_link(origin, token, callback)` and `unlink_account(token, provider)`. Route states starting with `link.` to `complete_link`. The built-in multi-provider handler checks which remaining providers are configured. Direct and custom-provider integrations count all stored links, so keep their providers available. See [account tests](packages/oath/accounts_tests.blood).
 
 ### Other providers
 
-The [Provider service](packages/oath/oauth.blood) borrows the provider boundary from [Goth](https://github.com/markbates/goth/blob/master/provider.go). Implement a Blood layer with a stable `id`, an `authorize` URL builder using the supplied state and S256 challenge, and `fetch_user` to redeem the code using the verifier and return a verified identity. The layer owns its credentials and outbound requests. Bind one provider per handler scope. [GitHub](packages/oath/github.blood) and [Google](packages/oath/google.blood) are the bundled adapters. [ExampleProvider](packages/oath/oauth_tests.blood) shows a second layer used only in tests.
+The [Provider service](packages/oath/oauth.blood) borrows the provider boundary from [Goth](https://github.com/markbates/goth/blob/master/provider.go). Implement a Blood layer with a stable `id`, an `authorize` URL builder using the supplied state and S256 challenge, and `fetch_user` to redeem the code using the verifier and return a verified identity. For subject-only identities, set `linked_only: true` to require prior explicit linking and prevent registration. The layer owns its credentials and outbound requests. Bind one provider per handler scope. [ExampleProvider](packages/oath/oauth_tests.blood) shows a layer used only in tests.
 
 For a custom transport, call `oath.begin_social(origin)`, keep the verifier bound to the initiating browser and navigate to the returned URL. Pass the returned state, browser verifier and authorization code to `oath.complete_social(origin, oath.Callback { state, verifier, code })`. For MFA support use `oath.social_sign_in` instead and handle the challenge result.
 
