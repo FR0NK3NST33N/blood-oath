@@ -168,3 +168,11 @@ createServer(requireAccess(verifier, (_req, res, claims) => {
   res.end(JSON.stringify({ id: claims.sub }));
 })).listen(8080, "127.0.0.1");
 ```
+
+## Migrating from OpenAuth
+
+For a server configured with the [OpenAuth adapter](../../docs/openauth.md), import
+`createClient` from `blood-oath/client` and `createSubjects` from `blood-oath/subject`.
+The [type-checked example](../../contracts/openauth/types.ts) shows schema inference.
+Use authorization code with S256, bind state to the browser, and check `result.err`
+before reading tokens or subjects. These optional imports require no OpenAuth runtime.

@@ -1,6 +1,7 @@
 // Use the published package as-is, including its default fetch, discovery and JWT validation.
-import { createClient } from "@openauthjs/openauth/client";
-import { createSubjects } from "@openauthjs/openauth/subject";
+const local = process.argv.includes("--local");
+const { createClient } = await import(local ? "blood-oath/client" : "@openauthjs/openauth/client");
+const { createSubjects } = await import(local ? "blood-oath/subject" : "@openauthjs/openauth/subject");
 import * as v from "valibot";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -60,12 +61,20 @@ if (previous) {
   await valid(previous);
   await valid((await grant()).access);
 } else {
-  for (const [response, opts] of [["code",{}],["token",{}],["code",{pkce:true,provider:"missing"}]]) {
+  if (local) {
+    await assert.rejects(client.authorize(redirect,"token"));
+    await assert.rejects(client.authorize(redirect,"code",{pkce:false}));
+    assert.ok((await client.authorize(redirect,"code")).challenge.verifier);
+  } else for (const [response, opts] of [["code",{}],["token",{}],["code",{pkce:true,provider:"missing"}]]) {
     const {url} = await client.authorize(redirect, response, opts);
     assert.equal((await fetch(url,{redirect:"manual"})).status,400);
   }
   const original = await grant();
   await valid(original.access);
+  if (local) {
+    const another = createClient({issuer,clientID:"other"});
+    assert.ok((await another.verify(subjects, original.access)).err);
+  }
   const wrong = createSubjects({user:v.object({userID:v.number()})});
   assert.ok((await client.verify(wrong, original.access)).err);
   assert.ok((await client.verify(subjects, original.access.replace(/\.([^.]+)\./,".e30."))).err);

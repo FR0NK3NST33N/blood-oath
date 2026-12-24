@@ -5,5 +5,8 @@
   "dependencies": {
     "@openauthjs/openauth": "0.4.3",
     "valibot": "1.6.0"
+  },
+  "devDependencies": {
+    "blood-oath": "file:../../clients/typescript"
   }
 }

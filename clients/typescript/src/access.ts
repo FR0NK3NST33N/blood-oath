@@ -53,7 +53,7 @@ function object(part: string, count: number) {
 
 /** Offline only. Replace the verifier on key rotation. Revocation requires a live lookup. */
 export class AccessVerifier {
-  readonly #keys = new Map<string, KeyObject>();
+  readonly #keys: Map<string, KeyObject>;
   readonly #expected: AccessRequirements;
 
   constructor(jwks: string, expected: AccessRequirements) {
@@ -64,32 +64,14 @@ export class AccessVerifier {
     }
     if (typeof expected.clientId !== "string" || !identifier.test(expected.clientId)) throw new TypeError("Invalid client ID");
     this.#expected = { ...expected };
-    const { keys } = JSON.parse(jwks);
-    if (!Array.isArray(keys) || keys.length < 1 || keys.length > 8) throw new TypeError("Invalid JWKS");
-    const seen = new Set<string>();
-    for (const key of keys) {
-      const { kid, kty, alg, use, n, e } = key;
-      if (Object.keys(key).length !== 6 || typeof kid !== "string" || !identifier.test(kid) ||
-          this.#keys.has(kid) || kty !== "RSA" || alg !== "RS256" || use !== "sig" ||
-          e !== "AQAB" || typeof n !== "string" || seen.has(n)) throw new TypeError("Invalid JWK");
-      const modulus = bytes(n);
-      if (modulus.length < 256 || modulus.length > 512 || modulus[0]! < 128 ||
-          !(modulus.at(-1)! & 1)) throw new TypeError("Invalid modulus");
-      seen.add(n);
-      this.#keys.set(kid, createPublicKey({ key: { kty, n, e }, format: "jwk" }));
-    }
+    this.#keys = publicKeys(jwks);
   }
 
   verify(token: string): AccessClaims | null {
     if (typeof token !== "string" || token.length > 3500) return null;
     try {
-      const parts = token.split(".");
-      const [head, body, signature] = parts;
-      if (parts.length !== 3 || !head || !body || !signature) return null;
-      const { typ, alg, kid } = object(head, 3);
-      if (typ !== "at+jwt" || alg !== "RS256" || typeof kid !== "string") return null;
-      const key = this.#keys.get(kid);
-      if (!key || !verify("sha256", Buffer.from(head + "." + body), key, bytes(signature))) return null;
+      const body = verifiedBody(this.#keys, token, "at+jwt");
+      if (!body) return null;
       const { iss, aud, client_id, sub, jti, scope, iat, exp, oath_attributes } = object(body, 8);
       const now = Math.floor(Date.now() / 1000);
       if (iss !== this.#expected.issuer || aud !== this.#expected.audience || client_id !== this.#expected.clientId ||
@@ -103,4 +85,35 @@ export class AccessVerifier {
       return null;
     }
   }
+}
+
+export function publicKeys(jwks: string) {
+  const result = new Map<string, KeyObject>();
+  const { keys } = JSON.parse(jwks);
+  if (!Array.isArray(keys) || keys.length < 1 || keys.length > 8) throw new TypeError("Invalid JWKS");
+  const seen = new Set<string>();
+  for (const key of keys) {
+    const { kid, kty, alg, use, n, e } = key;
+    if (Object.keys(key).length !== 6 || typeof kid !== "string" || !identifier.test(kid) ||
+        result.has(kid) || kty !== "RSA" || alg !== "RS256" || use !== "sig" ||
+        e !== "AQAB" || typeof n !== "string" || seen.has(n)) throw new TypeError("Invalid JWK");
+    const modulus = bytes(n);
+    if (modulus.length < 256 || modulus.length > 512 || modulus[0]! < 128 ||
+        !(modulus.at(-1)! & 1)) throw new TypeError("Invalid modulus");
+    seen.add(n);
+    result.set(kid, createPublicKey({ key: { kty, n, e }, format: "jwk" }));
+  }
+  return result;
+}
+
+export function verifiedBody(keys: Map<string, KeyObject>, token: string, expectedType: "at+jwt" | "JWT") {
+  if (typeof token !== "string" || token.length > 3500) return null;
+  const parts = token.split(".");
+  const [head, body, signature] = parts;
+  if (parts.length !== 3 || !head || !body || !signature) return null;
+  const { typ, alg, kid } = object(head, 3);
+  if (typ !== expectedType || alg !== "RS256" || typeof kid !== "string") return null;
+  const key = keys.get(kid);
+  if (!key || !verify("sha256", Buffer.from(head + "." + body), key, bytes(signature))) return null;
+  return body;
 }

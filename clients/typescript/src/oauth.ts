@@ -28,10 +28,39 @@ const refreshPattern = /^oath_rt_[a-f0-9]{64}$/;
 const opaque = /^oath_at_[a-f0-9]{64}$/;
 const jwt = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
-function origin(value: string) {
+export function origin(value: string) {
   const url = new URL(value);
   if (url.origin !== value || !(url.protocol === "https:" ||
       (url.protocol === "http:" && url.hostname === "localhost"))) throw new OAuthError();
+}
+
+export async function request(issuer: string, clientId: string, path: string, form?: Record<string, string>, token?: string): Promise<Record<string, unknown>> {
+  try {
+    const headers = new Headers({ Accept: "application/json", "Cache-Control": "no-store" });
+    if (token) headers.set("Authorization", "Bearer " + token);
+    const response = await fetch(issuer + path, {
+      headers, redirect: "error", signal: AbortSignal.timeout(3000), cache: "no-store",
+      ...(form && { method: "POST", body: new URLSearchParams({ ...form, client_id: clientId }) }),
+    });
+    if (response.status !== 200 || path === "/oauth/revoke" ||
+        response.headers.get("content-type")?.split(";")[0] !== "application/json" || !response.body) {
+      await response.body?.cancel();
+      if (response.status === 200 && path === "/oauth/revoke") return {};
+      throw new OAuthError();
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if ((size += value.length) > 65536) { await reader.cancel(); throw new OAuthError(); }
+      chunks.push(value);
+    }
+    const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new OAuthError();
+    return data;
+  } catch { throw new OAuthError(); }
 }
 
 export class OAuthClient {
@@ -75,33 +104,8 @@ export class OAuthClient {
     };
   }
 
-  async #request(path: string, form?: Record<string, string>, token?: string): Promise<Record<string, unknown>> {
-    try {
-      const headers = new Headers({ Accept: "application/json", "Cache-Control": "no-store" });
-      if (token) headers.set("Authorization", "Bearer " + token);
-      const response = await fetch(this.#options.issuer + path, {
-        headers, redirect: "error", signal: AbortSignal.timeout(3000), cache: "no-store",
-        ...(form && { method: "POST", body: new URLSearchParams({ ...form, client_id: this.#options.clientId }) }),
-      });
-      if (response.status !== 200 || path === "/oauth/revoke" ||
-          response.headers.get("content-type")?.split(";")[0] !== "application/json" || !response.body) {
-        await response.body?.cancel();
-        if (response.status === 200 && path === "/oauth/revoke") return {};
-        throw new OAuthError();
-      }
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if ((size += value.length) > 65536) { await reader.cancel(); throw new OAuthError(); }
-        chunks.push(value);
-      }
-      const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
-      if (!data || typeof data !== "object" || Array.isArray(data)) throw new OAuthError();
-      return data;
-    } catch { throw new OAuthError(); }
+  #request(path: string, form?: Record<string, string>, token?: string) {
+    return request(this.#options.issuer, this.#options.clientId, path, form, token);
   }
 
   #scope() { return this.#options.attributes ? "profile oath:attributes" : "profile"; }

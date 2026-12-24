@@ -120,7 +120,7 @@ export class OathClient {
 }
 
 export { AccessVerifier, type AccessClaims, type Attributes, type AccessRequirements } from "./access.js";
-export * from "./oauth.js";
+export { OAuthClient, OAuthError, createClient, type OAuthOptions, type Tokens, type Profile } from "./oauth.js";
 
 
 /** Protect a Node handler with one JWT bearer credential. Cookies are ignored. */

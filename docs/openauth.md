@@ -104,6 +104,17 @@ To switch to native Blood Oath endpoints instead, register the application as a 
 
 Applications that previously consumed custom JWT properties can [request selected fields](issuer.md#share-selected-subject-fields) and validate the nested `oath_attributes` object on a live lookup or explicitly enable [signed snapshots](issuer.md#signed-subject-snapshots). Keep `iss` and `sub` as the stable identity.
 
+### Switch the client imports
+
+For a Node.js backend using this adapter, you can also switch the two imports while keeping your Standard Schema validators.
+
+```ts
+import { createClient } from "blood-oath/client";
+import { createSubjects } from "blood-oath/subject";
+```
+
+The [typed example](../contracts/openauth/types.ts) uses Valibot. The compatibility client supports code authorization, exchange, refresh and verification. It always uses S256, checks the configured audience and caches keys for up to a minute. Keep checking callback state and storing rotated tokens as described above. Handle failures via `result.err` instead of relying on OpenAuth error classes. This subset targets the Blood Oath adapter only. The native `blood-oath` imports remain available for other registrations.
+
 ### Migrate one application
 
 Run `mise run oauth-demo` to start the [Notes example](../examples/oauth-client/README.md) with a disposable Blood Oath issuer. The [backend](../examples/oauth-client/app.mjs) demonstrates both live and local checks. Use a separate test registration before moving an application.

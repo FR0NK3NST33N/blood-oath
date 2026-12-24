@@ -127,8 +127,8 @@ python3 -B examples/oauth-client/run.py --check
 
 [tasks.verify-openauth]
 description = "Check the optional adapter against the published OpenAuth 0.4.3 client"
-depends = ["build-server"]
-run = "npm --prefix contracts/openauth ci --ignore-scripts && python3 -B contracts/openauth/check.py"
+depends = ["build-server", "build-typescript"]
+run = "npm --prefix contracts/openauth ci --ignore-scripts && clients/typescript/node_modules/.bin/tsc --strict --noEmit --module NodeNext --target ES2022 --skipLibCheck contracts/openauth/types.ts && python3 -B contracts/openauth/check.py"
 
 [tasks.verify-clients]
 description = "Check sessions, bearer middleware, OAuth clients and the Notes OAuth demo"

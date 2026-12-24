@@ -47,15 +47,21 @@ def check(folder):
     second = folder / "second.pem"
     for key, prior in [(first, []), (second, [str(first)+".jwks.json"])]:
         subprocess.run(["node", ROOT / "apps/server/oidc-keygen.mjs", key, *prior], check=True)
-    previous = None
+    previous = {}
     for key in (first, second):
         with running(server, port, dict(env, OATH_OIDC_KEY_FILE=str(key))):
-            options = dict(issuer=config["origin"], user=user, cookie=cookie, redirect=client["redirectUri"], previous=previous)
-            previous = subprocess.run(["node", HERE / "check.mjs"], text=True, input=json.dumps(options), stdout=subprocess.PIPE,
-                                      timeout=30, check=True).stdout
+            options = dict(issuer=config["origin"], user=user, cookie=cookie, redirect=client["redirectUri"])
+            # Start both clients before the short expiry window begins.
+            from concurrent.futures import ThreadPoolExecutor
+            def run_sdk(local):
+                args = ["node", HERE / "check.mjs"] + (["--local"] if local else [])
+                return subprocess.run(args, text=True, input=json.dumps(dict(options, previous=previous.get(local))),
+                                      stdout=subprocess.PIPE, timeout=30, check=True).stdout
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                previous = dict(zip([False, True], pool.map(run_sdk, [False, True])))
             if key == second and "--browser" in sys.argv:
                 subprocess.run(["node", HERE / "browser.mjs"], text=True, input=json.dumps(options), timeout=30, check=True)
-    print("OpenAuth 0.4.3 passed PKCE, consent, scoped properties, validation, refresh, replay, revocation and rollover")
+    print("OpenAuth 0.4.3 and Blood Oath compatibility imports passed PKCE, consent, scoped properties, validation, refresh, replay, revocation and rollover")
 
 
 if __name__ == "__main__":
