@@ -35,6 +35,20 @@ Live Google and GitHub clients, external mail delivery and independent security 
 7. **PostgreSQL.** Run the same authentication suite against SQLite and PostgreSQL. Check migration, uniqueness, locking and transaction behavior under concurrent operations.
 8. **More consumers.** Build Go, .NET and Rust integrations around native middleware conventions and the shared contract. Evaluate passkeys and API keys as separate capabilities.
 
+## Phase two
+
+Keep the embedded library and opaque session service usable independently of any future issuer. Treat OAuth clients that sign in through an external provider separately from applications that receive tokens from Oath. Use [OpenAuth](https://github.com/anomalyco/openauth) as a reference for subjects and protocol interoperability.
+
+9. **Provider expansion.** Add Microsoft, Discord, Apple and a generic OpenID Connect provider. Document the identity key and email assurance for each. Require explicit linking when a provider cannot establish mailbox ownership.
+10. **Passkeys.** Support WebAuthn registration, sign-in, credential management and recovery. Validate relying party, origin and challenge binding with interoperability tests.
+11. **Identity subjects.** Model users and services as typed identities. Preserve the trusted construction boundary for request capabilities and leave application permissions to the consumer.
+12. **API keys.** Add scoped credentials, rotation, revocation and audit events for machine access.
+13. **Hosted UI.** Offer optional, accessible sign-in, account management, recovery and MFA screens with application branding.
+14. **OAuth authorization server.** Design an opt-in issuer with registered clients, exact redirect matching, authorization codes, PKCE, token rotation and revocation. Document the revocation window for locally verified tokens.
+15. **OpenID Connect.** Add discovery, ID tokens, signing key rotation, JWKS and conformance testing with independent clients.
+16. **Distribution.** Publish versioned SDKs, native binaries and container images with reproducible release checks.
+17. **Production readiness.** Review runtime, cryptography, TLS and application boundaries independently. Exercise live integrations, load, failover and upgrades. Review security at every milestone, especially before enabling issuer functionality.
+
 ## Verification throughout
 
 Run `mise run verify` on each milestone. Exercise real consumers as well as library functions. Extend the replay models where concurrent state transitions matter, document their atomicity assumptions and test the database implementation separately. Keep live-provider testing opt-in.
