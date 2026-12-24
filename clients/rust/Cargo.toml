@@ -2,7 +2,10 @@
 name = "blood-oath"
 version = "0.1.0"
 edition = "2021"
-publish = false
+license = "MIT"
+description = "Axum middleware for Blood Oath sessions"
+repository = "https://github.com/FR0NK3NST33N/blood-oath"
+include = ["src/**", "README.md", "LICENSE"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false }

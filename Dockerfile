@@ -11,18 +11,24 @@ RUN set -eu; case "$TARGETARCH" in \
     ln -s "$(find /opt/blood -type f -name blood -print -quit)" /usr/local/bin/blood; blood --version
 WORKDIR /src
 
+RUN mkdir /notices && cp /opt/blood/LICENSE /opt/blood/THIRD-PARTY-NOTICES.md /opt/blood/UNICODE-LICENSE.txt /notices/
+
 FROM compiler AS build
 COPY workspace.blood package.lock ./
 COPY packages/oath/*.blood packages/oath/
 COPY apps/server/*.blood apps/server/
 COPY apps/playground/*.blood apps/playground/
 COPY examples/blood-api/*.blood examples/blood-api/
-RUN --mount=type=tmpfs,target=/src/.blood blood pkg fetch && blood pkg fetch --frozen && blood build oathserver.main --release -o /usr/local/bin/oath
+RUN --mount=type=tmpfs,target=/src/.blood blood pkg fetch && blood pkg fetch --frozen && BLOOD_CPU=generic blood build oathserver.main --release -o /usr/local/bin/oath
 
 FROM ubuntu:24.04
 COPY --from=compiler /usr/bin/openssl /usr/bin/openssl
 RUN /usr/bin/openssl version
 COPY --from=compiler /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+LABEL org.opencontainers.image.source="https://github.com/FR0NK3NST33N/blood-oath" \
+      org.opencontainers.image.licenses="MIT"
+COPY LICENSE /usr/share/doc/blood-oath/LICENSE
+COPY --from=compiler /notices/ /usr/share/doc/blood-oath/blood/
 RUN mkdir /data && chown 10001:10001 /data
 COPY --from=build /usr/local/bin/oath /usr/local/bin/oath
 COPY apps/server/container.json /etc/oath.json

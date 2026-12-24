@@ -1,4 +1,5 @@
 **
+!LICENSE
 !workspace.blood
 !packages/oath/*.blood
 !package.lock

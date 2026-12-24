@@ -13,6 +13,7 @@ apps/playground/oath.db*
 .env
 .env.local
 
+/dist/
 /bin/oath
 /oath.db*
 /oath.json
