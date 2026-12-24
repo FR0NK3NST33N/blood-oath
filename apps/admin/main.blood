@@ -2,13 +2,19 @@ namespace oathadmin
 
 priv const ORIGIN: str = "http://127.0.0.1:14319"
 
-priv fn dispatch(req: http.Request, key: str, page: str, style: str, script: str) -> http.Response
+priv struct Assets {
+    pub page: str,
+    pub style: str,
+    pub script: str,
+}
+
+priv fn dispatch(req: http.Request, key: str, assets: Assets) -> http.Response
     needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     if (req.header("Host") ?? "") != "127.0.0.1:14319" { return http.Response.empty(403) }
     if http.unmatched_response(req) is .Some(reply) { return reply }
-    if req.route_id == 1 { return http.Response.text(200, page.clone()).with_content_type("text/html; charset=utf-8") }
-    if req.route_id == 2 { return http.Response.text(200, style.clone()).with_content_type("text/css") }
-    if req.route_id == 3 { return http.Response.text(200, script.clone()).with_content_type("text/javascript") }
+    if req.route_id == 1 { return http.Response.text(200, assets.page.clone()).with_content_type("text/html; charset=utf-8") }
+    if req.route_id == 2 { return http.Response.text(200, assets.style.clone()).with_content_type("text/css") }
+    if req.route_id == 3 { return http.Response.text(200, assets.script.clone()).with_content_type("text/javascript") }
     if !std.crypto.ct_eq(req.bearer() ?? "", key) { return http.Response.empty(401) }
     if req.route_id == 4 { return http.Response.json(200, snapshot()?) }
     if req.route_id == 6 { return http.Response.text(200, render(snapshot()?)).with_content_type("text/html; charset=utf-8") }
@@ -19,7 +25,7 @@ priv fn dispatch(req: http.Request, key: str, page: str, style: str, script: str
     http.Response.empty(204)
 }
 
-priv layer Console(key: str, page: str, style: str, script: str): http.App needs { sql.Db, std.sys.Clock } {
+priv layer Console(key: str, assets: Assets): http.App needs { sql.Db, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 1)?
         b.add(.Get, "/console.css", 2)?
@@ -30,7 +36,7 @@ priv layer Console(key: str, page: str, style: str, script: str): http.App needs
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        let reply = dispatch(req, key, page, style, script) ?? http.Response.empty(500)
+        let reply = dispatch(req, key, assets) ?? http.Response.empty(500)
         reply.with_header("Cache-Control", "no-store")
             .with_header("X-Content-Type-Options", "nosniff")
             .with_header("Content-Security-Policy", "default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -83,7 +89,7 @@ pub fn main() -> u8 fails { oath.Error, sql.Error, std.sys.IoError, std.Malforme
             let style = std.sys.Fs.read_text("apps/admin/console.css")?
             let script = std.sys.Fs.read_text("apps/admin/console.js")?
             std.sys.Stdio.write_out("Disposable admin demo · $ORIGIN/\n")?
-            provide { Console(key, page, style, script) } {
+            provide { Console(key, Assets { page, style, script }) } {
                 let options = http.ServeOptions { addr: http.LOOPBACK, config: http.Config { max_body: 128 } }
                 http.serve_with(14319, options, |_ms: u64| -> http.TickAction { .Continue })?
             }

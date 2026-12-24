@@ -25,7 +25,7 @@ test "console guards the read model and every mutation" {
         let host = "Host: 127.0.0.1:14319\r\n"
         let auth = "${host}Authorization: Bearer $key\r\n"
         let valid = "${auth}Origin: $ORIGIN\r\n"
-        provide { Console(key, "page", "css", "js") } {
+        provide { Console(key, Assets { page: "page", style: "css", script: "js" }) } {
             assert http.call(.Get, "/", "Host: wrong").status == 403
             assert http.call(.Get, "/snapshot", host).status == 401
             assert http.call(.Get, "/view", host).status == 401
@@ -57,5 +57,17 @@ test "atlas omits empty accounts while the directory retains them" {
         let empty = render(snapshot()?)
         assert !empty.contains("<foreignObject")
         assert empty.contains("No active sessions.")
+    }
+}
+
+test "failed deletion rolls back the operator audit event" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        seed()?
+        let before = snapshot()?
+        sql.exec_script("CREATE TRIGGER deny_delete BEFORE DELETE ON oath_sessions BEGIN SELECT RAISE(ABORT,'blocked'); END;")?
+        assert (try revoke("S-1000")).is_err()
+        let after = snapshot()?
+        assert before.events.len() == after.events.len()
+        assert before.sessions.len() == after.sessions.len()
     }
 }
