@@ -122,3 +122,31 @@ function subject(token: string): string | null {
 Reject failed verification. Enforce business permissions separately. These helpers accept Blood Oath RS256 access tokens only. Existing session middleware continues to check cookies online. For immediate revocation or current custom attributes, use a [live lookup](../../docs/issuer.md#read-the-profile). Offline tokens can remain valid for up to five minutes after sign-out.
 
 Run `mise run verify-access` from the repository root for the shared issuer and offline SDK checks.
+
+## OAuth client
+
+Register a [public client](../../docs/issuer.md#enable-the-issuer) with an exact callback. For a JWT registration, supply the configured API audience. Omit `audience` for opaque access tokens.
+
+```ts
+import { createClient } from "blood-oath";
+
+const client = createClient({
+  issuer: "https://auth.example.org",
+  clientId: "notes",
+  redirectUri: "https://notes.example.org/cb",
+  audience: "https://api.example.org",
+});
+
+const pending = client.authorize();
+// Save pending in the initiating browser's server-side session. Redirect to pending.url.
+// In the callback handler, remove pending from that session and use it once.
+const tokens = await pending.exchange(callbackUrl);
+const profile = await client.profile(tokens.access_token);
+const claims = await client.verify(tokens.access_token); // JWT only
+const next = await client.refresh(tokens.refresh_token);
+await client.revoke(next.refresh_token);
+```
+
+Keep the pending object in memory. It contains a function and cannot be serialized. Construct the callback URL using the registered redirect URI and the original query string. The SDK checks the exact callback, state, issuer and authorization code. A pending request expires in ten minutes. Reject failures and start a new flow after an ambiguous exchange. Serialize refreshes and replace both credentials together.
+
+This client requests OAuth `profile`. It uses fixed Blood Oath endpoints and pins discovery to the configured issuer and its `/oauth/jwks`. JWT verification shares a one-minute key cache per client. An invalid signature or key miss can trigger a bounded reload. Failed validation returns null and key retrieval failures throw. Use `profile` for a live grant check. Offline signatures can remain valid after revocation.
