@@ -97,6 +97,8 @@ priv fn social_callback(req: http.Request, origin: str, policy: Policy) -> http.
         return reply.with_added_header("Set-Cookie", flow_cookie("", 0))
     }
     let reply = match (try social_sign_in(origin, Callback { state, verifier, code }, policy)) {
+        .Ok(.Verification(token)) => http.Response.empty(303).with_header("Location", "/?verify=1")
+            .with_header("Set-Cookie", cookie(token, policy.email.verification_expires_in))
         .Ok(.Challenge(token)) => http.Response.empty(303).with_header("Location", "/?mfa=1")
             .with_header("Set-Cookie", challenge_cookie(token, policy.mfa.challenge_expires_in))
         .Ok(.SignedIn(login)) => http.Response.empty(303).with_header("Location", "/")

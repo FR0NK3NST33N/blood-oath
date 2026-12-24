@@ -3,7 +3,7 @@ namespace oath
 pub const CHALLENGE_SECONDS: i64 = 300
 
 /// The challenge is a short-lived bearer secret, never a session.
-pub enum SignIn { SignedIn(Login), Challenge(str) }
+pub enum SignIn { SignedIn(Login), Challenge(str), Verification(str) }
 
 priv fn factor_for(id: str) -> Option<Factor> needs { sql.Db } fails { sql.Error } {
     sql"SELECT nonce,sealed,last_step FROM oath_mfa WHERE user_id=$id".query_opt<Factor>()?
@@ -13,6 +13,13 @@ priv fn factor_for(id: str) -> Option<Factor> needs { sql.Db } fails { sql.Error
 priv fn first_factor(user: User, token: str, hash: str, policy: Policy) -> SignIn
     needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
     if !policy.valid() { fail .Unavailable }
+    if policy.password.require_email_verification && !email_verified(user)? {
+        let key = digest(token)
+        let expires = now() + policy.email.verification_expires_in
+        let n = sql"INSERT OR REPLACE INTO oath_verifying(digest,user_id,expires_at) SELECT $key,id,$expires FROM oath_users WHERE id=${user.id} AND password_hash=$hash".exec()?
+        if n != 1 { fail .InvalidCredentials }
+        return .Verification(token.clone())
+    }
     if factor_for(user.id)?.is_none() { return .SignedIn(issue(user, token, hash, policy)?) }
     let key = digest(token)
     let expires = now() + policy.mfa.challenge_expires_in

@@ -308,6 +308,13 @@ el('auth').onsubmit=event=>{
     const data={email:el('email').value,password:el('password').value}
     if(signup) data.name=el('name').value
     const result=await api(signup?'sign-up/email':'sign-in/email',data)
+    if(result.verificationRequired) {
+      el('password').value=''
+      if(signup) el('toggle').click()
+      await deliver('send-verification-email',{})
+      el('message').textContent='Confirm your email in the simulated inbox, then sign in.'
+      return
+    }
     if(result.mfaRequired) return challenge()
     const session=await api('get-session')
     if(!session) throw new Error('Session cookie unavailable. Open http://localhost:14317 in Chrome.')

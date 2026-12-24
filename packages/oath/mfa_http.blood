@@ -18,9 +18,14 @@ priv struct SetupResponse { pub secret: str, pub uri: str, pub qr_svg: str }
 @derive(std.Json)
 priv struct FactorCode { pub code: str }
 
-priv fn password_response(req: http.Request, credentials: Credentials, policy: Policy) -> http.Response
-    needs { sql.Db, std.sys.Random, std.sys.Clock } {
-    match (try begin_sign_in(credentials.email, credentials.password, policy)) {
+@derive(Copy, std.Json)
+priv struct VerificationRequired { pub verificationRequired: bool }
+
+priv fn password_response(req: http.Request, move result: Result<SignIn, Error>, policy: Policy) -> http.Response
+    needs { sql.Db } {
+    match move result {
+        .Ok(.Verification(token)) => http.Response.json(202, VerificationRequired { verificationRequired: true })
+            .with_header("Set-Cookie", cookie(token, policy.email.verification_expires_in))
         .Ok(.SignedIn(login)) => login_response(req, .Ok(login), policy)
         .Ok(.Challenge(token)) => http.Response.json(202, ChallengeResponse { mfaRequired: true })
             .with_header("Set-Cookie", challenge_cookie(token, policy.mfa.challenge_expires_in))

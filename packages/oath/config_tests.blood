@@ -78,3 +78,54 @@ test "invalid policies and disabled registration fail before account creation" {
         assert sql"DELETE FROM oath_users".exec()? == 0
     }
 }
+
+test "required verification gives a mail-only credential and confirmation requires a new sign-in" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, TestMailer } {
+        install()?
+        sql.exec_script("CREATE TABLE delivery(token TEXT)")?
+        let policy = Policy { password: PasswordConfig { require_email_verification: true } }
+        let router = http.RouterBuilder.new()
+        assert (try mount(mut router, Config { origin: ORIGIN, policy: Policy { password: policy.password } })) is .Err(_)
+        mount(mut router, Config { origin: ORIGIN, mail: true, policy: Policy { password: policy.password } })?
+        let body = r#"{"name":"Ada","email":"ada@example.org","password":"correct horse"}"#
+        let req = wire_request("POST", "sign-up/email", LIMIT_HEADERS, body)?
+        let reply = handle(req, ORIGIN, RateLimits {}, policy)
+        assert reply.status == 202
+        assert std.text.from_utf8_slice(reply.body.as_bytes())? == r#"{"verificationRequired":true}"#
+        let pair = (reply.header("Set-Cookie") ?? "").split(";")[0].clone()
+        let auth = "${LIMIT_HEADERS}Cookie: $pair\r\n"
+        let token = pair.split("=")[1].clone()
+        assert get_session(token)?.is_none()
+        assert (try list_sessions(token)) is .Err(Error.InvalidSession)
+        assert (try authenticate(wire_request("GET", "get-session", auth, "")?)) is .Err(Error.InvalidSession)
+        let send = wire_request("POST", "send-verification-email", auth, "{}")?
+        assert handle_email(send, ORIGIN, RateLimits {}, policy).status == 204
+        let .Some(message) = sql"DELETE FROM delivery RETURNING token".query_opt<Delivered>()? else { assert false; return }
+        let confirm = std.json.encode(Confirmation { token: message.token.clone() })
+        assert mail_request("POST", "verify-email", LIMIT_HEADERS, confirm).status == 401
+        assert mail_request("POST", "verify-email", auth, confirm).status == 204
+        assert get_session(token)?.is_none()
+        assert mail_request("POST", "verify-email", auth, confirm).status == 401
+        let login = sign_in("ada@example.org", "correct horse", policy)?
+        assert get_session(login.token)?.is_some()
+    }
+}
+
+test "pending email credentials expire, rotate, and respect sign-out and reset" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let policy = Policy { password: PasswordConfig { require_email_verification: true }, email: EmailConfig { verification_expires_in: 60 } }
+        let .Verification(first) = begin_sign_up("Ada", "ada@example.org", "correct horse", policy)? else { assert false; return }
+        let .Verification(next) = begin_sign_in("ada@example.org", "correct horse", policy)? else { assert false; return }
+        assert (try request_verification(first, policy)) is .Err(Error.InvalidSession)
+        sign_out(next)?
+        assert (try request_verification(next, policy)) is .Err(Error.InvalidSession)
+        let .Verification(expiring) = begin_sign_in("ada@example.org", "correct horse", policy)? else { assert false; return }
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        assert (try request_verification(expiring, policy)) is .Err(Error.InvalidSession)
+        let .Verification(last) = begin_sign_in("ada@example.org", "correct horse", policy)? else { assert false; return }
+        let .Some(reset) = request_password_reset("ada@example.org", policy)? else { assert false; return }
+        reset_password(reset.token, "new password", policy)?
+        assert (try request_verification(last, policy)) is .Err(Error.InvalidSession)
+    }
+}

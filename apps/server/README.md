@@ -29,7 +29,7 @@ curl -fsS -b "$jar" "$base/api/auth/get-session"
 rm "$jar"
 ```
 
-The first session lookup returns the user and expiry. The second returns JSON `null` even when sent the old cookie. See the [route reference](../../README.md#http) for session and account management. Mail delivery, email verification and password recovery routes are absent in this server. A new password user therefore cannot meet the verified-email requirement for provider linking here.
+The first session lookup returns the user and expiry. The second returns JSON `null` even when sent the old cookie. See the [route reference](../../README.md#http) for session and account management. Mail delivery, email verification and password recovery routes are absent in this server. Setting `password.requireEmailVerification` to true stops startup with `MailerRequired`. A new password user therefore cannot meet the verified-email requirement for provider linking here.
 
 ## Configuration
 

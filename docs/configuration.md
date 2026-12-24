@@ -51,3 +51,27 @@ Choose the handler for the route and available capabilities. See the [playground
 | `mfa.maxAttempts` | 1–10 failed proofs per account in five minutes, shared across challenges. |
 
 MFA still requires an encryption key. Keep credentials and keys out of JSON. Changing policy leaves previously issued tokens and recovery codes intact.
+
+## Require email verification
+
+Embedded apps can require verification before issuing a new session. Enable mail routes, supply an `oath.Mailer` layer, and use the same policy throughout the application.
+
+```blood
+let config = oath.Config {
+    origin: "https://app.example.org",
+    mail: true,
+    policy: oath.Policy {
+        password: oath.PasswordConfig { require_email_verification: true },
+    },
+}
+```
+
+1. A password registration or valid sign-in for an unverified account returns 202 with `{"verificationRequired":true}`. The HttpOnly cookie holds a temporary verification credential. Session lookup returns `null`. For an unverified social callback, handle the redirect to `/?verify=1`.
+2. POST to `/api/auth/send-verification-email` with this cookie. Send the token privately through the mailer. POST the token to `/api/auth/verify-email` from the same browser.
+3. Ask the user to sign in again. Confirmation consumes the pending credential and creates no session. Enrolled accounts still require MFA.
+
+A new pending credential replaces the previous one. Pending credentials expire after `email.verificationExpiresIn`. Sign-out and password reset invalidate them. Existing sessions keep their original expiry when the policy changes. Revoke existing sessions separately if the change must apply immediately.
+
+For direct Blood calls use `begin_sign_up` and `begin_sign_in`. Handle `.Verification(token)` by passing the private token to `request_verification` and `verify_email`. The login-only `sign_up` helper rejects a verification-required policy before creating an account.
+
+Try the flow with `OATH_DEMO_REQUIRE_VERIFICATION=1 mise run demo`. The standalone server rejects `password.requireEmailVerification: true` with `MailerRequired` because it has no mail transport. The default is false.

@@ -89,6 +89,7 @@ priv fn serve(simulated: bool) needs { sql.Db, std.sys.Clock, std.sys.Random, st
     let page = std.sys.Fs.read_text("apps/playground/index.html")?
     let config = oath.Config { origin: ORIGIN, providers: providers(simulated), mail: simulated }
     if simulated {
+        config.policy.password.require_email_verification = (std.sys.Env.var("OATH_DEMO_REQUIRE_VERIFICATION") ?? "") == "1"
         let .Ok(bytes) = try std.sys.Random.bytes(32) else { fail oath.Error.Unavailable }
         config.mfa = .Some(oath.mfa_key(std.enc.hex_str(bytes))?)
     } else if std.sys.Env.var("OATH_MFA_KEY") is .Some(hex) {

@@ -20,7 +20,7 @@ pub fn is_mail_route(id: u32) -> bool { id >= 1013 && id <= 1017 }
 
 /// Mount at the root of the application's router, before compiling it.
 pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConflict } {
-    if !config.policy.valid() {
+    if !config.policy.valid() || (config.policy.password.require_email_verification && !config.mail) {
         fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/api/auth", reason: "Invalid authentication policy" }
     }
     if !config.rate_limits.valid() {

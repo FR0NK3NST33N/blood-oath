@@ -53,6 +53,12 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
             user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             email TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS oath_verifying (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT UNIQUE NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            expires_at BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_verifying_expiry ON oath_verifying(expires_at);
         CREATE TABLE IF NOT EXISTS oath_mail (
             digest TEXT PRIMARY KEY NOT NULL,
             user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
@@ -166,6 +172,14 @@ priv fn hash_password(password: str, salt: str) -> str fails { Error } {
 pub fn sign_up(name: str, email: str, password: str, policy: Policy = Policy {}) -> Login
     needs { sql.Db, std.sys.Random, std.sys.Clock }
     fails { Error } {
+    // The Login-only API cannot convey a pending verification.
+    if policy.password.require_email_verification { fail .UnverifiedEmail }
+    let .SignedIn(login) = begin_sign_up(name, email, password, policy)? else { fail .UnverifiedEmail }
+    login
+}
+
+pub fn begin_sign_up(name: str, email: str, password: str, policy: Policy = Policy {}) -> SignIn
+    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
     if !policy.valid() || !policy.password.allow_registration { fail .Unavailable }
     let key = email_key(email)?
     let display = name.trim()
@@ -175,12 +189,12 @@ pub fn sign_up(name: str, email: str, password: str, policy: Policy = Policy {})
     let salt = random_hex(16)?
     let hash = hash_password(password, salt)?
     let token = random_hex(32)?
-    sql.tx_write(|mut tx: sql.Tx| -> Login {
+    sql.tx_write(|mut tx: sql.Tx| -> SignIn {
         let n = tx.exec(sql"INSERT INTO oath_users(id,email,name,salt,password_hash) VALUES($id,$key,$display,$salt,$hash) ON CONFLICT(email) DO NOTHING")?
         if n == 0 { fail .EmailTaken }
         let user = User { id: id.clone(), email: key.clone(), name: display.clone() }
         provide { sql.InTx(tx.id()) } {
-            issue(user, token, hash, policy)?
+            first_factor(user, token, hash, policy)?
         }
     }) catch {
         Error.EmailTaken => { fail .EmailTaken }
@@ -217,8 +231,11 @@ priv fn verify(key: str, password: str) -> Credential needs { sql.Db } fails { E
 pub fn sign_in(email: str, password: str, policy: Policy = Policy {}) -> Login
     needs { sql.Db, std.sys.Random, std.sys.Clock }
     fails { Error } {
-    let .SignedIn(login) = begin_sign_in(email, password, policy)? else { fail .MfaRequired }
-    login
+    match begin_sign_in(email, password, policy)? {
+        .SignedIn(login) => login
+        .Verification(_) => { fail .UnverifiedEmail }
+        .Challenge(_) => { fail .MfaRequired }
+    }
 }
 
 pub fn begin_sign_in(email: str, password: str, policy: Policy = Policy {}) -> SignIn
@@ -255,6 +272,7 @@ pub fn change_password(token: str, current: str, replacement: str, policy: Polic
         let n = tx.exec(sql"UPDATE oath_users SET salt=$salt,password_hash=$hash WHERE id=${row.id} AND password_hash=${row.password_hash} AND id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
         if n != 1 { fail .InvalidSession }
         let _ = tx.exec(sql"DELETE FROM oath_challenges WHERE user_id=${row.id}")?
+        let _ = tx.exec(sql"DELETE FROM oath_verifying WHERE user_id=${row.id}")?
         let _ = tx.exec(sql"DELETE FROM oath_mail WHERE user_id=${row.id}")?
         let _ = tx.exec(sql"DELETE FROM oath_sessions WHERE user_id=${row.id}")?
         provide { sql.InTx(tx.id()) } {

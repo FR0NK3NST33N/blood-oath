@@ -12,6 +12,9 @@ priv fn digest(token: str) -> str {
 
 priv fn issue(user: User, token: str, hash: str, policy: Policy) -> Login needs { sql.Db, std.sys.Clock } fails { Error } {
     if !policy.valid() { fail .Unavailable }
+    if policy.password.require_email_verification {
+        let .Ok(true) = try email_verified(user) else { fail .UnverifiedEmail }
+    }
     let created = now()
     let expires_at = created + policy.session.expires_in
     let key = digest(token)
@@ -43,6 +46,7 @@ pub fn get_session(token: str) -> Option<Session> needs { sql.Db, std.sys.Clock 
 pub fn sign_out(token: str) needs { sql.Db } fails { sql.Error } {
     if token.len() != 64 { return }
     let key = digest(token)
+    let _ = sql"DELETE FROM oath_verifying WHERE digest=$key".exec()?
     let _ = sql"DELETE FROM oath_sessions WHERE digest=$key".exec()?
 }
 
@@ -51,6 +55,7 @@ pub fn revoke_sessions(token: str) needs { sql.Db, std.sys.Clock } fails { Error
     let key = digest(token)
     let time = now()
     sql.tx_write(|mut tx: sql.Tx| {
+        let _ = tx.exec(sql"DELETE FROM oath_verifying WHERE user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
         let _ = tx.exec(sql"DELETE FROM oath_challenges WHERE user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
         let n = tx.exec(sql"DELETE FROM oath_sessions WHERE user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
         if n == 0 { fail .InvalidSession }
@@ -62,6 +67,7 @@ pub fn revoke_sessions(token: str) needs { sql.Db, std.sys.Clock } fails { Error
 
 pub fn purge_expired() -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let time = now()
+    let _ = sql"DELETE FROM oath_verifying WHERE expires_at<=$time".exec()?
     let _ = sql"DELETE FROM oath_setup WHERE expires_at<=$time".exec()?
     let _ = sql"DELETE FROM oath_challenges WHERE expires_at<=$time".exec()?
     let _ = sql"DELETE FROM oath_request_limits WHERE expires_at<=$time".exec()?

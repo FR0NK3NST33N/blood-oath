@@ -55,8 +55,9 @@ priv fn email_dispatch(req: http.Request, origin: str, limits: RateLimits, polic
     let media = (req.header("Content-Type") ?? "").split(";")
     if std.text.ascii_lower_str(media[0].trim()) != "application/json" { return http.Response.status_json(415) }
     if path == "/api/auth/send-verification-email" {
-        if limit_session_request(path, session, limits.verification_email, limits) is .Some(reply) { return reply }
-        Mailer.verification(request_verification(session, policy)?)?
+        let owner = verification_owner(session)?
+        if limit_address(path, owner.email, limits.verification_email, limits) is .Some(reply) { return reply }
+        Mailer.verification(issue_email_token(owner, "verify", policy.email.verification_expires_in)?)?
     } else if path == "/api/auth/verify-email" {
         let .Ok(data) = try req.json<Confirmation>() else { return http.Response.status_json(400) }
         verify_email(session, data.token)?

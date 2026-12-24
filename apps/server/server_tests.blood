@@ -85,3 +85,17 @@ test "server accepts legacy JSON and partial camelCase rate limits, rejecting mi
         assert (try validate(settings)) is .Err(ConfigError.InvalidRateLimits)
     }
 }
+
+test "standalone policy rejects missing mail delivery and unsafe values" {
+    provide { std.sys.MemFs } {
+        let settings = load(["serve"])?
+        settings.password.require_email_verification = true
+        assert (try validate(settings)) is .Err(ConfigError.MailerRequired)
+        settings.password.require_email_verification = false
+        settings.mfa.max_attempts = 0
+        assert (try validate(settings)) is .Err(ConfigError.InvalidPolicy)
+        settings.mfa.max_attempts = 5
+        settings.password.min_length = 7
+        assert (try validate(settings)) is .Err(ConfigError.InvalidPolicy)
+    }
+}

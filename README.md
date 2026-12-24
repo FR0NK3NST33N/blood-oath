@@ -95,9 +95,9 @@ See [auth_tests.blood](packages/oath/auth_tests.blood) for complete examples inc
 
 ## Email verification and recovery
 
-The host application supplies a mailer and mounts the routes below. Keep each returned `EmailToken` inside the delivery worker. Send the secret only to its returned `email` address. Never log it or include it in a requester's API response.
+The host application supplies a mailer and mounts the routes below. To gate new sessions on verification, follow the [required verification guide](docs/configuration.md#require-email-verification). Keep each returned `EmailToken` inside the delivery worker. Send the secret only to its returned `email` address. Never log it or include it in a requester's API response.
 
-- Call `request_verification(session_token)` and mail the token. Within one hour, call `verify_email(session_token, token)` with an active session for the same account. Check `email_verified(session.user)` before granting access that requires ownership. Registration still signs the user in immediately.
+- Call `request_verification(session_token)` and mail the token. Within one hour, call `verify_email(session_token, token)` with an active session for the same account. Check `email_verified(session.user)` before granting access that requires ownership. By default, registration signs the user in immediately.
 - New social accounts inherit the provider's verified email. Existing databases gain the new tables on `install()`. Older accounts can verify through the mail flow.
 - Queue `request_password_reset(email)` behind a uniform public response. Unknown addresses and social-only accounts return `.None` to the worker. Mail the token when present. Call `reset_password(token, replacement)` within 15 minutes. Success revokes every session and requires a fresh sign-in.
 - Only the latest token for each purpose works. The database stores digests. Password changes and resets cancel both types of pending token.
@@ -110,8 +110,8 @@ Pass the incoming `http.Request` to `oath.handle(req, "https://app.example.org")
 
 | Method and path under `/api/auth` | JSON fields | Success |
 | --- | --- | --- |
-| POST `/sign-up/email` | `name`, `email`, `password` | 200, session and cookie |
-| POST `/sign-in/email` | `email`, `password` | 200, session and cookie, or 202 for MFA |
+| POST `/sign-up/email` | `name`, `email`, `password` | 200, session and cookie, or 202 for required email verification |
+| POST `/sign-in/email` | `email`, `password` | 200, session and cookie, or 202 for MFA or email verification |
 | GET `/get-session` | — | 200, session or `null` |
 | GET `/list-sessions` | — | 200, array of active sessions |
 | POST `/revoke-session` | `id` from the list | 204, keeps the current cookie |
@@ -146,7 +146,7 @@ For enrolled users, a valid password returns 202 with `{"mfaRequired":true}`. OA
 
 The demo displays the QR code first, with an app link and a manual setup key for people who can’t scan. Blood callers can generate the same SVG with `setup.qr_svg()` on the enrollment returned by `begin_enrollment`. Render the SVG locally as an image, as in [the demo](apps/playground/index.html). All three representations contain the same secret. Keep them out of logs, caches and external QR services, and clear them after confirmation. The server still needs `OATH_MFA_KEY` to protect stored secrets.
 
-For direct use, `begin_sign_in` and `social_sign_in` return either `.SignedIn(login)` or `.Challenge(token)`. Keep the challenge private and call `complete_mfa(key, token, code)`. The older `sign_in` and `complete_social` functions fail with `MfaRequired` for enrolled users. Enrollment uses `begin_enrollment`, `confirm_enrollment` and `mfa_enabled`. See [MFA tests](packages/oath/mfa_tests.blood).
+For direct use, `begin_sign_in` and `social_sign_in` return `.SignedIn(login)`, `.Challenge(token)` or, with required email verification, `.Verification(token)`. Keep the challenge private and call `complete_mfa(key, token, code)`. The older `sign_in` and `complete_social` functions fail with `MfaRequired` for enrolled users. Enrollment uses `begin_enrollment`, `confirm_enrollment` and `mfa_enabled`. See [MFA tests](packages/oath/mfa_tests.blood).
 
 Authenticator codes follow [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) with HMAC-SHA-1, six digits and 30-second steps. The verifier allows one adjacent step in either direction and rejects previously accepted or older steps. The database stores ChaCha20-Poly1305 encrypted seeds bound to the user ID, digests of random 128-bit recovery codes and digests of challenge tokens. Never log provisioning responses, recovery codes or cookies. The application still needs abuse controls and a protected deployment.
 
@@ -156,13 +156,13 @@ Route the following paths to `oath.handle_email(req, origin)` with a layer imple
 
 | Method and path under `/api/auth` | JSON body | Success |
 | --- | --- | --- |
-| POST `/send-verification-email` | `{}` | 204, requires a session |
-| POST `/verify-email` | `token` | 204, requires the matching session |
+| POST `/send-verification-email` | `{}` | 204, requires a session or pending verification credential |
+| POST `/verify-email` | `token` | 204, requires a matching session or pending verification credential |
 | GET `/email-status` | — | 200, `{"verified":true}` or `{"verified":false}` for the current session |
 | POST `/request-password-reset` | `email` | 204 after queuing, regardless of account existence |
 | POST `/reset-password` | `token`, `newPassword` | 204, sign in again |
 
-Implement `verification(message: oath.EmailToken)` to send the verification message. Implement `queue_reset(email: str)` to enqueue each accepted address before looking up the account. Malformed addresses receive 204 without queuing. Have the worker call `oath.request_password_reset(email)` as described above. Report delivery or queue failures with `oath.Error.Unavailable`. Missing sessions return 401. Invalid, expired or consumed tokens return 400.
+Implement `verification(message: oath.EmailToken)` to send the verification message. Implement `queue_reset(email: str)` to enqueue each accepted address before looking up the account. Malformed addresses receive 204 without queuing. Have the worker call `oath.request_password_reset(email, config.policy)` as described above. Report delivery or queue failures with `oath.Error.Unavailable`. Missing sessions return 401. Invalid, expired or consumed tokens return 400.
 
 The [simulation layer](apps/playground/inbox.blood) runs the worker inline and stores readable mail in temporary SQLite. The demo's separate `POST /demo/inbox` requires the configured origin and a random `X-Demo-Inbox` key held in session storage. Only the example uses this key. Live mode omits these routes until you supply a mailer. See [HTTP tests](packages/oath/email_http_tests.blood) for a second implementation.
 

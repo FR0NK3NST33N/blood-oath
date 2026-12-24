@@ -11,6 +11,7 @@ pub struct SessionConfig {
 pub struct PasswordConfig {
     pub min_length: u64 = 8,
     pub allow_registration: bool = true,
+    pub require_email_verification: bool = false,
 }
 
 @derive(Copy, std.Json)

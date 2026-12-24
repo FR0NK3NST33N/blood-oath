@@ -70,8 +70,11 @@ pub struct Callback {
 
 pub fn complete_social(origin: str, input: Callback, policy: Policy = Policy {}) -> Login
     needs { sql.Db, std.sys.Clock, std.sys.Random, Provider } fails { Error } {
-    let .SignedIn(login) = social_sign_in(origin, input, policy)? else { fail .MfaRequired }
-    login
+    match social_sign_in(origin, input, policy)? {
+        .SignedIn(login) => login
+        .Verification(_) => { fail .UnverifiedEmail }
+        .Challenge(_) => { fail .MfaRequired }
+    }
 }
 
 pub fn social_sign_in(origin: str, input: Callback, policy: Policy = Policy {}) -> SignIn

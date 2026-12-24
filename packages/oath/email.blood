@@ -31,12 +31,25 @@ priv fn issue_email_token(to: Recipient, purpose: str, ttl: i64) -> EmailToken
     EmailToken { email: to.email.clone(), token, expires_at: expiry }
 }
 
+// A pending credential can only request or confirm mail. It never authenticates
+// an application request, including after a different browser verifies the user.
+priv fn verification_owner(token: str) -> Recipient needs { sql.Db, std.sys.Clock } fails { Error } {
+    let .Ok(found) = try get_session(token) else { fail .Unavailable }
+    if found is .Some(session) {
+        return Recipient { id: session.user.id.clone(), email: session.user.email.clone() }
+    }
+    if token.len() != 64 { fail .InvalidSession }
+    let key = digest(token)
+    let time = now()
+    let .Ok(row) = try sql"SELECT u.id,u.email FROM oath_verifying v JOIN oath_users u ON v.user_id=u.id WHERE v.digest=$key AND v.expires_at>$time".query_opt<Recipient>() else { fail .Unavailable }
+    let .Some(owner) = row else { fail .InvalidSession }
+    owner
+}
+
 pub fn request_verification(session_token: str, policy: Policy = Policy {}) -> EmailToken
     needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
     if !policy.valid() { fail .Unavailable }
-    let .Ok(found) = try get_session(session_token) else { fail .Unavailable }
-    let .Some(session) = found else { fail .InvalidSession }
-    issue_email_token(Recipient { id: session.user.id.clone(), email: session.user.email.clone() }, "verify", policy.email.verification_expires_in)?
+    issue_email_token(verification_owner(session_token)?, "verify", policy.email.verification_expires_in)?
 }
 
 priv fn claim_email(token: str, purpose: str, owner: str)
@@ -53,8 +66,9 @@ pub fn verify_email(session_token: str, token: str)
     needs { sql.Db, std.sys.Clock } fails { Error } {
     sql.tx_write(|mut tx: sql.Tx| {
         provide { sql.InTx(tx.id()) } {
-            let .Some(session) = get_session(session_token)? else { fail .InvalidSession }
-            let row = claim_email(token, "verify", session.user.id)?
+            let owner = verification_owner(session_token)?
+            let row = claim_email(token, "verify", owner.id)?
+            let _ = sql"DELETE FROM oath_verifying WHERE user_id=${row.id}".exec()?
             record_verified_email(row.id, row.email)?
         }
     }) catch {
@@ -91,6 +105,7 @@ pub fn reset_password(token: str, replacement: str, policy: Policy = Policy {})
             let row = claim_email(token, "reset", expected.id)?
             let n = sql"UPDATE oath_users SET salt=$salt,password_hash=$hash WHERE id=${row.id} AND password_hash<>''".exec()?
             if n != 1 { fail .InvalidToken }
+            let _ = sql"DELETE FROM oath_verifying WHERE user_id=${row.id}".exec()?
             let _ = sql"DELETE FROM oath_challenges WHERE user_id=${row.id}".exec()?
             let _ = sql"DELETE FROM oath_sessions WHERE user_id=${row.id}".exec()?
             let _ = sql"DELETE FROM oath_mail WHERE user_id=${row.id}".exec()?
