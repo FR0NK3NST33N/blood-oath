@@ -128,6 +128,8 @@ All four SDKs handle [OAuth authorization, PKCE, token rotation and revocation](
 
 Already using OpenAuth? [Keep the published SDK](docs/openauth.md#keep-the-openauth-client) with the opt-in compatibility adapter for S256 code flows.
 
+For remote MCP tools, [run the Blood server and official SDK check](examples/mcp/README.md) or [compare authorization requirements and coverage](docs/mcp.md).
+
 Run `mise run oauth-demo` for a disposable [OAuth example](examples/oauth-client/README.md) or see the [OpenAuth migration guide](docs/openauth.md#migrate-one-application). For APIs, use [JWT bearer middleware](docs/issuer.md#protect-a-bearer-route).
 
 Follow the [protected endpoint walkthrough](contracts/v1/README.md#try-a-protected-endpoint) to check access before and after sign-out. For another language, implement the [v1 session contract](contracts/v1/README.md) using its [JSON Schema](contracts/v1/session.schema.json).

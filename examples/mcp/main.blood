@@ -16,11 +16,38 @@ priv fn json(body: str) -> http.Response {
     http.Response.text(200, body.clone()).with_content_type("application/json")
 }
 
-priv fn discovery(id: u32) -> http.Response {
+@derive(std.Json)
+priv struct ResourceMetadata {
+    pub resource: str,
+    pub authorization_servers: Vec<str>,
+    pub scopes_supported: Vec<str> = ["mcp:list"],
+    pub bearer_methods_supported: Vec<str> = ["header"],
+}
+
+@derive(std.Json)
+priv struct IssuerMetadata {
+    pub issuer: str,
+    pub authorization_endpoint: str,
+    pub token_endpoint: str,
+    pub revocation_endpoint: str,
+    pub response_types_supported: Vec<str> = ["code"],
+    pub grant_types_supported: Vec<str> = ["authorization_code", "refresh_token"],
+    pub token_endpoint_auth_methods_supported: Vec<str> = ["none"],
+    pub code_challenge_methods_supported: Vec<str> = ["S256"],
+    pub authorization_response_iss_parameter_supported: bool = true,
+    pub scopes_supported: Vec<str>,
+}
+
+priv fn discovery(id: u32, settings: oath.Config) -> http.Response {
+    let origin = settings.origin
     if id == 1 {
-        return json(r#"{"resource":"http://localhost:14321/mcp","authorization_servers":["http://localhost:14321"],"scopes_supported":["mcp:list","mcp:account"],"bearer_methods_supported":["header"]}"#)
+        return http.Response.json(200, ResourceMetadata { resource: RESOURCE, authorization_servers: [origin.clone()] })
     }
-    json(r#"{"issuer":"http://localhost:14321","authorization_endpoint":"http://localhost:14321/oauth/authorize","token_endpoint":"http://localhost:14321/oauth/token","revocation_endpoint":"http://localhost:14321/oauth/revoke","response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"token_endpoint_auth_methods_supported":["none"],"code_challenge_methods_supported":["S256"],"authorization_response_iss_parameter_supported":true,"scopes_supported":["mcp:list","mcp:account"]}"#)
+    http.Response.json(200, IssuerMetadata {
+        issuer: origin.clone(), authorization_endpoint: "$origin/oauth/authorize",
+        token_endpoint: "$origin/oauth/token", revocation_endpoint: "$origin/oauth/revoke",
+        scopes_supported: settings.oauth_clients[0].resource_scopes.clone(),
+    })
 }
 
 priv fn challenge(status: u16, scope: str, error: str) -> http.Response {
@@ -84,7 +111,7 @@ priv layer Tools(settings: oath.Config): http.App needs { sql.Db, std.sys.Clock,
     fn handle(mut req: http.Request) -> http.Response {
         if (req.header("Host") ?? "") != "localhost:14321" { return http.Response.status_json(403) }
         if http.unmatched_response(req) is .Some(reply) { return reply }
-        if req.route_id <= 2 { return discovery(req.route_id) }
+        if req.route_id <= 2 { return discovery(req.route_id, settings) }
         if req.route_id <= 4 { return tools(req, settings).with_header("Cache-Control", "no-store") }
         if oath.is_issuer_route(req.route_id) { return oath.handle_issuer(req, settings) }
         if oath.is_hosted_route(req.route_id) { return oath.handle_hosted(req, settings) }

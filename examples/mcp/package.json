@@ -1,0 +1,6 @@
+{
+  "name": "oath-mcp-verification",
+  "private": true,
+  "scripts": { "test": "node verify.mjs" },
+  "devDependencies": { "@modelcontextprotocol/sdk": "1.32.3" }
+}
