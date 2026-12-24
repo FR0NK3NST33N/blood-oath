@@ -1,0 +1,43 @@
+namespace oathadmin
+
+test "one revocation removes one device and writes one event" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        seed()?
+        let before = snapshot()?
+        assert before.sessions.len() == 39
+        assert before.accounts[0].active == 8
+        assert revoke("S-1000")?
+        assert !revoke("S-1000")?
+        assert !revoke("unknown")?
+        let after = snapshot()?
+        assert after.sessions.len() == 38
+        assert after.accounts[0].active == 7
+        assert after.events.len() == before.events.len() + 1
+        assert after.events[0].action == "admin.session.revoked"
+        assert after.events[0].user_id == "acct_100"
+    }
+}
+
+test "console guards the read model and every mutation" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        seed()?
+        let key = random_id()?
+        let host = "Host: 127.0.0.1:14319\r\n"
+        let auth = "${host}Authorization: Bearer $key\r\n"
+        let valid = "${auth}Origin: $ORIGIN\r\n"
+        provide { Console(key, "page", "css", "js") } {
+            assert http.call(.Get, "/", "Host: wrong").status == 403
+            assert http.call(.Get, "/snapshot", host).status == 401
+            assert http.call(.Post, "/revoke", host, "S-1000").status == 401
+            assert http.call(.Post, "/revoke", auth, "S-1000").status == 403
+            assert http.call(.Post, "/revoke", "${auth}Origin: https://example.test", "S-1000").status == 403
+            let response = http.call(.Get, "/snapshot", auth)
+            assert response.status == 200
+            assert (response.header("Cache-Control") ?? "") == "no-store"
+            let body = std.text.from_utf8_slice(response.body.as_bytes())?
+            assert !body.contains(key) && !body.contains("digest") && !body.contains("password")
+            assert http.call(.Post, "/revoke", valid, "S-1000").status == 204
+            assert http.call(.Post, "/revoke", valid, "S-1000").status == 404
+        }
+    }
+}

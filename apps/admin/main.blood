@@ -1,0 +1,90 @@
+namespace oathadmin
+
+priv const ORIGIN: str = "http://127.0.0.1:14319"
+
+priv fn dispatch(req: http.Request, key: str, page: str, style: str, script: str) -> http.Response
+    needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if (req.header("Host") ?? "") != "127.0.0.1:14319" { return http.Response.empty(403) }
+    if http.unmatched_response(req) is .Some(reply) { return reply }
+    if req.route_id == 1 { return http.Response.text(200, page.clone()).with_content_type("text/html; charset=utf-8") }
+    if req.route_id == 2 { return http.Response.text(200, style.clone()).with_content_type("text/css") }
+    if req.route_id == 3 { return http.Response.text(200, script.clone()).with_content_type("text/javascript") }
+    if !std.crypto.ct_eq(req.bearer() ?? "", key) { return http.Response.empty(401) }
+    if req.route_id == 4 { return http.Response.json(200, snapshot()?) }
+    if (req.header("Origin") ?? "") != ORIGIN { return http.Response.empty(403) }
+    let id = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    if !revoke(id)? { return http.Response.empty(404) }
+    http.Response.empty(204)
+}
+
+priv layer Console(key: str, page: str, style: str, script: str): http.App needs { sql.Db, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 1)?
+        b.add(.Get, "/console.css", 2)?
+        b.add(.Get, "/console.js", 3)?
+        b.add(.Get, "/snapshot", 4)?
+        b.add(.Post, "/revoke", 5)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let reply = dispatch(req, key, page, style, script) ?? http.Response.empty(500)
+        reply.with_header("Cache-Control", "no-store")
+            .with_header("X-Content-Type-Options", "nosniff")
+            .with_header("Content-Security-Policy", "default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    }
+}
+
+priv fn inspect(key: str, id: str) -> u8 needs { http.Client, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Ok(request) = try http.ClientRequest.get("$ORIGIN/snapshot").with_bearer(key) else { return 1 }
+    let .Ok(reply) = try http.Client.execute(request) else { return 1 }
+    if reply.status != 200 { return 1 }
+    let .Ok(data) = try std.json.decode<Snapshot>(reply.text() ?? "") else { return 1 }
+    for account in data.accounts {
+        if account.id == id {
+            let mfa = if account.mfa == 1 { "on" } else { "off" }
+            std.sys.Stdio.write_out("${account.name}  ${account.email}  MFA $mfa  ${account.active} active\n")?
+            for session in data.sessions {
+                if session.user_id == id {
+                    std.sys.Stdio.write_out("${session.id}  ${session.device}  expires ${session.expires_at} UTC (Unix)\n")?
+                }
+            }
+            return 0
+        }
+    }
+    std.sys.Stdio.eprintln("Unknown demo account.")
+    2
+}
+
+pub fn main() -> u8 fails { oath.Error, sql.Error, std.sys.IoError, std.Malformed, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let key = std.sys.Env.var("OATH_ADMIN_KEY") ?? ""
+        if key.len() != 64 || !std.enc.is_lower_hex(key) {
+            std.sys.Stdio.eprintln("Set OATH_ADMIN_KEY to 32 random bytes encoded as lowercase hex.")
+            return 2
+        }
+        if args.len() == 2 && args[0] == "inspect" {
+            provide { http.DnsLookup, http.ClientFetch(.{ allow_http: true, allow_private_ips: true }) } {
+                let status = inspect(key, args[1])?
+                if status == 1 { std.sys.Stdio.eprintln("Check the demo server and OATH_ADMIN_KEY.") }
+                return status
+            }
+        }
+        if args.len() != 1 || args[0] != "demo" {
+            std.sys.Stdio.eprintln("Use demo or inspect <account-id>.")
+            return 2
+        }
+        provide { sql.sqlite.Memory } {
+            seed()?
+            let page = std.sys.Fs.read_text("apps/admin/index.html")?
+            let style = std.sys.Fs.read_text("apps/admin/console.css")?
+            let script = std.sys.Fs.read_text("apps/admin/console.js")?
+            std.sys.Stdio.write_out("Disposable admin demo · $ORIGIN/\n")?
+            provide { Console(key, page, style, script) } {
+                let options = http.ServeOptions { addr: http.LOOPBACK, config: http.Config { max_body: 128 } }
+                http.serve_with(14319, options, |_ms: u64| -> http.TickAction { .Continue })?
+            }
+        }
+        0
+    }
+}
