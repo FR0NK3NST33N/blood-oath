@@ -1,0 +1,87 @@
+namespace oath
+
+priv fn pass_request(method: str, path: str, cookie_header: str, body: str) -> http.Response
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { std.Malformed } {
+    let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\n$cookie_header"
+    handle(wire_request(method, "passkeys/$path", headers, body)?, ORIGIN, RateLimits {}, Policy { passkeys: true })
+}
+
+test "passkey routes are opt-in and reject other origins" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let builder = http.RouterBuilder.new()
+        mount(mut builder, Config { origin: ORIGIN, policy: Policy { passkeys: true } })?
+        assert builder.compile()?.len() == 16
+        let req = wire_request("POST", "passkeys/sign-in/options", "Origin: https://other.example.org\r\nContent-Type: application/json\r\n", "{}")?
+        assert handle(req, ORIGIN).status == 404
+        assert handle(req, ORIGIN, RateLimits {}, Policy { passkeys: true }).status == 403
+        assert pass_request("GET", "list", "", "")?.status == 401
+        assert pass_request("GET", "register/options", "", "")?.status == 405
+        assert pass_request("POST", "register/options", "", "{}")?.status == 401
+    }
+}
+
+test "passkey management requires a verified fresh session and rechecks ownership" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let login = sign_up("Ada", "ada@example.org", "sample password")?
+        let headers = "Cookie: __Host-oath=${login.token}\r\n"
+        assert pass_request("POST", "register/options", headers, "{}")?.status == 403
+        let message = request_verification(login.token)?
+        verify_email(login.token, message.token)?
+        let start = pass_request("POST", "register/options", headers, "{}")?
+        assert start.status == 200
+        let id = login.session.user.id.clone()
+        let _ = sql"INSERT INTO oath_passkeys(id,user_id,rp,point,backup,sign_count,label,created_at,last_used) VALUES('key',$id,'app.example.org','point',0,0,'Device',1,0)".exec()?
+        let other = verified_login("grace@example.org")?
+        assert (try remove_passkey(other.token, "app.example.org", "key")) is .Err(Error.NotLinked)
+        assert (try remove_passkey(login.token, "other.example.org", "key")) is .Err(Error.NotLinked)
+        std.sys.Clock.Test.advance(std.time.seconds(300))
+        assert pass_request("POST", "register/options", headers, "{}")?.status == 401
+        assert (try remove_passkey(login.token, "app.example.org", "key")) is .Err(Error.InvalidSession)
+        assert user_keys(id, "app.example.org")?.len() == 1
+        let recovered = sign_in("ada@example.org", "sample password")?
+        remove_passkey(recovered.token, "app.example.org", "key")?
+        assert get_session(login.token)?.is_none()
+        assert get_session(other.token)?.is_some()
+        assert user_keys(id, "app.example.org")?.is_empty()
+    }
+}
+
+test "passkey challenges expire, remain scoped to their ceremony and are single-use on malformed proof" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let login = verified_login("ada@example.org")?
+        let start = pass_request("POST", "sign-in/options", "", "{}")?
+        let set = start.header("Set-Cookie") ?? ""
+        assert set.contains("HttpOnly; Secure; SameSite=Strict")
+        assert (start.header("Cache-Control") ?? "") == "no-store"
+        let flow = set.split(";")[0].clone()
+        let headers = "Cookie: $flow\r\n"
+        let combined = "Cookie: $flow; __Host-oath=${login.token}\r\n"
+        assert pass_request("POST", "register/verify", combined, "{}")?.status == 401
+        assert pass_request("POST", "sign-in/verify", headers, "{}")?.status == 400
+        assert pass_request("POST", "sign-in/verify", headers, "{}")?.status == 401
+        let fresh = pass_request("POST", "sign-in/options", "", "{}")?
+        let next = (fresh.header("Set-Cookie") ?? "").split(";")[0].clone()
+        std.sys.Clock.Test.advance(std.time.seconds(180))
+        assert pass_request("POST", "sign-in/verify", "Cookie: $next\r\n", "{}")?.status == 401
+        let _ = purge_expired()?
+    }
+}
+
+test "WebAuthn rejects truncated CBOR, embedded callers and wrong ceremony types" {
+    for text in ["", "wrong", "\u{a3}", "zzzzzz"] {
+        assert (try read_attestation(std.bytes.of_str(text), "app.example.org", "id")) is .Err(Error.InvalidCode)
+    }
+    let truncated = [163u8, 104, 97, 117, 116, 104, 68, 97, 116, 97, 89, 255, 255]
+    for n in 0u64..14u64 {
+        assert (try read_attestation(truncated[0..n], "app.example.org", "id")) is .Err(Error.InvalidCode)
+    }
+    for raw in [r#"{"type":"webauthn.get","origin":"https://app.example.org","challenge":"c","crossOrigin":true}"#,
+                r#"{"type":"webauthn.create","origin":"https://app.example.org","challenge":"c"}"#,
+                r#"{"type":"webauthn.get","origin":"https://app.example.org","challenge":"different"}"#] {
+        let value = std.enc.base64_str(std.bytes.of_str(raw), .UrlNoPad)
+        assert (try check_client(value, false, "c", ORIGIN)) is .Err(Error.InvalidCode)
+    }
+}

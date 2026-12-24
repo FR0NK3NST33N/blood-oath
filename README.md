@@ -52,7 +52,7 @@ Run `mise run serve` and `mise run notes` in separate terminals. Follow the [Typ
 
 Run `mise run projects` for a [protected projects API and curl walkthrough](examples/blood-api/README.md). The [application](examples/blood-api/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](apps/playground/main.blood) adds OAuth and optional mail delivery.
 
-In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1023 for Oath.
+In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1029 for Oath.
 
 ```blood
 fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -143,6 +143,10 @@ The `__Host-oath` cookie uses Secure, HttpOnly, SameSite=Lax and Path=/. Respons
 Both session management endpoints return 401 for an invalid caller. Individual revocation returns 400 for a malformed ID and 404 when no other active session matches. Use `/sign-out` to end the current session.
 
 Run `install()` on existing databases to add the optional device labels. HTTP sign-ins derive a display hint from the User-Agent without storing the raw header or IP address. The label can be inaccurate or spoofed. Direct API logins and older sessions display “Unknown device”. Revocation applies to one sign-in, even if another session uses the same device. See [session tests](packages/oath/sessions_tests.blood).
+
+### Passkeys
+
+Enable [WebAuthn passkeys](docs/passkeys.md) with `"passkeys": true` on the server or `oath.Policy { passkeys: true }` in Blood. In the playground, sign in with a verified account, open **Passkeys** and add a device. Sign out and choose **Sign in with a passkey**. Accounts with TOTP still require a second step.
 
 ### Two-step sign-in
 

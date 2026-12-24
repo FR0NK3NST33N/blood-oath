@@ -34,6 +34,7 @@ pub struct MfaConfig {
 @derive(std.Json)
 @std.Json(rename_all: "camelCase", deny_unknown_fields: true)
 pub struct Policy {
+    pub passkeys: bool = false,
     pub app_name: str = "Blood Oath",
     pub session: SessionConfig = SessionConfig {},
     pub password: PasswordConfig = PasswordConfig {},

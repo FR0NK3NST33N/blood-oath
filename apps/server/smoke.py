@@ -18,6 +18,8 @@ from queue import Queue
 from threading import Barrier, Thread
 from urllib.parse import parse_qs, urlsplit
 
+from passkey_smoke import check_passkeys
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -118,7 +120,7 @@ def check_mail(directory, port, config, env):
         assert len(value) == 64
         return value
 
-    config.update(mail=True, password={"requireEmailVerification": True})
+    config.update(mail=True, passkeys=True, password={"requireEmailVerification": True})
     Path(directory, "test.json").write_text(json.dumps(config))
     with HTTPServer(("127.0.0.1", 0), Receiver) as relay:
         thread = Thread(target=relay.serve_forever, daemon=True)
@@ -147,7 +149,8 @@ def check_mail(directory, port, config, env):
                 request(port, "/api/auth/reset-password", 400, data=reset)
                 request(port, "/api/auth/sign-in/email", 401, data=dict(credentials, password=rejected["newPassword"]))
                 assert json.loads(request(port, "/api/auth/get-session", 200, cookie)[1]) is None
-                request(port, "/api/auth/sign-in/email", 200, data=dict(credentials, password=reset["newPassword"]))
+                owner, _ = request(port, "/api/auth/sign-in/email", 200, data=dict(credentials, password=reset["newPassword"]))
+                check_passkeys(request, port, owner, totp)
                 assert messages.empty()
         finally:
             relay.shutdown()

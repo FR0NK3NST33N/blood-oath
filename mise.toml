@@ -20,7 +20,7 @@ description = "Exercise competing SQLite transactions and synchronized HTTP requ
 depends = ["build-server"]
 run = [
   "blood test --engine native --release packages/oath/concurrency_tests.blood",
-  "python3 apps/server/smoke.py",
+  "python3 -B apps/server/smoke.py",
 ]
 
 [tasks.model]
@@ -52,7 +52,7 @@ run = "mkdir -p bin && blood build oathserver.main --release -o bin/oath"
 [tasks.smoke-server]
 description = "Test the native CLI across restarts with temporary SQLite"
 depends = ["build-server"]
-run = "python3 apps/server/smoke.py"
+run = "python3 -B apps/server/smoke.py"
 
 [tasks.verify-postgres]
 description = "Run authentication checks against disposable PostgreSQL 16 (Docker)"

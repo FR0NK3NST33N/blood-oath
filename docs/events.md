@@ -9,6 +9,7 @@ The embedded library and standalone server record authentication actions in the 
 | `session.created`, `session.signed_out`, `session.revoked`, `sessions.revoked` | Session issuance, sign-out, individual or all-session revocation |
 | `password.changed`, `password.reset` | Credential replacement, including the associated session invalidations |
 | `account.linked`, `account.unlinked` | Explicit social account changes |
+| `passkey.registered`, `passkey.accepted`, `passkey.removed` | Credential enrollment, first-factor acceptance and removal. MFA can still be required. |
 | `mfa.enrolled`, `mfa.challenged`, `mfa.rejected`, `mfa.verified`, `mfa.recovery_used` | Enrollment or replacement, challenge issuance, invalid proof for an active challenge, successful proof and recovery-code use |
 
 Events for state changes commit in the same transaction as the change. A failed audit insert aborts that transaction. The stream excludes malformed requests, rate-limit responses, expired challenges and routine cleanup. A session created during registration or a password change also emits `session.created`.

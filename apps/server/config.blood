@@ -12,6 +12,7 @@ priv struct Settings {
     pub github: bool,
     pub discord: bool = false,
     pub apple: bool = false,
+    pub passkeys: bool = false,
     pub oidc_issuer: str = "",
     pub microsoft: bool = false,
     pub mail: bool = false,
@@ -57,7 +58,7 @@ priv fn load(args: Vec<str>) -> Settings needs { std.sys.Fs } fails { ConfigErro
 }
 
 priv fn auth_policy(settings: Settings) -> oath.Policy {
-    oath.Policy { app_name: settings.app_name.clone(), session: settings.session, password: settings.password,
+    oath.Policy { passkeys: settings.passkeys, app_name: settings.app_name.clone(), session: settings.session, password: settings.password,
         email: settings.email, mfa: oath.MfaConfig { issuer: settings.mfa.issuer.clone(),
             challenge_expires_in: settings.mfa.challenge_expires_in, recovery_code_count: settings.mfa.recovery_code_count,
             max_attempts: settings.mfa.max_attempts } }

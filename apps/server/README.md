@@ -43,6 +43,7 @@ Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitl
 | `databaseDriver` | Defaults to `sqlite`. For `postgres`, supply `OATH_DATABASE_URL` and omit `database`. See [the PostgreSQL example](oath.postgres.example.json). |
 | `database` | Persistent SQLite file relative to the working directory or an absolute path. The parent directory must exist and allow the service to write the database and its sidecars. |
 | `google` | Set true to read `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from the server environment. |
+| `passkeys` | Defaults to false. Enable [passkey enrollment and sign-in](../../docs/passkeys.md) for verified accounts. |
 | `apple` | Defaults to false. Set `APPLE_CLIENT_ID` and `APPLE_CLIENT_SECRET` and register an HTTPS domain for [Sign in with Apple](../../docs/apple.md). |
 | `oidcIssuer` | Optional HTTPS issuer. Set `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` for [OpenID Connect](../../docs/oidc.md). |
 | `microsoft` | Defaults to false. Enable with `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`. Requires [explicit linking](../../README.md#microsoft) before sign-in. |

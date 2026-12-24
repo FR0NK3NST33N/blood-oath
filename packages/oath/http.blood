@@ -83,6 +83,9 @@ priv fn dispatch(req: http.Request, origin: str, limits: RateLimits, policy: Pol
     if !policy.valid() || !limits.valid() { return http.Response.status_json(503) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), COOKIE) ?? ""
+    if path.starts_with("/api/auth/passkeys/") && policy.passkeys {
+        return passkey_request(req, origin, path, token, limits, policy)?
+    }
     if path == "/api/auth/list-accounts" || path == "/api/auth/unlink-account" {
         let enabled = EnabledProviders {}
         return account_request(req, origin, path, .Some(enabled))

@@ -1,0 +1,111 @@
+namespace oath
+
+@derive(sql.Row, std.Json)
+pub struct Passkey {
+    pub id: str,
+    pub label: str,
+    pub created_at: i64,
+    pub last_used: i64,
+}
+
+@derive(sql.Row)
+priv struct StoredKey {
+    pub user_id: str,
+    pub point: str,
+    pub backup: i64,
+}
+
+@derive(std.Json)
+priv struct PasskeyRegistration {
+    pub id: str,
+    pub label: str,
+    pub clientDataJSON: str,
+    pub attestationObject: str,
+}
+
+@derive(std.Json)
+priv struct PasskeyAssertion {
+    pub id: str,
+    pub userHandle: str,
+    pub clientDataJSON: str,
+    pub authenticatorData: str,
+    pub signature: str,
+}
+
+priv fn passkey_owner(token: str) -> User needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
+    let user = active_user(token)?
+    let key = digest(token)
+    let .Some(start) = sql"SELECT created_at FROM oath_session_times WHERE digest=$key".query_opt<Started>()? else { fail .InvalidSession }
+    if start.created_at + CHALLENGE_SECONDS <= now() { fail .InvalidSession }
+    if !email_verified(user)? { fail .UnverifiedEmail }
+    user
+}
+
+priv fn user_keys(id: str, rp: str) -> Vec<Passkey> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id,label,created_at,last_used FROM oath_passkeys WHERE user_id=$id AND rp=$rp ORDER BY created_at,id".query_as<Passkey>()?
+}
+
+priv fn save_passkey(token: str, rp: str, input: PasskeyRegistration, key: NewKey)
+    needs { sql.Db, std.sys.Clock } fails { Error } {
+    let label = input.label.trim()
+    if !valid_label(label) { fail .InvalidName }
+    sql.tx_write(|mut tx: sql.Tx| {
+        lock_auth(mut tx)?
+        provide { sql.InTx(tx.id()) } {
+            let owner = passkey_owner(token)?
+            if user_keys(owner.id, rp)?.len() >= 16 { fail .AccountConflict }
+            let time = now()
+            let n = sql"INSERT INTO oath_passkeys(id,user_id,rp,point,backup,sign_count,label,created_at,last_used) VALUES(${input.id},${owner.id},$rp,${key.point},${key.flags.backup},${key.flags.counter},$label,$time,0) ON CONFLICT DO NOTHING".exec()?
+            if n != 1 { fail .AccountConflict }
+            record_event("passkey.registered", owner.id)?
+        }
+    }) catch {
+        Error.InvalidSession => { fail .InvalidSession }
+        Error.UnverifiedEmail => { fail .UnverifiedEmail }
+        Error.AccountConflict => { fail .AccountConflict }
+        _ => { fail .Unavailable }
+    }
+}
+
+priv fn remove_passkey(token: str, rp: str, id: str)
+    needs { sql.Db, std.sys.Clock } fails { Error } {
+    sql.tx_write(|mut tx: sql.Tx| {
+        lock_auth(mut tx)?
+        provide { sql.InTx(tx.id()) } {
+            let user = passkey_owner(token)?
+            let n = sql"DELETE FROM oath_passkeys WHERE id=$id AND rp=$rp AND user_id=${user.id}".exec()?
+            if n != 1 { fail .NotLinked }
+            let keep = digest(token)
+            let _ = sql"DELETE FROM oath_challenges WHERE user_id=${user.id}".exec()?
+            let _ = sql"DELETE FROM oath_sessions WHERE user_id=${user.id} AND digest<>$keep".exec()?
+            record_event("passkey.removed", user.id)?
+        }
+    }) catch {
+        Error.InvalidSession => { fail .InvalidSession }
+        Error.UnverifiedEmail => { fail .UnverifiedEmail }
+        Error.NotLinked => { fail .NotLinked }
+        _ => { fail .Unavailable }
+    }
+}
+
+priv fn passkey_login(input: PasskeyAssertion, rp: str, key: StoredKey, flags: AuthFlags, policy: Policy) -> SignIn
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { Error } {
+    let token = random_hex(32)?
+    sql.tx_write(|mut tx: sql.Tx| -> SignIn {
+        lock_auth(mut tx)?
+        provide { sql.InTx(tx.id()) } {
+            // Recheck key ownership and counter after signature verification outside the lock.
+            let count = flags.counter
+            let time = now()
+            let n = sql"UPDATE oath_passkeys SET sign_count=$count,last_used=$time WHERE id=${input.id} AND rp=$rp AND user_id=${key.user_id} AND point=${key.point} AND backup=${flags.backup} AND ((sign_count=0 AND $count=0) OR sign_count<$count)".exec()?
+            if n != 1 { fail .InvalidCode }
+            let .Some(row) = sql"SELECT id,name,email,password_hash FROM oath_users WHERE id=${key.user_id}".query_opt<Account>()? else { fail .InvalidCode }
+            let user = User { id: row.id.clone(), email: row.email.clone(), name: row.name.clone() }
+            record_event("passkey.accepted", user.id)?
+            first_factor(user, token, row.password_hash, policy)?
+        }
+    }) catch {
+        Error.InvalidCode => { fail .InvalidCode }
+        _ => { fail .Unavailable }
+    }
+}

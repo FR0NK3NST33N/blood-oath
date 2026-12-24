@@ -19,6 +19,9 @@ h1{font:normal 40px/1.1 Georgia,serif;letter-spacing:-1.6px;margin:0 0 10px}
 p{margin:0 0 24px;color:#756972;font-size:14px}
 button,input{font:inherit;border:1px solid var(--line);border-radius:10px;width:100%;padding:11px 14px;color:inherit;background:white}
 button{font-weight:550;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:10px;font-size:14px;min-height:46px}
+#passkeyLogin{margin-top:12px;color:var(--wine)}
+#passkeyList span{overflow-wrap:anywhere}
+#passkeyInfo{font-size:13px}
 button:hover{background:#faf6f5;border-color:#c6aeaf}
 button:disabled{opacity:.48;cursor:default}
 button:focus-visible,input:focus-visible{outline:3px solid #bf698255;outline-offset:2px}
@@ -41,7 +44,7 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 #letter{margin:12px 0 0;border-top:1px solid var(--line);padding-top:12px}
 #inbox p{margin:4px 0 12px;font-size:13px}
 #verified{color:#366445;font-size:13px}
-#methods,#sessions,#factor{margin-top:24px}
+#passkeys,#methods,#sessions,#factor{margin-top:24px}
 #sessions summary,#factor summary{cursor:pointer;font:normal 23px Georgia,serif;letter-spacing:-.5px}
 #sessionCount{color:var(--wine);font:600 13px ui-monospace,monospace;vertical-align:middle}
 #sessions .row{align-items:center;justify-content:space-between;margin:12px 0}
@@ -91,6 +94,7 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 <button id="microsoft" disabled title="Link Microsoft in your account first">Microsoft (linked)</button>
 </div>
 <button id="oidc" hidden disabled>Continue with OpenID Connect</button>
+<button id="passkeyLogin" hidden>Sign in with a passkey</button>
 <div class="divider">or use email</div>
 <form id="auth">
 <label id="nameField" hidden>Name<input id="name" autocomplete="name"></label>
@@ -130,6 +134,15 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 <div class="method" id="githubMethod">GitHub <small></small><button id="githubAction"></button></div>
 <p id="methodHint"></p>
 </div>
+<details id="passkeys" hidden>
+<summary>Passkeys <span id="passkeyCount"></span></summary>
+<p id="passkeyInfo"></p>
+<div id="passkeyList"></div>
+<form id="addPasskey">
+<label>Passkey name<input id="passkeyName" maxlength="64" required placeholder="My laptop" autocomplete="off"></label>
+<button id="createPasskey">Add passkey</button>
+</form>
+</details>
 <details id="factor" hidden>
 <summary>Two-step sign-in <span id="factorState"></span></summary>
 <form id="setup">
@@ -256,6 +269,12 @@ async function api(path, data) {
     if(response.status===400 && ['verify-email','reset-password'].includes(path)) {
       const error=await response.json()
       throw new Error(error.code==='INVALID_PASSWORD'?'Choose a different password.':'This message is invalid or expired. Request a new one.')
+    }
+    if(path.startsWith('passkeys/')) {
+      if(response.status===401) throw new Error(path.includes('sign-in')?'Passkey rejected or expired. Start again.':'Sign in again before managing passkeys.')
+      if(response.status===403) throw new Error('Verify your email before adding a passkey.')
+      if(response.status===409) throw new Error('This passkey already exists or the account has reached its limit.')
+      throw new Error('Passkey request failed. Try again or use another method.')
     }
     if(response.status===401 && path.startsWith('mfa/')) {
       const error=await response.json()
@@ -443,7 +462,95 @@ async function showMethods() {
   el('methodHint').textContent=!verified?
     (settings.simulated?'Verify your email to link a provider.':'Linking requires email verification. Mail delivery is disabled here.'):
     'Keep at least one sign-in method. Unlinking signs out other devices.'
+  el('passkeys').hidden=!settings.passkeys
+  if(settings.passkeys) {
+    el('addPasskey').hidden=!canUsePasskeys || !verified
+    el('passkeyInfo').textContent=!verified?'Verify your email first.':!canUsePasskeys?'This browser cannot create passkeys.':
+      'Add or remove a passkey within five minutes of signing in. Keep your original method for recovery.'
+    await showPasskeys()
+  }
   el('methods').hidden=false
+}
+function webBytes(text) {
+  const raw=atob(text.replace(/-/g,'+').replace(/_/g,'/'))
+  return Uint8Array.from(raw,c=>c.charCodeAt(0))
+}
+function webString(bytes) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')
+}
+const canUsePasskeys=!!(window.isSecureContext && window.PublicKeyCredential && navigator.credentials)
+async function passkeyAction(button,action) {
+  button.disabled=true
+  try {
+    await action()
+  } catch(error) {
+    if(error.name==='NotAllowedError') throw new Error('Passkey request canceled or unavailable. Try another sign-in method.')
+    if(error.name==='InvalidStateError') throw new Error('This authenticator already has a passkey for this account.')
+    throw error
+  } finally {
+    button.disabled=false
+  }
+}
+el('passkeyLogin').onclick=()=>run(()=>passkeyAction(el('passkeyLogin'),async()=>{
+  const options=await api('passkeys/sign-in/options',{})
+  const credential=await navigator.credentials.get({publicKey:{
+    challenge:webBytes(options.challenge),rpId:options.rpId,userVerification:'required',timeout:120000
+  }})
+  const response=credential.response
+  if(!response.userHandle) throw new Error('Choose a discoverable passkey.')
+  const result=await api('passkeys/sign-in/verify',{
+    id:webString(credential.rawId),userHandle:webString(response.userHandle),
+    clientDataJSON:webString(response.clientDataJSON),authenticatorData:webString(response.authenticatorData),
+    signature:webString(response.signature)
+  })
+  if(result.mfaRequired) return challenge()
+  if(result.verificationRequired) throw new Error('Verify your email using your original sign-in method.')
+  await show(result)
+}))
+el('addPasskey').onsubmit=event=>{
+  event.preventDefault()
+  run(()=>passkeyAction(el('createPasskey'),async()=>{
+    const label=el('passkeyName').value.trim()
+    if(!label || label.includes(':') || new TextEncoder().encode(label).length>64) throw new Error('Enter a short passkey name without a colon.')
+    const options=await api('passkeys/register/options',{})
+    const credential=await navigator.credentials.create({publicKey:{
+      challenge:webBytes(options.challenge),rp:{id:options.rpId,name:options.rpName},
+      user:{id:webBytes(options.user.id),name:options.user.email,displayName:options.user.name},
+      pubKeyCredParams:[{type:'public-key',alg:-7}],attestation:'none',timeout:120000,
+      authenticatorSelection:{residentKey:'required',requireResidentKey:true,userVerification:'required'},
+      excludeCredentials:options.exclude.map(key=>({type:'public-key',id:webBytes(key.id)}))
+    }})
+    await api('passkeys/register/verify',{id:webString(credential.rawId),label,
+      clientDataJSON:webString(credential.response.clientDataJSON),
+      attestationObject:webString(credential.response.attestationObject)})
+    el('passkeyName').value=''
+    await showPasskeys()
+    el('message').textContent='Passkey added. You can now sign in with it.'
+  }))
+}
+async function showPasskeys() {
+  const keys=await api('passkeys/list')
+  el('passkeyCount').textContent='('+keys.length+')'
+  el('passkeyList').replaceChildren()
+  for(const key of keys) {
+    const row=document.createElement('div')
+    row.className='method'
+    const name=document.createElement('span')
+    name.textContent=key.label
+    const used=document.createElement('small')
+    used.textContent=key.last_used?'Used '+new Date(key.last_used*1000).toLocaleDateString():'Not yet used'
+    const remove=document.createElement('button')
+    remove.textContent='Remove'
+    remove.onclick=()=>run(async()=>{
+      if(!confirm('Remove '+key.label+' and sign out other sessions?')) return
+      await api('passkeys/remove',{id:key.id})
+      await showPasskeys()
+      await showSessions()
+      el('message').textContent='Passkey removed. You can also delete it from your password manager.'
+    })
+    row.append(name,used,remove)
+    el('passkeyList').append(row)
+  }
 }
 let sessionRequest=0
 async function showSessions() {
@@ -494,6 +601,7 @@ run(async()=>{
   el('mode').textContent=settings.simulated?'Simulation':'Live OAuth'
   el('hint').textContent=settings.simulated?'Try a simulated provider or use a test email.':
     providerIds.some(id=>settings[id])?'Choose a provider or use email.':'Set OAuth credentials to enable unavailable providers.'
+  el('passkeyLogin').hidden=!settings.passkeys || !canUsePasskeys
   el('oidc').hidden=!settings.oidc
   for(const id of providerIds) el(id).disabled=!settings[id]
   if(settings.simulated) {

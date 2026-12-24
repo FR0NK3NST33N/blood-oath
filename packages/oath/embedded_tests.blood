@@ -16,7 +16,7 @@ test "mount validates the origin and registers only configured route groups" {
     assert (router.route_pattern(CALLBACK_ROUTE) ?? "") == "/api/auth/callback/{provider}"
     assert is_auth_route(CALLBACK_ROUTE) && !is_mail_route(CALLBACK_ROUTE)
     assert is_mail_route(1013) && is_mail_route(1017)
-    assert is_mfa_route(1018) && is_auth_route(1022) && is_auth_route(1023) && !is_auth_route(1024)
+    assert is_mfa_route(1018) && is_auth_route(1022) && is_auth_route(1023) && is_auth_route(1029) && !is_auth_route(1030)
 }
 
 test "authenticated identity is scoped to a validated request" {

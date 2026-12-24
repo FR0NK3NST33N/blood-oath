@@ -33,6 +33,14 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
             salt TEXT NOT NULL,
             password_hash TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS oath_passkeys (
+            id TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            rp TEXT NOT NULL, point TEXT NOT NULL, backup BIGINT NOT NULL,
+            sign_count BIGINT NOT NULL, label TEXT NOT NULL,
+            created_at BIGINT NOT NULL, last_used BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_passkey_owner ON oath_passkeys(user_id,rp);
         CREATE TABLE IF NOT EXISTS oath_verified (
             user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             email TEXT NOT NULL

@@ -1,0 +1,112 @@
+namespace oath
+
+priv const PASSKEY_COOKIE: str = "__Host-oath-passkey"
+priv const PASSKEY_SECONDS: i64 = 180
+
+@derive(std.Json)
+priv struct PasskeyOptions {
+    pub challenge: str,
+    pub rpId: str,
+    pub rpName: str,
+    pub user: Option<User>,
+    pub exclude: Vec<Passkey>,
+}
+
+@derive(std.Json)
+priv struct RemovePasskey { pub id: str }
+
+priv fn passkey_cookie(value: str, seconds: i64) -> str {
+    "$PASSKEY_COOKIE=$value; Path=/; Max-Age=$seconds; HttpOnly; Secure; SameSite=Strict"
+}
+
+priv fn passkey_request(req: http.Request, origin: str, path: str, token: str, limits: RateLimits, policy: Policy) -> http.Response
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let reply = passkey_dispatch(req, origin, path, token, limits, policy) catch {
+        Error.InvalidSession => http.Response.error_json(401, "FRESH_LOGIN_REQUIRED", "Sign in again")
+        Error.UnverifiedEmail => http.Response.status_json(403)
+        Error.InvalidName => http.Response.status_json(400)
+        Error.AccountConflict => http.Response.status_json(409)
+        Error.NotLinked => http.Response.status_json(404)
+        Error.InvalidCode => http.Response.error_json(401, "INVALID_PASSKEY", "Invalid passkey or challenge")
+        Error.InvalidEmail | Error.InvalidPassword | Error.EmailTaken | Error.InvalidCredentials |
+        Error.MfaRequired | Error.InvalidToken | Error.Unavailable | Error.ProviderRejected |
+        Error.InvalidState | Error.LastMethod => http.Response.status_json(503)
+        _ => ?
+    }
+    if path.ends_with("/verify") && req.method() == .Post && (req.header("Origin") ?? "") == origin {
+        return reply.with_added_header("Set-Cookie", passkey_cookie("", 0))
+    }
+    reply
+}
+
+priv fn passkey_dispatch(req: http.Request, origin: str, path: str, token: str, limits: RateLimits, policy: Policy) -> http.Response
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { Error, sql.Error } {
+    if !valid_origin(origin) { return http.Response.status_json(403) }
+    let .Ok(url) = try std.url.parse(origin) else { fail .Unavailable }
+    let rp = url.host.clone()
+    if path == "/api/auth/passkeys/list" {
+        if req.method() != .Get { return http.Response.wrong_method_json("GET") }
+        let user = active_user(token)?
+        return http.Response.json(200, user_keys(user.id, rp)?)
+    }
+    if req.method() != .Post { return http.Response.wrong_method_json("POST") }
+    if (req.header("Origin") ?? "") != origin { return http.Response.status_json(403) }
+    if req.body_bytes().len() > 8192 { return http.Response.status_json(413) }
+    let media = (req.header("Content-Type") ?? "").split(";")
+    if std.text.ascii_lower_str(media[0].trim()) != "application/json" { return http.Response.status_json(415) }
+    if path == "/api/auth/passkeys/remove" {
+        let .Ok(data) = try req.json<RemovePasskey>() else { return http.Response.status_json(400) }
+        remove_passkey(token, rp, data.id)?
+        return http.Response.no_content()
+    }
+    let create = path == "/api/auth/passkeys/register/options" || path == "/api/auth/passkeys/register/verify"
+    if !create && path != "/api/auth/passkeys/sign-in/options" && path != "/api/auth/passkeys/sign-in/verify" {
+        return http.Response.status_json(404)
+    }
+    let binding = if create { digest(token) } else { "anonymous" }
+    let target = "passkey:$origin:$binding"
+    if path.ends_with("/options") {
+        let user: Option<User> = .None
+        let exclude: Vec<Passkey> = []
+        if create {
+            let owner = passkey_owner(token)?
+            if limit_session_request(path, token, limits.change_password, limits) is .Some(denied) { return denied }
+            exclude = user_keys(owner.id, rp)?
+            user = .Some(owner)
+        }
+        let secret = random_hex(32)?
+        let key = digest("passkey.$secret")
+        let challenge = pkce(secret)
+        let expires = now() + PASSKEY_SECONDS
+        let _ = sql"INSERT INTO oath_pending(digest,challenge,callback,expires_at) VALUES($key,$challenge,$target,$expires)".exec()?
+        let options = PasskeyOptions { challenge, rpId: rp, rpName: policy.app_name.clone(), user, exclude }
+        return http.Response.json(200, options).with_header("Set-Cookie", passkey_cookie(secret, PASSKEY_SECONDS))
+    }
+    let secret = http.cookie_str_opt(req.wire(), req.rx.view_of(), PASSKEY_COOKIE) ?? ""
+    if secret.len() != 64 { fail .InvalidCode }
+    let key = digest("passkey.$secret")
+    let challenge = pkce(secret)
+    let time = now()
+    // Claim before parsing or verifying. Even a rejected signature consumes the ceremony.
+    let n = sql"DELETE FROM oath_pending WHERE digest=$key AND challenge=$challenge AND callback=$target AND expires_at>$time".exec()?
+    if n != 1 { fail .InvalidCode }
+    if create {
+        let .Ok(input) = try req.json<PasskeyRegistration>() else { return http.Response.status_json(400) }
+        let _ = check_client(input.clientDataJSON, true, challenge, origin)?
+        let bytes = web_bytes(input.attestationObject)?
+        let credential = read_attestation(bytes.view_of(), rp, input.id)?
+        save_passkey(token, rp, input, credential)?
+        return http.Response.no_content()
+    }
+    let .Ok(input) = try req.json<PasskeyAssertion>() else { return http.Response.status_json(400) }
+    let hash = check_client(input.clientDataJSON, false, challenge, origin)?
+    let raw = web_bytes(input.authenticatorData)?
+    if raw.len() != 37 { fail .InvalidCode }
+    let flags = check_auth(raw.view_of(), rp, false)?
+    let .Some(stored) = sql"SELECT user_id,point,backup FROM oath_passkeys WHERE id=${input.id} AND rp=$rp".query_opt<StoredKey>()? else { fail .InvalidCode }
+    if stored.user_id != input.userHandle || stored.backup != flags.backup { fail .InvalidCode }
+    if limit_address(path, stored.user_id, limits.sign_in, limits) is .Some(denied) { return denied }
+    verify_assertion(stored.point, raw.view_of(), hash, input.signature)?
+    let login = passkey_login(input, rp, stored, flags, policy)?
+    password_response(req, .Ok(login), policy)
+}

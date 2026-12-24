@@ -1,0 +1,119 @@
+namespace oath
+
+// Narrow WebAuthn profile: discoverable ES256 keys, UV required, no attestation trust.
+@derive(std.Json)
+priv struct ClientData {
+    @std.Json(rename: "type") pub ceremony: str,
+    pub challenge: str,
+    pub origin: str,
+    pub crossOrigin: bool = false,
+    pub topOrigin: Option<str>,
+}
+
+priv fn web_bytes(value: str) -> Vec<u8> fails { Error } {
+    let .Ok(bytes) = try oidc_bytes(value) else { fail .InvalidCode }
+    bytes
+}
+
+priv fn check_client(encoded: str, create: bool, challenge: str, origin: str) -> [u8; 32] fails { Error } {
+    let ceremony = if create { "webauthn.create" } else { "webauthn.get" }
+    let bytes = web_bytes(encoded)?
+    let .Ok(text) = try std.text.from_utf8_slice(bytes.view_of()) else { fail .InvalidCode }
+    let .Ok(client) = try std.json.decode<ClientData>(text) else { fail .InvalidCode }
+    if client.ceremony != ceremony || client.challenge != challenge || client.origin != origin ||
+        client.crossOrigin || client.topOrigin.is_some() { fail .InvalidCode }
+    std.crypto.sha256(bytes.view_of())
+}
+
+@derive(Copy)
+priv struct AuthFlags { pub counter: i64, pub backup: i64 }
+
+priv fn check_auth(data: [u8], rp: str, create: bool) -> AuthFlags fails { Error } {
+    if data.len < 37 || !std.crypto.ct_eq(data[0..32], std.crypto.sha256(rp)) { fail .InvalidCode }
+    let flags = data[32]
+    // UP and UV are mandatory. AT is only for registration. Reject unsupported extensions.
+    if (flags & 5u8) != 5 || ((flags & 64u8) != 0) != create || (flags & 128u8) != 0 { fail .InvalidCode }
+    let eligible = (flags & 8u8) != 0
+    if !eligible && (flags & 16u8) != 0 { fail .InvalidCode }
+    let count = data[33].to_u64() * 16777216 + data[34].to_u64() * 65536 + data[35].to_u64() * 256 + data[36].to_u64()
+    AuthFlags { counter: count.to_i64(), backup: if eligible { 1 } else { 0 } }
+}
+
+// Only definite-length CBOR text and byte strings from a none attestation.
+priv fn cbor_size(data: [u8], mut at: u64, kind: u8) -> u64 fails { Error } {
+    if at >= data.len || (data[at] & 224u8) != kind { fail .InvalidCode }
+    let size = (data[at] & 31u8).to_u64()
+    at += 1
+    if size == 24 && at < data.len {
+        size = data[at].to_u64()
+        at += 1
+    } else if size == 25 && at + 2 <= data.len {
+        size = data[at].to_u64() * 256 + data[at + 1].to_u64()
+        at += 2
+    } else if size >= 24 { fail .InvalidCode }
+    if size > data.len - at { fail .InvalidCode }
+    size
+}
+
+priv struct NewKey { pub point: str, pub flags: AuthFlags }
+
+priv fn registration_key(data: [u8], rp: str, id: str) -> NewKey fails { Error } {
+    let flags = check_auth(data, rp, true)?
+    if data.len < 55 { fail .InvalidCode }
+    let size = data[53].to_u64() * 256 + data[54].to_u64()
+    let end = 55 + size
+    if size == 0 || size > 1023 || data.len != end + 77 || std.enc.base64_str(data[55..end], .UrlNoPad) != id {
+        fail .InvalidCode
+    }
+    // CTAP2 canonical COSE_Key: EC2, ES256, P-256, then two 32-byte coordinates.
+    let cose = data[end..data.len]
+    if std.enc.hex_str(cose[0..10]) != "a5010203262001215820" || std.enc.hex_str(cose[42..45]) != "225820" {
+        fail .InvalidCode
+    }
+    let point = std.bytes.Bytes.new()
+    point.push_bytes([4u8])
+    point.push_bytes(cose[10..42])
+    point.push_bytes(cose[45..77])
+    if !tls.ec_point_valid(.P256, point.view_of()) { fail .InvalidCode }
+    NewKey { point: std.enc.base64_str(point.view_of(), .UrlNoPad), flags }
+}
+
+priv fn read_attestation(data: [u8], rp: str, id: str) -> NewKey fails { Error } {
+    if data.len == 0 || data[0] != 163 { fail .InvalidCode }
+    let at: u64 = 1
+    let fmt = false
+    let statement = false
+    let result: Option<NewKey> = .None
+    for _ in 0..3 {
+        let size = cbor_size(data, mut at, 96)?
+        let .Ok(key) = try std.text.from_utf8_slice(data[at..at + size]) else { fail .InvalidCode }
+        at += size
+        if key == "fmt" && !fmt {
+            let length = cbor_size(data, mut at, 96)?
+            if (std.text.from_utf8_slice(data[at..at + length]) ?? "") != "none" { fail .InvalidCode }
+            at += length
+            fmt = true
+        } else if key == "attStmt" && !statement {
+            if at >= data.len || data[at] != 160 { fail .InvalidCode }
+            at += 1
+            statement = true
+        } else if key == "authData" && result.is_none() {
+            let length = cbor_size(data, mut at, 64)?
+            result = .Some(registration_key(data[at..at + length], rp, id)?)
+            at += length
+        } else { fail .InvalidCode }
+    }
+    let .Some(credential) = result else { fail .InvalidCode }
+    if at != data.len || !statement || !fmt { fail .InvalidCode }
+    credential
+}
+
+priv fn verify_assertion(point: str, data: [u8], client_hash: [u8; 32], signature: str) fails { Error } {
+    let public_key = web_bytes(point)?
+    let sig = web_bytes(signature)?
+    let message = std.bytes.Bytes.new()
+    message.push_bytes(data)
+    message.push_bytes(client_hash)
+    let hash = std.crypto.sha256(message.view_of())
+    let .Ok(_) = try tls.ecdsa_verify(.P256, public_key.view_of(), hash, sig.view_of()) else { fail .InvalidCode }
+}
