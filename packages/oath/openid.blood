@@ -98,6 +98,7 @@ priv fn jwt_part(value: str) -> str {
 priv struct OpenIdGrant { pub nonce: str, pub scope: str }
 
 priv struct ExchangeContext {
+    pub openauth: Option<OAuthClient> = .None,
     pub keys: Option<OpenIdKeys> = .None,
     pub origin: str = "",
     pub client_id: str = "",

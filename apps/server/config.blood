@@ -77,7 +77,7 @@ priv fn auth_policy(settings: Settings) -> oath.Policy {
 priv fn validate(settings: Settings) -> str fails { ConfigError } {
     if !settings.plugins.valid() || !oath.valid_subject_fields(settings.plugins, settings.oauth_clients) { fail .InvalidConfig }
     if settings.openid_provider && settings.oauth_clients.is_empty() { fail .InvalidConfig }
-    if !oath.valid_clients(settings.oauth_clients, settings.openid_provider) || (!settings.hosted_ui && !settings.oauth_clients.is_empty()) { fail .InvalidConfig }
+    if !oath.valid_clients(settings.oauth_clients, settings.openid_provider, settings.plugins.open_auth) || (!settings.hosted_ui && !settings.oauth_clients.is_empty()) { fail .InvalidConfig }
     if !oath.valid_ui_theme(settings.ui_theme) || !settings.appearance.valid() { fail .InvalidConfig }
     if settings.audit_retention_days < 1 || settings.audit_retention_days > 3650 { fail .InvalidConfig }
     if settings.password.require_email_verification && !settings.mail { fail .MailerRequired }

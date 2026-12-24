@@ -29,7 +29,7 @@ Route `/oauth/*`, `/auth`, `/auth/*` and `/api/auth/*` to Oath on a single publi
 
 ### Embed the issuer
 
-For embedded use, set `oath.Config.hosted_ui` and `oauth_clients` with `oath.OAuthClient { id, name, redirect_uri }`. Call `oath.install()` and `oath.mount`, reserve route IDs 1000–1045 and dispatch `oath.is_issuer_route(req.route_id)` to `oath.handle_issuer(req, config)` after checking the Host. Follow the [hosted UI integration](hosted-ui.md#embed-in-blood) for sign-in and provider callbacks.
+For embedded use, set `oath.Config.hosted_ui` and `oauth_clients` with `oath.OAuthClient { id, name, redirect_uri }`. Call `oath.install()` and `oath.mount`, reserve route IDs 1000–1049 and dispatch `oath.is_issuer_route(req.route_id)` to `oath.handle_issuer(req, config)` after checking the Host. Follow the [hosted UI integration](hosted-ui.md#embed-in-blood) for sign-in and provider callbacks.
 
 ## Choose an access token strategy
 

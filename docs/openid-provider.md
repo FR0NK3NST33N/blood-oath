@@ -71,7 +71,7 @@ Oath checks the first key against a test signature at startup and checks each si
 
 ## Embed and verify
 
-Provide `oath.IdTokenSigner` in trusted host code. Its `sign(input)` returns an unpadded base64url RS256 signature of the supplied signing input. Set `config.openid` to `.Some(oath.openid_keys(public_jwks_json)?)` with that provider active. Enable hosted UI, register clients, reserve route IDs 1000–1045, and call `oath.handle_openid(req, config)` for issuer routes. Keep the signer in scope. The [standalone signer](../apps/server/signing.blood) is one implementation.
+Provide `oath.IdTokenSigner` in trusted host code. Its `sign(input)` returns an unpadded base64url RS256 signature of the supplied signing input. Set `config.openid` to `.Some(oath.openid_keys(public_jwks_json)?)` with that provider active. Enable hosted UI, register clients, reserve route IDs 1000–1049, and call `oath.handle_openid(req, config)` for issuer routes. Keep the signer in scope. The [standalone signer](../apps/server/signing.blood) is one implementation.
 
 Run the [SQLite and PostgreSQL checks](storage.md#testing) with Node.js and OpenSSL available. For the independent browser flow, install Playwright Chromium and `oauth4webapi` 3, then run the browser check from the repository root.
 

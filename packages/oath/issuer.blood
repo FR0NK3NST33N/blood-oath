@@ -3,6 +3,9 @@ namespace oath
 @derive(std.Json)
 @std.Json(rename_all: "camelCase", deny_unknown_fields: true)
 pub struct OAuthClient {
+    pub compatibility: str = "native",
+    pub subject_type: str = "user",
+    pub subject_id_field: str = "userID",
     pub id: str,
     pub name: str,
     pub redirect_uri: str,
@@ -20,10 +23,15 @@ priv fn unreserved(value: str, limit: u64) -> bool {
     true
 }
 
-pub fn valid_clients(clients: Vec<OAuthClient>, signing: bool = false) -> bool {
+pub fn valid_clients(clients: Vec<OAuthClient>, signing: bool = false, openauth: OpenAuthPlugin = OpenAuthPlugin {}) -> bool {
+    let enabled = false
     for client in clients {
         if client.jwt_attributes && (client.access_tokens.strategy != "jwt" || client.subject_fields.is_empty()) { return false }
-        if !valid_access(client.access_tokens) || (client.access_tokens.strategy == "jwt" && !signing) { return false }
+        if client.compatibility == "openauth" {
+            if !openauth.enabled || !signing || !valid_openauth(client) { return false }
+            enabled = true
+        } else if client.compatibility != "native" || !valid_access(client.access_tokens) ||
+            (client.access_tokens.strategy == "jwt" && !signing) { return false }
         if !unreserved(client.id, 128) || !valid_label(client.name) { return false }
         let uri = client.redirect_uri
         let .Ok(url) = try std.url.parse(uri) else { return false }
@@ -41,7 +49,7 @@ pub fn valid_clients(clients: Vec<OAuthClient>, signing: bool = false) -> bool {
             }
         }
     }
-    true
+    enabled == openauth.enabled
 }
 
 priv fn registered(config: Config, id: str) -> Option<OAuthClient> {
@@ -52,6 +60,7 @@ priv fn registered(config: Config, id: str) -> Option<OAuthClient> {
 }
 
 priv fn client_binding(origin: str, client: OAuthClient) -> str {
+    if client.compatibility == "openauth" { return digest("openauth|$origin|${std.json.encode(client)}") }
     if client.access_tokens.strategy == "jwt" || client.access_tokens.lifetime != "5m" {
         let purpose = if client.jwt_attributes { "snapshot" } else { "tokens" }
         return digest("$purpose|$origin|${std.json.encode(client.id)}|${std.json.encode(client.redirect_uri)}|${std.json.encode(client.access_tokens)}|${std.json.encode(client.subject_fields)}")
@@ -144,7 +153,9 @@ priv fn redeem(binding: str, proof: str, verifier: str, refresh: bool, context: 
             let secret = random_hex(32)?
             let until = time + access_seconds(context.access_tokens)
             let expires = if grant.expires_at < until { grant.expires_at } else { until }
-            let access_token = if context.access_tokens.strategy == "jwt" {
+            let access_token = if context.openauth.is_some() {
+                openauth_token(context, grant.user_id, time, expires, access)?
+            } else if context.access_tokens.strategy == "jwt" {
                 signed_access(context, grant.user_id, scope, time, expires, access)?
             } else { "oath_at_$access" }
             let refresh_token = "oath_rt_$secret"

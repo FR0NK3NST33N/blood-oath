@@ -38,3 +38,4 @@ example/oath.db*
 /contracts/access/dotnet/obj/
 /contracts/oauth/dotnet/bin/
 /contracts/oauth/dotnet/obj/
+/contracts/openauth/node_modules/

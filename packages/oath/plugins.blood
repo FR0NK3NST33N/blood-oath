@@ -4,6 +4,7 @@ namespace oath
 @derive(std.Json)
 @std.Json(rename_all: "camelCase", deny_unknown_fields: true)
 pub struct Plugins {
+    pub open_auth: OpenAuthPlugin = OpenAuthPlugin {},
     pub subjects: Vec<SubjectSchema> = [],
     pub services: bool = false,
     pub api_keys: bool = false,

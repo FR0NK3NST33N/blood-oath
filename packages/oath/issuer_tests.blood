@@ -75,3 +75,44 @@ test "OAuth-only issuers omit discovery and reject OpenID scopes" {
     assert authorization(config, "$query&scope=profile").is_some()
     assert authorization(config, "$query&scope=openid%20profile").is_none()
 }
+
+test "OpenAuth requires explicit signing and a unique subject mapping" {
+    let client = OAuthClient { id: "notes", name: "Notes", redirect_uri: "https://notes.example.org/cb",
+        compatibility: "openauth", access_tokens: AccessTokens { strategy: "jwt", audience: "notes" } }
+    assert !valid_clients([client.clone()], true)
+    let plugin = OpenAuthPlugin { enabled: true }
+    assert !valid_clients([client.clone()], false, plugin)
+    assert !valid_clients([], true, plugin)
+    assert valid_clients([client.clone()], true, plugin)
+    let binding = client_binding(ORIGIN, client)
+    client.subject_id_field = "id"
+    assert binding != client_binding(ORIGIN, client)
+    client.subject_fields = ["employee.team"]
+    assert !valid_clients([client.clone()], true, plugin)
+    client.jwt_attributes = true
+    assert valid_clients([client.clone()], true, plugin)
+    client.subject_fields = ["employee.id"]
+    assert !valid_clients([client.clone()], true, plugin)
+    client.subject_fields = ["employee.team", "manager.team"]
+    assert !valid_clients([client.clone()], true, plugin)
+    client.subject_fields = ["employee.team"]
+    client.access_tokens.audience = "other"
+    assert !valid_clients([client.clone()], true, plugin)
+}
+
+test "OpenAuth aliases preserve PKCE and reject unsupported authorization parameters" {
+    let client = OAuthClient { id: "notes", name: "Notes", redirect_uri: "https://notes.example.org/cb",
+        compatibility: "openauth", access_tokens: AccessTokens { strategy: "jwt", audience: "notes" } }
+    let config = Config { origin: ORIGIN, hosted_ui: true, oauth_clients: [client] }
+    let query = "client_id=notes&state=x&response_type=code&redirect_uri=https%3A%2F%2Fnotes.example.org%2Fcb"
+    let valid = "$query&code_challenge_method=S256&code_challenge=${pkce("verifier")}"
+    assert authorization(config, valid).is_none()
+    config.plugins.open_auth.enabled = true
+    assert authorization(config, query).is_none()
+    assert authorization(config, "$valid&provider=password").is_some()
+    for suffix in ["&provider=unknown", "&client_id=notes", "&scope=openid", "&prompt=none", "&resource=other"] {
+        assert authorization(config, "$valid$suffix").is_none()
+    }
+    let router = http.RouterBuilder.new()
+    assert (try mount(mut router, config)) is .Err(_)
+}

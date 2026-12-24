@@ -126,6 +126,8 @@ Use the [standalone API](apps/server/README.md#run-locally) to check an Oath ses
 
 All four SDKs handle [OAuth authorization, PKCE, token rotation and revocation](docs/issuer.md#oauth-client-sdks). They also [verify JWT access tokens offline](docs/issuer.md#verify-locally-in-another-sdk) using your trusted public keys. Run `mise run verify-clients` to test both modes.
 
+Already using OpenAuth? [Keep the published SDK](docs/openauth.md#keep-the-openauth-client) with the opt-in compatibility adapter for S256 code flows.
+
 Run `mise run oauth-demo` for a disposable [OAuth example](examples/oauth-client/README.md) or see the [OpenAuth migration guide](docs/openauth.md#migrate-one-application). For APIs, use [JWT bearer middleware](docs/issuer.md#protect-a-bearer-route).
 
 Follow the [protected endpoint walkthrough](contracts/v1/README.md#try-a-protected-endpoint) to check access before and after sign-out. For another language, implement the [v1 session contract](contracts/v1/README.md) using its [JSON Schema](contracts/v1/session.schema.json).
@@ -136,7 +138,7 @@ Follow the [protected endpoint walkthrough](contracts/v1/README.md#try-a-protect
 
 ### Register routes
 
-In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1045 for Oath.
+In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1049 for Oath.
 
 ```blood
 fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {

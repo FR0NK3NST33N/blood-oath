@@ -1,0 +1,107 @@
+namespace oath
+
+@derive(Copy, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct OpenAuthPlugin { pub enabled: bool = false }
+
+priv const OA_AUTHORIZE: u32 = 1046
+priv const OA_TOKEN: u32 = 1047
+priv const OA_DISCOVERY: u32 = 1048
+priv const OA_KEYS: u32 = 1049
+
+priv fn mount_openauth(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add(.Get, "/authorize", OA_AUTHORIZE)?
+    b.add(.Post, "/token", OA_TOKEN)?
+    b.add(.Get, "/.well-known/oauth-authorization-server", OA_DISCOVERY)?
+    b.add(.Get, "/.well-known/jwks.json", OA_KEYS)?
+}
+
+@derive(std.Json)
+priv struct OpenAuthMetadata {
+    pub issuer: str,
+    pub authorization_endpoint: str,
+    pub token_endpoint: str,
+    pub jwks_uri: str,
+    pub response_types_supported: Vec<str> = ["code"],
+    pub grant_types_supported: Vec<str> = ["authorization_code", "refresh_token"],
+    pub code_challenge_methods_supported: Vec<str> = ["S256"],
+    pub token_endpoint_auth_methods_supported: Vec<str> = ["none"],
+}
+
+priv fn openauth_metadata(origin: str) -> OpenAuthMetadata {
+    OpenAuthMetadata { issuer: origin.clone(), authorization_endpoint: "$origin/authorize",
+        token_endpoint: "$origin/token", jwks_uri: "$origin/.well-known/jwks.json" }
+}
+
+priv fn valid_openauth(client: OAuthClient) -> bool {
+    if client.access_tokens.strategy != "jwt" || client.access_tokens.audience != client.id ||
+        access_seconds(client.access_tokens) == 0 || !attribute_name(client.subject_type) ||
+        !attribute_name(client.subject_id_field) || (!client.subject_fields.is_empty() && !client.jwt_attributes) { return false }
+    let seen: Vec<str> = [client.subject_id_field.clone()]
+    for name in client.subject_fields {
+        let parts = name.split(".")
+        if parts.len() != 2 || seen.contains(parts[1]) { return false }
+        seen.push(parts[1].clone())
+    }
+    true
+}
+
+priv fn openauth_scope(config: Config, client: OAuthClient, fields: Vec<std.url.Param>) -> Option<str> {
+    if !config.plugins.open_auth.enabled { return .None }
+    let allowed: Vec<str> = ["client_id", "redirect_uri", "response_type", "state", "provider", "code_challenge", "code_challenge_method"]
+    for field in fields {
+        if !allowed.contains(field.key) {
+            return .None
+        }
+    }
+    let hint = field_value(fields, "provider")
+    if !hint.is_empty() && hint != "password" && !hosted_settings(config).providers.contains(hint) { return .None }
+    .Some(if client.subject_fields.is_empty() { "profile" } else { "profile oath:attributes" })
+}
+
+// OpenAuth 0.4.3 omits client_id on refresh. Resolve the stored binding, then
+// redeem() checks it again under the same write lock as replay detection.
+priv fn openauth_owner(config: Config, token: str) -> Option<OAuthClient> needs { sql.Db } fails { sql.Error } {
+    if !token.starts_with("oath_rt_") || token.len() != 72 { return .None }
+    let hash = digest(token)
+    let .Some(binding) = sql"SELECT g.binding FROM oath_grants g JOIN oath_refresh r ON r.grant_id=g.code_digest WHERE r.digest=$hash".scalar_opt<str>()? else { return .None }
+    for client in config.oauth_clients {
+        if client.compatibility == "openauth" && client_binding(config.origin, client) == binding {
+            return .Some(client.clone())
+        }
+    }
+    .None
+}
+
+@derive(std.Json)
+priv struct OpenAuthClaims {
+    pub iss: str, pub aud: str, pub sub: str, pub iat: i64, pub exp: i64, pub jti: str,
+    pub mode: str = "access",
+    @std.Json(rename: "type") pub subject_type: str,
+    pub properties: std.json.Value,
+}
+
+priv fn openauth_token(context: ExchangeContext, subject: str, time: i64, expires: i64, id: str) -> str
+    needs { sql.Db, IdTokenSigner } fails { Error } {
+    let .Some(keys) = context.keys else { fail .Unavailable }
+    let .Some(client) = context.openauth else { fail .Unavailable }
+    let fields = std.json.object()
+    fields.push(client.subject_id_field, .Str { value: subject.clone() })
+    if !client.subject_fields.is_empty() {
+        let attributes = released_fields(context.plugins, client.subject_fields, subject)?
+        let .Object { keys: names, values } = attributes else { fail .Unavailable }
+        for i in 0u64..names.len() {
+            let parts = names[i].split(".")
+            if parts.len() != 2 { fail .Unavailable }
+            fields.push(parts[1], values[i])
+        }
+    }
+    let claims = OpenAuthClaims { iss: context.origin.clone(), aud: client.id.clone(), sub: "${client.subject_type}:$subject",
+        iat: time, exp: expires, jti: id.clone(), subject_type: client.subject_type.clone(), properties: std.json.ObjectBuilder.finish(move fields) }
+    let header = AccessHeader { alg: "RS256", typ: "JWT", kid: keys.public_set.keys[0].kid.clone() }
+    let input = "${jwt_part(std.json.encode(header))}.${jwt_part(std.json.encode(claims))}"
+    let signature = checked_signature(keys, input)?
+    let token = "$input.$signature"
+    if token.len() > 3500 { fail .Unavailable }
+    token
+}

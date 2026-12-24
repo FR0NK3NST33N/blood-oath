@@ -1,6 +1,6 @@
 namespace oath
 
-pub fn is_issuer_route(id: u32) -> bool { id >= 1036 && id <= 1044 }
+pub fn is_issuer_route(id: u32) -> bool { (id >= 1036 && id <= 1044) || (id >= OA_AUTHORIZE && id <= OA_KEYS) }
 
 @derive(std.Json)
 priv struct ProtocolError { pub error: str }
@@ -47,7 +47,8 @@ priv fn authorization(config: Config, query: str) -> Option<GrantRequest> {
     let challenge = field_value(fields, "code_challenge")
     let state = field_value(fields, "state")
     let requested = field_value(fields, "scope")
-    let .Some(scope) = grant_scope(requested, client) else { return .None }
+    let allowed = if client.compatibility == "openauth" { openauth_scope(config, client, fields) } else { grant_scope(requested, client) }
+    let .Some(scope) = allowed else { return .None }
     let nonce = field_value(fields, "nonce")
     let prompt = field_value(fields, "prompt")
     if scope.starts_with("openid") {
@@ -72,7 +73,7 @@ priv fn authorization(config: Config, query: str) -> Option<GrantRequest> {
 priv struct Decision { pub query: str, pub decision: str, pub user: str, pub fields: Vec<str> = [], pub audience: str = "", pub snapshot: bool = false }
 
 @derive(std.Json)
-priv struct FieldConsent { pub name: str, pub redirect: str, pub scope: str, pub fields: Vec<str>, pub audience: str, pub snapshot: bool }
+priv struct FieldConsent { pub name: str, pub redirect: str, pub scope: str, pub fields: Vec<str>, pub audience: str, pub snapshot: bool, pub compatibility: str }
 
 @derive(std.Json)
 priv struct ConsentInfo { pub name: str, pub redirect: str, pub scope: str }
@@ -95,7 +96,7 @@ priv fn consent(req: http.Request, config: Config) -> http.Response
     if input.decision == "preview" {
         if !audience.is_empty() || auth.scope.ends_with(" oath:attributes") {
             let fields: Vec<str> = if auth.scope.ends_with(" oath:attributes") { auth.client.subject_fields.clone() } else { [] }
-            return http.Response.json(200, FieldConsent { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone(), scope: auth.scope.clone(), fields, audience: audience.clone(), snapshot })
+            return http.Response.json(200, FieldConsent { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone(), scope: auth.scope.clone(), fields, audience: audience.clone(), snapshot, compatibility: auth.client.compatibility.clone() })
         }
         return http.Response.json(200, ConsentInfo { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone(), scope: auth.scope.clone() })
     }
@@ -143,7 +144,7 @@ priv fn profile_response(req: http.Request, config: Config) -> http.Response
     let time = now()
     let .Some(row) = sql"SELECT u.id,u.name,g.binding,COALESCE(o.scope,'profile') AS scope FROM oath_grants g LEFT JOIN oath_openid o ON o.grant_id=g.code_digest JOIN oath_sessions s ON s.digest=g.session_digest JOIN oath_users u ON u.id=s.user_id WHERE g.access_digest=$hash AND g.access_until>$time AND s.expires_at>$time".query_opt<GrantProfile>()? else { return denied }
     for client in config.oauth_clients {
-        if client_binding(config.origin, client) == row.binding {
+        if client.compatibility == "native" && client_binding(config.origin, client) == row.binding {
             if req.route_id >= 1043 {
                 if row.scope == "openid" { return http.Response.json(200, SubjectOnly { sub: row.id.clone() }) }
                 if row.scope == "openid profile oath:attributes" {
@@ -166,7 +167,14 @@ priv fn profile_response(req: http.Request, config: Config) -> http.Response
 
 priv fn issuer_dispatch(req: http.Request, config: Config) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, IdTokenSigner } fails { sql.Error, Error } {
-    if req.route_id >= 1041 {
+    if req.route_id >= OA_AUTHORIZE && !config.plugins.open_auth.enabled { return http.Response.status_json(404) }
+    if req.route_id >= OA_DISCOVERY {
+        let .Some(keys) = config.openid else { return http.Response.status_json(404) }
+        if req.method() != .Get { return http.Response.wrong_method_json("GET") }
+        if req.route_id == OA_DISCOVERY { return http.Response.json(200, openauth_metadata(config.origin)) }
+        return http.Response.json(200, keys.public_set)
+    }
+    if req.route_id >= 1041 && req.route_id <= 1044 {
         let .Some(keys) = config.openid else { return http.Response.status_json(404) }
         if req.route_id >= 1043 {
             if req.method() != .Get && req.method() != .Post { return http.Response.wrong_method_json("GET, POST") }
@@ -177,7 +185,7 @@ priv fn issuer_dispatch(req: http.Request, config: Config) -> http.Response
         if req.route_id == 1041 {
             let doc = metadata(config.origin)
             for client in config.oauth_clients {
-                if !client.subject_fields.is_empty() {
+                if client.compatibility == "native" && !client.subject_fields.is_empty() {
                     doc.scopes_supported.push("oath:attributes")
                     doc.claims_supported.push("oath_attributes")
                     break
@@ -187,10 +195,11 @@ priv fn issuer_dispatch(req: http.Request, config: Config) -> http.Response
         }
         return http.Response.json(200, keys.public_set)
     }
-    if req.route_id == 1036 {
+    if req.route_id == 1036 || req.route_id == OA_AUTHORIZE {
         if req.method() != .Get { return http.Response.wrong_method_json("GET") }
         let query = std.text.from_utf8_slice(req.query()) ?? ""
         let .Some(auth) = authorization(config, query) else { return oauth_error("invalid_request") }
+        if (req.route_id == OA_AUTHORIZE) != (auth.client.compatibility == "openauth") { return oauth_error("invalid_client") }
         if auth.silent {
             let url = "${auth.client.redirect_uri}?error=interaction_required&state=${component(auth.state)}&iss=${component(config.origin)}"
             return http.Response.empty(303).with_header("Location", url)
@@ -211,7 +220,13 @@ priv fn issuer_dispatch(req: http.Request, config: Config) -> http.Response
     }
     if media != "application/x-www-form-urlencoded" || req.header("Authorization").is_some() { return oauth_error("invalid_request") }
     let .Some(fields) = parameters(std.text.from_utf8_slice(req.body_bytes()) ?? "") else { return oauth_error("invalid_request") }
-    let .Some(client) = registered(config, field_value(fields, "client_id")) else { return oauth_error("invalid_client") }
+    let client_id = field_value(fields, "client_id")
+    let compat = req.route_id == OA_TOKEN
+    let selected = if compat && field_value(fields, "grant_type") == "refresh_token" && client_id.is_empty() {
+        openauth_owner(config, field_value(fields, "refresh_token"))?
+    } else { registered(config, client_id) }
+    let .Some(client) = selected else { return oauth_error("invalid_client") }
+    if req.route_id != 1039 && compat != (client.compatibility == "openauth") { return oauth_error("invalid_client") }
     if !field_value(fields, "client_secret").is_empty() { return oauth_error("invalid_client") }
     let binding = client_binding(config.origin, client)
     if req.route_id == 1039 {
@@ -232,7 +247,8 @@ priv fn issuer_dispatch(req: http.Request, config: Config) -> http.Response
     if proof.is_empty() { return oauth_error("invalid_request") }
     let requested_scope = if grant == "refresh_token" { field_value(fields, "scope") } else { "" }
     let snapshot_fields: Vec<str> = if client.jwt_attributes { client.subject_fields.clone() } else { [] }
-    let context = ExchangeContext { plugins: config.plugins.clone(), snapshot_fields, keys: config.openid.clone(), origin: config.origin.clone(), client_id: client.id.clone(), access_tokens: client.access_tokens.clone(), requested_scope }
+    let openauth: Option<OAuthClient> = if compat { .Some(client.clone()) } else { .None }
+    let context = ExchangeContext { openauth, plugins: config.plugins.clone(), snapshot_fields, keys: config.openid.clone(), origin: config.origin.clone(), client_id: client.id.clone(), access_tokens: client.access_tokens.clone(), requested_scope }
     let .Some(tokens) = redeem(binding, proof, verifier, grant == "refresh_token", context)? else { return oauth_error("invalid_grant") }
     redemption_response(tokens)
 }

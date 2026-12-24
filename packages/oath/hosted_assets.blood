@@ -260,7 +260,11 @@ function login(signup=false) {
   const passkeys=settings.passkeys&&window.PublicKeyCredential
   if(settings.providers.length||passkeys) content.append(node('div','or','divider'))
   if(passkeys) button('Sign in with a passkey',passkeyLogin,'option')
-  for(const provider of settings.providers) button('Continue with '+labels[provider],()=>social(provider),'option')
+  const grant=JSON.parse(sessionStorage.getItem(pendingGrant)||'null')
+  const hint=grant&&grant.until>Date.now()?new URLSearchParams(grant.query).get('provider'):null
+  const choices=settings.providers.filter(p=>p!==hint)
+  if(settings.providers.includes(hint))choices.unshift(hint)
+  for(const provider of choices) button('Continue with '+labels[provider],()=>social(provider),'option')
   if(settings.registration) {
     const toggle=node('p',signup?'Already have an account? ':'New here? ','switch')
     button(signup?'Sign in':'Create account',()=>login(!signup),'',toggle)
@@ -328,11 +332,11 @@ async function consent(user,request) {
     return response.json()
   }
   const info=await decide('preview')
-  const details=info.scope==='openid'?'account ID':'display name and account ID'
+  const details=info.scope==='openid'||info.compatibility==='openauth'?'account ID':'display name and account ID'
   screen('Allow access?',info.name+' wants to read your '+details+'.')
   row('Signed in as',user.email)
   audience=info.audience||''
-  if(audience)row('API audience',audience)
+  if(audience)row(info.compatibility==='openauth'?'Client ID':'API audience',audience)
   fields=info.fields||[]
   if(fields.length)row('Shared fields',fields.join(', '))
   snapshot=info.snapshot===true

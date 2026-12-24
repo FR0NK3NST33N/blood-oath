@@ -1,6 +1,6 @@
 namespace oath
 
-/// Use a trusted canonical origin. Route IDs 1000–1045 are reserved for Oath.
+/// Use a trusted canonical origin. Route IDs 1000–1049 are reserved for Oath.
 pub struct Config {
     pub origin: str,
     pub providers: Providers = Providers {},
@@ -18,7 +18,7 @@ pub struct Config {
 
 pub const CALLBACK_ROUTE: u32 = 1012
 
-pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= IDENTITY_ROUTE }
+pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= OA_KEYS }
 
 pub fn is_mfa_route(id: u32) -> bool { id >= 1018 && id <= 1021 }
 
@@ -38,13 +38,14 @@ pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConfli
     if config.providers.apple.is_some() && !apple_origin(config.origin) {
         fail http.RouteConflict.InvalidPattern { index: b.len(), path: APPLE_RETURN, reason: "Apple requires an HTTPS domain" }
     }
-    if config.openid.is_some() && config.oauth_clients.is_empty() {
+    if (config.openid.is_some() || config.plugins.open_auth.enabled) && config.oauth_clients.is_empty() {
         fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/oauth", reason: "OpenID requires a registered client" }
     }
     if !config.oauth_clients.is_empty() {
-        if !config.hosted_ui || !valid_clients(config.oauth_clients, config.openid.is_some()) || !valid_subject_fields(config.plugins, config.oauth_clients) {
+        if !config.hosted_ui || !valid_clients(config.oauth_clients, config.openid.is_some(), config.plugins.open_auth) || !valid_subject_fields(config.plugins, config.oauth_clients) {
             fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/oauth", reason: "Invalid OAuth client or missing hosted UI" }
         }
+        if config.plugins.open_auth.enabled { mount_openauth(mut b)? }
         b.add(.Get, "/oauth/authorize", 1036)?
         b.add(.Post, "/oauth/consent", 1037)?
         b.add(.Post, "/oauth/token", 1038)?

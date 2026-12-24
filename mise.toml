@@ -125,9 +125,14 @@ python3 -B contracts/oauth/check.py
 python3 -B examples/oauth-client/run.py --check
 """
 
+[tasks.verify-openauth]
+description = "Check the optional adapter against the published OpenAuth 0.4.3 client"
+depends = ["build-server"]
+run = "npm --prefix contracts/openauth ci --ignore-scripts && python3 -B contracts/openauth/check.py"
+
 [tasks.verify-clients]
 description = "Check sessions, bearer middleware, OAuth clients and the Notes OAuth demo"
-depends = ["verify-typescript", "verify-go", "verify-dotnet", "verify-rust", "verify-access", "verify-oauth"]
+depends = ["verify-typescript", "verify-go", "verify-dotnet", "verify-rust", "verify-access", "verify-oauth", "verify-openauth"]
 
 [tasks.release]
 tools = { dotnet = "10.0.405" }

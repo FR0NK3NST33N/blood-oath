@@ -19,9 +19,88 @@ Both projects can host sign-in and issue OAuth tokens. Choose based on how your 
 | Storage | [SQLite and PostgreSQL](storage.md), optional [Redis rate counters](storage.md#optional-redis-rate-limits) | [Key-value adapters](https://openauth.js.org/docs/), including memory, DynamoDB and Cloudflare KV |
 | Consumers | TypeScript, Go, .NET and Rust [OAuth clients](issuer.md#oauth-client-sdks), session middleware and JWT verifiers | [JavaScript client](https://openauth.js.org/docs/client/) and OAuth-compatible clients |
 
+## Keep the OpenAuth client
+
+Blood Oath has an optional server adapter for **`@openauthjs/openauth@0.4.3`**. An existing server-side JavaScript app using authorization code with S256 PKCE can keep the published client and its subject validators. The adapter runs in Blood and adds no Node dependency to the server. It does not run OpenAuth issuer code.
+
+### Register the application
+
+[Create the signing key and configure the provider](openid-provider.md#start-a-local-provider). Add the following settings to your server configuration. Replace the callback with your application's exact URI.
+
+```json
+{
+  "hostedUi": true,
+  "openidProvider": true,
+  "plugins": { "openAuth": { "enabled": true } },
+  "oauthClients": [
+    {
+      "id": "notes",
+      "name": "Notes",
+      "redirectUri": "https://notes.example.org/cb",
+      "compatibility": "openauth",
+      "accessTokens": { "strategy": "jwt", "audience": "notes", "lifetime": "5m" },
+      "subjectType": "user",
+      "subjectIdField": "userID"
+    }
+  ]
+}
+```
+
+Merge `openAuth` into your existing plugin selection. Explicit selections leave omitted machine plugins disabled. Embedded applications set `Plugins.open_auth.enabled`, register the client, supply [signing keys](openid-provider.md#embed-and-verify), and dispatch issuer routes to `handle_openid`. Reserve IDs 1000–1049.
+
+Proxy these additional routes to Blood Oath on the configured issuer origin alongside the [hosted routes](issuer.md#configure-the-proxy). They are absent until enabled. Use a dedicated issuer origin if the root paths are already in use.
+
+| Endpoint | Behavior |
+| --- | --- |
+| `GET /authorize` | Registered OpenAuth clients, code + S256 PKCE, state and exact redirect |
+| `POST /token` | Form-encoded exchange or rotating refresh |
+| `GET /.well-known/oauth-authorization-server` | Compatibility endpoints and public key URL |
+| `GET /.well-known/jwks.json` | Active and overlapping public keys |
+
+### Use the published SDK
+
+```ts
+import { createClient } from "@openauthjs/openauth/client";
+import { createSubjects } from "@openauthjs/openauth/subject";
+import * as v from "valibot";
+
+const client = createClient({ issuer: "https://auth.example.org", clientID: "notes" });
+const subjects = createSubjects({ user: v.object({ userID: v.string() }) });
+const redirect = "https://notes.example.org/cb";
+const { url, challenge } = await client.authorize(redirect, "code", { pkce: true });
+```
+
+Save the challenge in the initiating browser's server-side session. Send only `url` to the browser. In the callback, consume the challenge once, require the exact callback URI, reject errors and duplicate parameters, and compare `state` and `iss` with the stored state and expected issuer. Then exchange and validate.
+
+```ts
+const result = await client.exchange(code, redirect, challenge.verifier);
+if (result.err) throw result.err;
+const verified = await client.verify(subjects, result.tokens.access);
+if (verified.err || verified.aud !== "notes") throw new Error("Invalid access");
+const id = verified.subject.properties.userID;
+```
+
+**Always check the audience.** This SDK version validates the issuer and subject schema but returns the audience for the application to check. Each compatibility registration requires its own client ID as audience. Native resource-server JWTs use a different type and audience. Keep the two verification paths separate.
+
+### Map subject properties
+
+The defaults produce `type: "user"`, `mode: "access"`, `sub: "user:<Oath user ID>"` and `properties: { userID: "<Oath user ID>" }`. Change `subjectType` and `subjectIdField` to match your schema. The ID always comes from the authenticated Oath user.
+
+For additional scalar properties, configure and provision [trusted user attributes](subjects.md#custom-subject-schemas). Add `"subjectFields": ["employee.team"], "jwtAttributes": true` to the client. The SDK sends no scope, so the hosted page previews the configured list and requests consent for the snapshot. The token exposes `properties.team`. Duplicate property names and collisions with the ID field are rejected. Missing values are omitted. Keep mandatory checks in your application's subject validator. The issuer does not execute arbitrary JavaScript schemas.
+
+### Compatibility limits
+
+- Version 0.4.3 needs `{ pkce: true }` on `authorize`. Requests without S256, implicit tokens, custom scopes and unregistered providers are rejected. A supported social provider hint puts that choice first. It does not enforce a login method or silently redirect the browser.
+- Access tokens are signed snapshots lasting at most five minutes. Refresh without a client ID resolves the original registration from the digest of the submitted token. Reuse revokes the family. Serialize refresh and persist both replacements together, including `verified.tokens` after automatic refresh.
+- Use `/oauth/revoke` with the registered `client_id` and current token to revoke online. Offline verification can still succeed until expiry. The native profile, UserInfo and bearer middleware do not accept compatibility JWTs.
+- The published SDK caches its public keys for the life of the client. [Publish overlapping keys](openid-provider.md#rotate-keys) and recreate long-lived clients before switching signers. The test uses a fresh SDK instance to verify old and new tokens during rollover.
+- Tested with the server-side SDK. Browser-only cross-origin exchange, issuer plugin imports, custom provider code, old sessions, password hashes and storage formats are outside this adapter.
+
+Run `mise run verify-openauth` for the [unmodified SDK tests](../contracts/openauth/check.mjs). With Playwright and Chromium installed, run `python3 -B contracts/openauth/check.py --browser` for the provider hint and hosted consent flow. That test signs in by password using disposable data. It does not contact Google or GitHub.
+
 ## Moving from OpenAuth
 
-Blood Oath is not a drop-in replacement for the OpenAuth SDK. Register the application as a public client, use authorization code with S256 PKCE and update its issuer and callback settings. Choose online [profile](issuer.md) or [UserInfo](openid-provider.md) checks, or update local verification for Oath’s audience, client ID, token type and claims. Signed OIDC ID tokens identify a login and cannot be used as API access tokens. Plan for fresh sign-ins and map subject properties explicitly. The two projects do not share database records, token formats or plugin APIs.
+To switch to native Blood Oath endpoints instead, register the application as a public client, use authorization code with S256 PKCE and update its issuer and callback settings. Choose online [profile](issuer.md) or [UserInfo](openid-provider.md) checks, or update local verification for Oath’s audience, client ID, token type and claims. Signed OIDC ID tokens identify a login and cannot be used as API access tokens. Plan for fresh sign-ins and map subject properties explicitly. The two projects do not share database records, token formats or plugin APIs.
 
 Applications that previously consumed custom JWT properties can [request selected fields](issuer.md#share-selected-subject-fields) and validate the nested `oath_attributes` object on a live lookup or explicitly enable [signed snapshots](issuer.md#signed-subject-snapshots). Keep `iss` and `sub` as the stable identity.
 
