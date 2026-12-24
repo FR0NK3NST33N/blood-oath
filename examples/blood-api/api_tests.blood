@@ -83,3 +83,19 @@ test "a service can identify itself without gaining access to user projects" {
         assert http.call(.Post, "/api/projects", "$headers$JSON", "{}").status == 401
     }
 }
+
+test "machine status requires a key with the exact status read scope" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, Api } {
+        install()?
+        let account = provide { oath.ManageServices } { oath.ServiceAdmin.create("Monitor")? }
+        let reader = provide { oath.ManageKeys } { oath.KeyAdmin.create(account.id, "status:read", 60)? }
+        let writer = provide { oath.ManageKeys } { oath.KeyAdmin.create(account.id, "status:write", 60)? }
+        let endpoint = "/api/machine/status"
+        let headers = "${HOST}Authorization: Bearer ${reader.token}\r\n"
+        assert http.call(.Get, endpoint, HOST).status == 401
+        assert http.call(.Get, endpoint, "${HOST}Authorization: Bearer ${writer.token}\r\n").status == 403
+        assert http.call(.Get, endpoint, headers).status == 200
+        assert http.call(.Get, "/api/whoami", headers).status == 401
+        assert http.call(.Get, "/api/projects", headers).status == 401
+    }
+}

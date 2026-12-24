@@ -90,6 +90,7 @@ priv fn dispatch(req: http.Request, origin: str, limits: RateLimits, policy: Pol
         let enabled = EnabledProviders {}
         return account_request(req, origin, path, .Some(enabled))
     }
+    if path == "/api/auth/get-api-key" { return key_response(req) }
     if path == "/api/auth/get-subject" { return subject_response(req) }
     if path == "/api/auth/get-session" {
         if req.method() != .Get { return http.Response.wrong_method_json("GET") }

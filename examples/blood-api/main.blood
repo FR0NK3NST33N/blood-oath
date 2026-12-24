@@ -53,8 +53,19 @@ priv fn whoami() -> http.Response needs { oath.CurrentSubject } {
     http.Response.json(200, oath.CurrentSubject.subject().info())
 }
 
+priv fn machine_status() -> http.Response needs { oath.CurrentKey } {
+    if !oath.CurrentKey.allows("status:read") { return http.Response.status_json(403) }
+    http.Response.json(200, oath.CurrentKey.info().service_id)
+}
+
 priv fn protected_request(req: http.Request) -> http.Response
     needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    if req.route_id == 5 {
+        let result = try oath.authenticate_key(req)
+        if result is .Err(oath.Error.InvalidSession) { return http.Response.status_json(401) }
+        let .Ok(key) = result else { return http.Response.status_json(503) }
+        provide { oath.AuthenticatedKey(key) } { return machine_status() }
+    }
     if req.route_id == 4 {
         let identity = try oath.authenticate_subject(req)
         if identity is .Err(oath.Error.InvalidSession) { return http.Response.status_json(401) }
@@ -80,6 +91,7 @@ priv layer Api: http.App needs { sql.Db, std.sys.Clock, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         oath.mount(mut b, auth_config())?
         b.add(.Get, "/api/whoami", 4)?
+        b.add(.Get, "/api/machine/status", 5)?
         b.add(.Get, "/api/projects", 1)?
         b.add(.Get, "/api/projects/{id}", 2)?
         b.add(.Post, "/api/projects", 3)?

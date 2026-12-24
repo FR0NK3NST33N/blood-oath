@@ -1,9 +1,10 @@
 # Authentication events
 
-The embedded library and standalone server record authentication actions in the database table `oath_events`. Each row has a monotonic `id`, Unix time in seconds (`occurred_at`), a fixed `action`, and an internal `user_id`. For `service.*` events this field contains a service ID prefixed with `svc_`. Consumers should distinguish these from user IDs. Rejected passwords have an empty user ID. There is no payload field for names, addresses, credentials, cookies, request bodies or provider responses. Protect access to the database since user IDs still connect activity to accounts.
+The embedded library and standalone server record authentication actions in the database table `oath_events`. Each row has a monotonic `id`, Unix time in seconds (`occurred_at`), a fixed `action`, and an internal `user_id`. For `service.*` events this field contains a service ID prefixed with `svc_`. Consumers should distinguish these from user IDs. For `api_key.*` events it contains the public `key_` ID. Rejected passwords have an empty user ID. There is no payload field for names, addresses, credentials, cookies, request bodies or provider responses. Protect access to the database since user IDs still connect activity to accounts.
 
 | Actions | Meaning |
 | --- | --- |
+| `api_key.created`, `api_key.rotated`, `api_key.revoked` | Rotation records the retired ID and a creation event for the replacement. Service-wide disable emits one `service.disabled` event. |
 | `service.created`, `service.session_issued`, `service.disabled` | Service provisioning, short-lived session issuance and account deactivation |
 | `user.registered`, `email.verified` | Account creation or confirmation of a verification email |
 | `password.accepted`, `password.rejected`, `oauth.accepted` | First-factor result. Further checks can still be required. |

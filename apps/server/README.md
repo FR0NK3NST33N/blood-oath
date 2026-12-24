@@ -38,6 +38,8 @@ Expect 204 from the readiness check. Registration creates the account and sets a
 
 Use `oath service create NAME`, `oath service issue ID` and `oath service disable ID` with the same database configuration as the server. See [identity subjects](../../docs/subjects.md) for a complete example and the `/api/auth/get-subject` contract.
 
+For scoped machine access, see [API key provisioning, lookup and rotation](../../docs/api-keys.md).
+
 ## Configuration
 
 For a native build, run `cp -n apps/server/oath.example.json oath.json`, edit the copy and start `./bin/oath serve --config oath.json`. For a container, start from [container.json](container.json) and use the [Compose settings](#docker-compose). Supply the listener, origin, provider flags and database settings for your chosen driver. The optional [authentication policy fields](../../docs/configuration.md) and `rateLimits` support partial overrides. Unknown keys are rejected.

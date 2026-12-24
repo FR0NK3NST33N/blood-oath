@@ -29,6 +29,14 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
         CREATE TABLE IF NOT EXISTS oath_services (
             id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, disabled BIGINT NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS oath_api_keys (
+            id TEXT PRIMARY KEY NOT NULL, digest TEXT NOT NULL UNIQUE,
+            service_id TEXT NOT NULL REFERENCES oath_services(id) ON DELETE CASCADE,
+            scopes TEXT NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+            revoked BIGINT NOT NULL DEFAULT 0, last_used_at BIGINT NOT NULL DEFAULT 0,
+            uses BIGINT NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS oath_key_owner ON oath_api_keys(service_id);
         CREATE TABLE IF NOT EXISTS oath_service_sessions (
             digest TEXT PRIMARY KEY NOT NULL,
             service_id TEXT NOT NULL REFERENCES oath_services(id) ON DELETE CASCADE,

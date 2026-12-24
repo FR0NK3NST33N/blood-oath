@@ -38,7 +38,7 @@ unset token
 bin/oath service disable "$id"
 ```
 
-The CLI prints the token once. It expires after 15 minutes. Keep shell tracing off and protect stdout and authorization headers. Only a digest is stored. Disabling a service permanently invalidates all its sessions and prevents further issuance. [Audit events](events.md) record these operations. Scoped API keys and rotation are separate future work.
+The CLI prints the token once. It expires after 15 minutes. Keep shell tracing off and protect stdout and authorization headers. Only a digest is stored. Disabling a service permanently invalidates all its sessions and prevents further issuance. [Audit events](events.md) record these operations. For longer-lived credentials with explicit permissions, see [scoped API keys](api-keys.md).
 
 ## HTTP lookup
 

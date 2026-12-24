@@ -90,7 +90,7 @@ For your own app, [install Oath with `blood pkg add`](docs/embedded.md) and decl
 
 To try the included example instead, follow [native setup](#install-blood-for-native-development) and run `blood run projects.main` for a [protected projects API and curl walkthrough](examples/blood-api/README.md). The [application](examples/blood-api/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](apps/playground/main.blood) adds OAuth and optional mail delivery.
 
-In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1030 for Oath.
+In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1031 for Oath.
 
 ```blood
 fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -126,6 +126,8 @@ Keep client secrets on the server. Use test accounts. An ordinary sign-in never 
 ## User and service identities
 
 [Identity subjects](docs/subjects.md) let a route accept a signed-in user or a service with a short-lived bearer token. The projects example exposes both through `GET /api/whoami` and keeps project ownership user-only.
+
+[Scoped API keys](docs/api-keys.md) let machines access explicitly protected endpoints. The projects example requires `status:read` on `GET /api/machine/status`.
 
 ## Library API
 
@@ -173,6 +175,7 @@ Pass the incoming `http.Request` to `oath.handle(req, config.origin, config.rate
 | --- | --- | --- |
 | POST `/sign-up/email` | `name`, `email`, `password` | 200, session and cookie, or 202 for required email verification |
 | POST `/sign-in/email` | `email`, `password` | 200, session and cookie, or 202 for MFA or email verification |
+| GET `/get-api-key` | API key bearer | 200, key ID, service ID, scopes and expiry or `null` |
 | GET `/get-subject` | User cookie or service bearer | 200, kind, ID and name or `null` |
 | GET `/get-session` | — | 200, session or `null` |
 | GET `/list-sessions` | — | 200, array of active sessions |

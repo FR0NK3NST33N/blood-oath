@@ -1,0 +1,60 @@
+namespace oath
+
+priv fn key_request(token: str) -> http.Request fails { std.Malformed } {
+    wire_request("GET", "get-api-key", "Authorization: Bearer $token\r\n", "")?
+}
+
+test "API keys enforce exact scope membership, expiry and credential separation" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, ManageServices, ManageKeys } {
+        install()?
+        let account = ServiceAdmin.create("Reports")?
+        let invalid: Vec<str> = ["", "*", "read,read", "read,,write", "reports:Read", "read write", "read,"]
+        for scopes in invalid {
+            assert (try KeyAdmin.create(account.id, scopes, 60)) is .Err(Error.InvalidToken)
+        }
+        assert (try KeyAdmin.create(account.id, "read", 0)) is .Err(Error.InvalidToken)
+        assert (try KeyAdmin.create(account.id, "read", 31536001)) is .Err(Error.InvalidToken)
+        let issued = KeyAdmin.create(account.id, "reports:read,logs:write", 60)?
+        let req = key_request(issued.token)?
+        assert (try authenticate_subject(req)) is .Err(Error.InvalidSession)
+        assert (try authenticate(req)) is .Err(Error.InvalidSession)
+        let principal = authenticate_key(req)?
+        provide { AuthenticatedKey(principal) } {
+            assert CurrentKey.info().service_id == account.id
+            assert CurrentKey.allows("reports:read") && CurrentKey.allows("logs:write")
+            assert !CurrentKey.allows("reports") && !CurrentKey.allows("reports:write")
+            assert !CurrentKey.allows("*") && !CurrentKey.allows("reports:READ")
+        }
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        assert (try authenticate_key(req)) is .Err(Error.InvalidSession)
+        assert (try KeyAdmin.rotate(issued.id, 60)) is .Err(Error.InvalidCredentials)
+        let list = KeyAdmin.list(account.id)?
+        assert list.len() == 1 && list[0].uses == 1
+        assert !std.json.encode(list).contains(issued.token)
+        assert !std.json.encode(events_after(0)?).contains(issued.token)
+    }
+}
+
+test "key rotation and revocation roll back on audit failure" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, ManageServices, ManageKeys } {
+        install()?
+        let account = ServiceAdmin.create("Indexer")?
+        let issued = KeyAdmin.create(account.id, "read", 60)?
+        let req = key_request(issued.token)?
+        sql.exec_script("CREATE TRIGGER reject_key BEFORE INSERT ON oath_events WHEN NEW.action IN ('api_key.created','api_key.revoked') BEGIN SELECT RAISE(ABORT,'stop'); END;")?
+        assert (try KeyAdmin.rotate(issued.id, 60)) is .Err(Error.Unavailable)
+        assert (try KeyAdmin.revoke(issued.id)) is .Err(Error.Unavailable)
+        assert events_after(0)?.len() == 2 && KeyAdmin.list(account.id)?.len() == 1
+        let _ = authenticate_key(req)?
+        sql.exec_script("DROP TRIGGER reject_key;")?
+        let fresh = KeyAdmin.rotate(issued.id, 120)?
+        assert (try authenticate_key(req)) is .Err(Error.InvalidSession)
+        let _ = authenticate_key(key_request(fresh.token)?)?
+        KeyAdmin.revoke(fresh.id)?
+        assert (try authenticate_key(key_request(fresh.token)?)) is .Err(Error.InvalidSession)
+        let events = events_after(0)?
+        assert events[2].action == "api_key.rotated" && events[2].user_id == issued.id
+        assert events[3].action == "api_key.created" && events[3].user_id == fresh.id
+        assert events[4].action == "api_key.revoked"
+    }
+}

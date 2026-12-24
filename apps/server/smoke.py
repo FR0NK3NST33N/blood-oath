@@ -33,7 +33,7 @@ def request(port, path, expected, cookie="", data=None, *, window=60, bearer=Non
         body = json.dumps(data) if data is not None else None
         conn.request("POST" if body else "GET", path, body, headers)
         response = conn.getresponse()
-        if path == "/api/auth/get-subject":
+        if path in ("/api/auth/get-subject", "/api/auth/get-api-key"):
             assert response.getheader("Cache-Control") == "no-store"
             assert response.getheader("Set-Cookie") is None
         if response.status == 429:
@@ -223,7 +223,41 @@ def check_subjects(directory, port, env, cookie, user):
     assert subject(cookie, token) is None
     assert subject(token=service) is None
     assert json.loads(request(port, "/api/auth/get-session", 200, bearer=token)[1]) is None
+    def key(*args, success=True):
+        result = subprocess.run([ROOT / "bin/oath", "key", *args, "--config", "test.json"],
+                                cwd=directory, env=env, capture_output=True, timeout=10, text=True)
+        assert (result.returncode == 0) == success, (args[0], result.stderr)
+        return result.stdout.strip()
+
+    def lookup(secret, session=""):
+        return json.loads(request(port, "/api/auth/get-api-key", 200, session, bearer=secret)[1])
+
+    assert not key("create", service, "*", success=False)
+    old, secret = key("create", service, "reports:read,logs:write").split()
+    assert subject(token=secret) is None
+    assert lookup(token) is None and lookup(secret, cookie) is None
+    assert lookup(old) is None and lookup(None, cookie) is None
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lookup, [secret] * 8))
+    for info in results:
+        assert info["id"] == old and info["service_id"] == service
+        assert info["scopes"] == ["reports:read", "logs:write"]
+        assert set(info) == {"id", "service_id", "scopes", "expires_at"}
+    listing = key("list", service)
+    assert secret not in listing and "digest" not in listing
+    status, = json.loads(listing)
+    assert status["uses"] == 8 and status["last_used_at"] >= status["created_at"]
+    replacement, fresh = key("rotate", old).split()
+    assert replacement != old and fresh != secret and lookup(secret) is None
+    assert lookup(fresh)["scopes"] == info["scopes"]
+    assert not key("rotate", old, success=False)
+    _, sibling = key("create", service, "logs:read").split()
+    key("revoke", replacement)
+    assert lookup(fresh) is None and lookup(sibling) is not None
     admin("disable", service)
+    assert lookup(sibling) is None
+    assert not key("create", service, "logs:read", success=False)
+    print("API key isolation, concurrent usage, rotation, revocation and disable passed")
     assert subject(token=token) is None
     assert not admin("issue", service, success=False)
 

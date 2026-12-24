@@ -1,0 +1,163 @@
+namespace oath
+
+/// The secret is returned once and is deliberately excluded from derived serialization.
+pub struct IssuedKey {
+    pub id: str,
+    pub token: str,
+}
+
+@derive(sql.Row, std.Json)
+pub struct KeyStatus {
+    pub id: str,
+    pub service_id: str,
+    pub scopes: str,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub revoked: i64,
+    pub last_used_at: i64,
+    pub uses: i64,
+}
+
+pub service KeyAdmin {
+    fn create(service_id: str, scopes: str, seconds: i64) -> IssuedKey fails { Error };
+    fn rotate(id: str, seconds: i64) -> IssuedKey fails { Error };
+    fn revoke(id: str) fails { Error };
+    fn list(service_id: str) -> Vec<KeyStatus> fails { Error };
+}
+
+priv fn valid_scopes(value: str) -> bool {
+    if value.is_empty() || value.len() > 1024 { return false }
+    let scopes = value.split(",")
+    if scopes.len() > 32 { return false }
+    for scope in scopes {
+        if scope.is_empty() || scope.len() > 64 { return false }
+        for b in std.bytes.of_str(scope) {
+            if (b < 'a' || b > 'z') && (b < '0' || b > '9') &&
+                b != ':' && b != '.' && b != '-' && b != '_' { return false }
+        }
+        let seen = false
+        for other in scopes {
+            if scope == other {
+                if seen { return false }
+                seen = true
+            }
+        }
+    }
+    true
+}
+
+priv fn mint_key(service_id: str, scopes: str, seconds: i64) -> IssuedKey
+    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error, sql.Error } {
+    if seconds < 1 || seconds > 31536000 || !valid_scopes(scopes) { fail Error.InvalidToken }
+    let random = random_hex(16)?
+    let secret = random_hex(32)?
+    let id = "key_$random"
+    let token = "oath_key_$secret"
+    let hash = digest(token)
+    let time = now()
+    let expires = time + seconds
+    let n = sql"INSERT INTO oath_api_keys(id,digest,service_id,scopes,created_at,expires_at) SELECT $id,$hash,id,$scopes,$time,$expires FROM oath_services WHERE id=$service_id AND disabled=0".exec()?
+    if n != 1 { fail Error.InvalidCredentials }
+    record_event("api_key.created", id)?
+    IssuedKey { id, token }
+}
+
+@derive(sql.Row)
+priv struct KeyGrant { pub service_id: str, pub scopes: str }
+
+pub layer ManageKeys: KeyAdmin needs { sql.Db, std.sys.Random, std.sys.Clock } {
+    fn create(service_id: str, scopes: str, seconds: i64) -> IssuedKey fails { Error } {
+        sql.tx_write(|mut tx: sql.Tx| -> IssuedKey {
+            lock_auth(mut tx)?
+            provide { sql.InTx(tx.id()) } { mint_key(service_id, scopes, seconds)? }
+        }) catch {
+            Error.InvalidCredentials => { fail .InvalidCredentials }
+            Error.InvalidToken => { fail .InvalidToken }
+            _ => { fail .Unavailable }
+        }
+    }
+
+    fn rotate(id: str, seconds: i64) -> IssuedKey fails { Error } {
+        sql.tx_write(|mut tx: sql.Tx| -> IssuedKey {
+            lock_auth(mut tx)?
+            provide { sql.InTx(tx.id()) } {
+                let time = now()
+                let .Some(old) = sql"UPDATE oath_api_keys SET revoked=1 WHERE id=$id AND revoked=0 AND expires_at>$time RETURNING service_id,scopes".query_opt<KeyGrant>()? else { fail Error.InvalidCredentials }
+                record_event("api_key.rotated", id)?
+                mint_key(old.service_id, old.scopes, seconds)?
+            }
+        }) catch {
+            Error.InvalidCredentials => { fail .InvalidCredentials }
+            Error.InvalidToken => { fail .InvalidToken }
+            _ => { fail .Unavailable }
+        }
+    }
+
+    fn revoke(id: str) fails { Error } {
+        sql.tx_write(|mut tx: sql.Tx| {
+            lock_auth(mut tx)?
+            provide { sql.InTx(tx.id()) } {
+                let n = sql"UPDATE oath_api_keys SET revoked=1 WHERE id=$id AND revoked=0".exec()?
+                if n != 1 { fail Error.InvalidCredentials }
+                record_event("api_key.revoked", id)?
+            }
+        }) catch {
+            Error.InvalidCredentials => { fail .InvalidCredentials }
+            _ => { fail .Unavailable }
+        }
+    }
+
+    fn list(service_id: str) -> Vec<KeyStatus> fails { Error } {
+        let .Ok(rows) = try sql"SELECT id,service_id,scopes,created_at,expires_at,revoked,last_used_at,uses FROM oath_api_keys WHERE service_id=$service_id ORDER BY created_at,id".query_as<KeyStatus>() else { fail .Unavailable }
+        rows
+    }
+}
+
+@derive(sql.Row)
+priv struct KeyRow { pub id: str, pub service_id: str, pub scopes: str, pub expires_at: i64 }
+
+@derive(std.Json)
+pub struct KeyInfo {
+    pub id: str,
+    pub service_id: str,
+    pub scopes: Vec<str>,
+    pub expires_at: i64,
+}
+
+pub struct KeyPrincipal { priv info: KeyInfo }
+
+pub service CurrentKey {
+    fn info() -> KeyInfo;
+    fn allows(scope: str) -> bool;
+}
+
+pub layer AuthenticatedKey(principal: KeyPrincipal): CurrentKey {
+    fn info() -> KeyInfo { principal.info.clone() }
+    fn allows(scope: str) -> bool {
+        for granted in principal.info.scopes {
+            if granted == scope { return true }
+        }
+        false
+    }
+}
+
+/// Only explicitly key-aware routes can accept these credentials.
+pub fn authenticate_key(req: http.Request) -> KeyPrincipal needs { sql.Db, std.sys.Clock } fails { Error } {
+    if !has_bearer_header(req)? { fail .InvalidSession }
+    let .Some(token) = req.bearer() else { fail .InvalidSession }
+    if !token.starts_with("oath_key_") || token.len() != 73 { fail .InvalidSession }
+    let hash = digest(token)
+    let time = now()
+    let .Ok(found) = try sql"UPDATE oath_api_keys SET uses=uses+1,last_used_at=$time WHERE digest=$hash AND revoked=0 AND expires_at>$time AND service_id IN (SELECT id FROM oath_services WHERE disabled=0) RETURNING id,service_id,scopes,expires_at".query_opt<KeyRow>() else { fail .Unavailable }
+    let .Some(row) = found else { fail .InvalidSession }
+    KeyPrincipal { info: KeyInfo { id: row.id.clone(), service_id: row.service_id.clone(), scopes: row.scopes.split(","), expires_at: row.expires_at } }
+}
+
+priv fn key_response(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } {
+    if req.method() != .Get { return http.Response.wrong_method_json("GET") }
+    let result = try authenticate_key(req)
+    let anonymous: Option<KeyInfo> = .None
+    if result is .Err(Error.InvalidSession) { return http.Response.json(200, anonymous) }
+    let .Ok(principal) = result else { return http.Response.status_json(503) }
+    http.Response.json(200, principal.info)
+}

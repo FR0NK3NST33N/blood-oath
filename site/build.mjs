@@ -51,6 +51,7 @@ const groups = {
     ],
     ['server', 'Standalone server', 'server', 'apps/server/README.md'],
     ['subjects', 'User & service identities', 'contact', 'docs/subjects.md'],
+    ['api-keys', 'API keys', 'key-square', 'docs/api-keys.md'],
     ['storage', 'Storage', 'database', 'docs/storage.md'],
     ['configuration', 'Configuration', 'settings-2', 'docs/configuration.md'],
   ],
