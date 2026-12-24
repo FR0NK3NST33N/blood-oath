@@ -1,0 +1,81 @@
+namespace oath
+
+// Redis executes a single script per bucket. Never extend the first hit's deadline.
+priv const RATE_SCRIPT: str = """
+    local key = KEYS[1]
+    local hits = redis.call('GET', key)
+    if not hits then
+      redis.call('SET', key, 1, 'EX', ARGV[2])
+      return 0
+    end
+    local ms = redis.call('PTTL', key)
+    if ms < 0 then return -1 end
+    if tonumber(hits) >= tonumber(ARGV[1]) then return math.max(1, math.ceil(ms / 1000)) end
+    redis.call('INCR', key)
+    return 0
+    """
+
+pub struct RedisConfig {
+    pub port: u16,
+    pub prefix: str,
+    pub password: str,
+}
+
+pub fn RedisConfig.valid(config: RedisConfig) -> bool {
+    config.port != 0 && unreserved(config.prefix, 64) && !config.password.is_empty() && config.password.len() <= 512
+}
+
+priv fn redis_command(parts: Vec<str>) -> str {
+    let wire = "*${parts.len()}\r\n"
+    for part in parts {
+        wire.push("$")
+        wire.push("${part.len()}\r\n$part\r\n")
+    }
+    wire
+}
+
+// Limited to a loopback Redis or a local authenticated TLS tunnel. RESP2 replies are bounded.
+priv fn redis_reserve(config: RedisConfig, bucket: str, maximum: i64, seconds: i64) -> i64
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError, Error } {
+    if !config.valid() || bucket.len() != 64 || maximum < 1 || seconds < 1 { fail Error.Unavailable }
+    let key = "${config.prefix}:rate:$bucket"
+    let auth = redis_command(["AUTH", config.password.clone()])
+    let command = redis_command(["EVAL", RATE_SCRIPT.clone(), "1", key, "$maximum", "$seconds"])
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(config.port), .Some(std.os.Timespec { sec: 0, nsec: 250000000 }))?
+    defer { std.sys.Net.close(move fd) ?? () }
+    std.sys.Net.set_nonblocking(fd, true)?
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let deadline = std.sys.Clock.now() + 500000000
+    let authenticating = true
+    for request in [auth, command] {
+        std.sys.Net.send(fd, std.bytes.of_str(request))?
+        let bytes = std.bytes.Bytes.new()
+        loop {
+            let current = std.sys.Clock.now()
+            if current >= deadline || bytes.len() >= 64 { fail Error.Unavailable }
+            let ready: Vec<std.sys.PollEvent> = []
+            if std.sys.Poll.wait(mut poll, mut ready, .Some(deadline - current))? == 0 { fail Error.Unavailable }
+            if std.sys.Net.recv_upto(fd, mut bytes, 64)? == 0 { fail Error.Unavailable }
+            let line = std.text.from_utf8_slice(bytes.view_of()) catch { _ => { fail Error.Unavailable } }
+            if !line.ends_with("\r\n") { continue }
+            if authenticating {
+                if line != "+OK\r\n" { fail Error.Unavailable }
+                authenticating = false
+                break
+            }
+            if !line.starts_with(":") || line.len() < 4 { fail Error.Unavailable }
+            let .Ok(wait) = try std.json.decode<i64>(line[1..line.len() - 2]) else { fail Error.Unavailable }
+            if wait < 0 || wait > seconds { fail Error.Unavailable }
+            return wait
+        }
+    }
+    fail Error.Unavailable
+}
+
+pub layer RedisRates(config: RedisConfig): RateStore needs { std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    fn reserve(bucket: str, maximum: i64, seconds: i64) -> i64 fails { Error } {
+        redis_reserve(config, bucket, maximum, seconds) catch { _ => { fail .Unavailable } }
+    }
+}

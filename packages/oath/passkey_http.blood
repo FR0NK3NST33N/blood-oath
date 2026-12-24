@@ -20,7 +20,7 @@ priv fn passkey_cookie(value: str, seconds: i64) -> str {
 }
 
 priv fn passkey_request(req: http.Request, origin: str, path: str, token: str, limits: RateLimits, policy: Policy) -> http.Response
-    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    needs { RateStore, sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     let reply = passkey_dispatch(req, origin, path, token, limits, policy) catch {
         Error.InvalidSession => http.Response.error_json(401, "FRESH_LOGIN_REQUIRED", "Sign in again")
         Error.UnverifiedEmail => http.Response.status_json(403)
@@ -40,7 +40,7 @@ priv fn passkey_request(req: http.Request, origin: str, path: str, token: str, l
 }
 
 priv fn passkey_dispatch(req: http.Request, origin: str, path: str, token: str, limits: RateLimits, policy: Policy) -> http.Response
-    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { Error, sql.Error } {
+    needs { RateStore, sql.Db, std.sys.Clock, std.sys.Random } fails { Error, sql.Error } {
     if !valid_origin(origin) { return http.Response.status_json(403) }
     let .Ok(url) = try std.url.parse(origin) else { fail .Unavailable }
     let rp = url.host.clone()

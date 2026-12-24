@@ -113,3 +113,8 @@ run = "python3 -B apps/server/migrations.py && python3 -B apps/server/resilience
 description = "Exercise plugin dependencies, route selection and retained state"
 depends = ["build-server"]
 run = "python3 -B apps/server/plugin_smoke.py"
+
+[tasks.verify-redis]
+description = "Exercise two servers sharing a disposable Redis rate counter"
+depends = ["build-server"]
+run = "python3 -B apps/server/redis_smoke.py"

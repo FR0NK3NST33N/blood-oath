@@ -4,7 +4,7 @@ namespace oathserver
 priv struct Probe { pub id: str }
 
 priv layer Server(config: oath.Config, host: str): http.App
-    needs { sql.Db, std.sys.Clock, std.sys.Random, http.Client, Delivery, oath.IdTokenSigner } {
+    needs { sql.Db, std.sys.Clock, std.sys.Random, http.Client, Delivery, oath.RateStore, oath.IdTokenSigner } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/healthz", 1)?
         b.add(.Get, "/readyz", 2)?
@@ -27,14 +27,14 @@ priv layer Server(config: oath.Config, host: str): http.App
         if oath.is_hosted_route(req.route_id) { return oath.handle_hosted(req, config) }
         if oath.is_mail_route(req.route_id) {
             provide { ServerMailer } {
-                return oath.handle_email(req, config.origin, config.rate_limits, config.policy)
+                return oath.handle_email_with_rates(req, config.origin, config.rate_limits, config.policy)
             }
         }
         if oath.is_mfa_route(req.route_id) {
             let .Some(key) = config.mfa else { return http.Response.status_json(503) }
             return oath.handle_mfa(req, config.origin, key, config.policy)
         }
-        let response = oath.handle_with_providers(req, config.origin, config.providers, config.rate_limits, config.policy)
+        let response = oath.handle_providers_with_rates(req, config.origin, config.providers, config.rate_limits, config.policy)
         if config.hosted_ui { return oath.hosted_redirect(move response) }
         response
     }
@@ -156,6 +156,7 @@ pub fn main() fails { oath.Error, oath.SubjectError, ConfigError, sql.Error, std
         }
         let settings = load(args)?
         let host = validate(settings)?
+        let redis = redis_settings(settings)?
         let mailer = relay_config(settings)?
         let enabled = provide { http.DnsLookup, http.ClientFetch(.{}) } { providers(settings)? }
         let config = oath.Config { plugins: settings.plugins.clone(), oauth_clients: settings.oauth_clients.clone(), hosted_ui: settings.hosted_ui, ui_theme: settings.ui_theme.clone(), appearance: settings.appearance.clone(), mail: settings.mail, origin: settings.origin.clone(), providers: enabled, policy: auth_policy(settings), rate_limits: settings.rate_limits }
@@ -173,15 +174,15 @@ pub fn main() fails { oath.Error, oath.SubjectError, ConfigError, sql.Error, std
             }
             if settings.database_driver == "postgres" {
                 let pool = postgres_settings()?
-                provide { sql.pg.Open(pool) } { serve(settings, host, config, mailer)? }
+                provide { sql.pg.Open(pool) } { serve(settings, host, config, mailer, redis)? }
             } else {
-                provide { sql.sqlite.Open(settings.database, .{}) } { serve(settings, host, config, mailer)? }
+                provide { sql.sqlite.Open(settings.database, .{}) } { serve(settings, host, config, mailer, redis)? }
             }
         }
     }
 }
 
-priv fn serve(settings: Settings, host: str, config: oath.Config, mailer: Option<Relay>)
+priv fn serve(settings: Settings, host: str, config: oath.Config, mailer: Option<Relay>, redis: Option<oath.RedisConfig>)
     needs { sql.Db, oath.IdTokenSigner, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }
     fails { ConfigError, sql.Error, std.sys.IoError, http.RouteConflict } {
     let addr = if settings.bind == "127.0.0.1" { http.LOOPBACK } else { http.ANY_ADDR }
@@ -200,7 +201,7 @@ priv fn serve(settings: Settings, host: str, config: oath.Config, mailer: Option
         let listener = http.listen_on(addr, settings.port)?
         defer { std.sys.Net.close(move listener) ?? () }
         std.sys.Stdio.write_out("Blood Oath listening on ${settings.bind}:${settings.port} for ${settings.origin}\n")?
-        provide { RelayDelivery(mailer), Server(config, host) } {
+        provide { RelayDelivery(mailer), ConfiguredRates(redis), Server(config, host) } {
             let interval: u64 = if settings.mail { 1000 } else { 60000 }
             let options = http.ServeOptions { config: http.Config { max_body: 8192 }, tick_ms: .Some(interval) }
             let next_cleanup: u64 = 0

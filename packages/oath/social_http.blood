@@ -134,6 +134,11 @@ pub struct Providers {
 
 pub fn handle_with_providers(req: http.Request, origin: str, providers: Providers, limits: RateLimits = RateLimits {}, policy: Policy = Policy {}) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, http.Client } {
+    provide { SqlRates } { return handle_providers_with_rates(req, origin, providers, limits, policy) }
+}
+
+pub fn handle_providers_with_rates(req: http.Request, origin: str, providers: Providers, limits: RateLimits = RateLimits {}, policy: Policy = Policy {}) -> http.Response
+    needs { RateStore, sql.Db, std.sys.Random, std.sys.Clock, http.Client } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if path == "/api/auth/list-accounts" || path == "/api/auth/unlink-account" {
         let enabled = EnabledProviders {
@@ -162,7 +167,7 @@ pub fn handle_with_providers(req: http.Request, origin: str, providers: Provider
     } else if path == "/api/auth/callback/github" {
         "github"
     } else {
-        return handle(req, origin, limits, policy)
+        return handle_with_rates(req, origin, limits, policy)
     }
     if id == "apple" {
         if providers.apple is .Some(config) {

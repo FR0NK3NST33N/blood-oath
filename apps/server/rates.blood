@@ -1,0 +1,26 @@
+namespace oathserver
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct SecondaryStorage {
+    pub driver: str,
+    pub prefix: str,
+    pub port: u16 = 6379,
+}
+
+priv fn redis_settings(settings: Settings) -> Option<oath.RedisConfig> needs { std.sys.Env } fails { ConfigError } {
+    let .Some(store) = settings.secondary_storage else { return .None }
+    let config = oath.RedisConfig { port: store.port, prefix: store.prefix.clone(), password: std.sys.Env.var("OATH_REDIS_PASSWORD") ?? "" }
+    if store.driver != "redis" || !settings.rate_limits.enabled || !config.valid() { fail .InvalidRateStore }
+    .Some(config)
+}
+
+priv layer ConfiguredRates(redis: Option<oath.RedisConfig>): oath.RateStore
+    needs { sql.Db, std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    fn reserve(bucket: str, maximum: i64, seconds: i64) -> i64 fails { oath.Error } {
+        if redis is .Some(config) {
+            provide { oath.RedisRates(config) } { return oath.RateStore.reserve(bucket, maximum, seconds)? }
+        }
+        provide { oath.SqlRates } { return oath.RateStore.reserve(bucket, maximum, seconds)? }
+    }
+}

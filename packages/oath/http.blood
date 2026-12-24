@@ -71,6 +71,11 @@ priv fn login_response(req: http.Request, result: Result<Login, Error>, policy: 
 /// Mount at /api/auth. Pass a fixed HTTPS or localhost origin from trusted configuration.
 pub fn handle(req: http.Request, origin: str, limits: RateLimits = RateLimits {}, policy: Policy = Policy {}) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock } {
+    provide { SqlRates } { return handle_with_rates(req, origin, limits, policy) }
+}
+
+pub fn handle_with_rates(req: http.Request, origin: str, limits: RateLimits = RateLimits {}, policy: Policy = Policy {}) -> http.Response
+    needs { RateStore, sql.Db, std.sys.Random, std.sys.Clock } {
     let response = match (try dispatch(req, origin, limits, policy)) {
         .Ok(reply) => reply
         .Err(_) => http.Response.status_json(500)
@@ -79,7 +84,7 @@ pub fn handle(req: http.Request, origin: str, limits: RateLimits = RateLimits {}
 }
 
 priv fn dispatch(req: http.Request, origin: str, limits: RateLimits, policy: Policy) -> http.Response
-    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { sql.Error } {
+    needs { RateStore, sql.Db, std.sys.Random, std.sys.Clock } fails { sql.Error } {
     if !policy.valid() || !limits.valid() { return http.Response.status_json(503) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), COOKIE) ?? ""

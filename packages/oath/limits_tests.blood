@@ -121,3 +121,26 @@ test "mail overrides and disabled limits work without touching disabled counters
         assert handle(sign_in, ORIGIN, off).status == 401
     }
 }
+
+priv layer TestRates(wait: i64): RateStore {
+    fn reserve(bucket: str, maximum: i64, seconds: i64) -> i64 fails { Error } {
+        assert bucket == digest("/api/auth/sign-up/email:ada@example.org")
+        assert maximum == 5 && seconds == 60
+        wait
+    }
+}
+
+test "custom rate stores reject invalid waits without falling back to the SQL counter" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let body = r#"{"name":"Ada","email":"ADA@example.org","password":"short"}"#
+        for wait in [0i64, 10, -1, 61] {
+            let req = wire_request("POST", "sign-up/email", LIMIT_HEADERS, body)?
+            provide { TestRates(wait) } {
+                let reply = handle_with_rates(req, "https://app.example.org")
+                assert reply.status == (if wait == 0 { 400 } else if wait == 10 { 429 } else { 503 })
+            }
+        }
+        assert sql.scalar<i64>("SELECT COUNT(*) FROM oath_request_limits", [])? == 0
+    }
+}

@@ -120,6 +120,32 @@ Use a separate `OATH_DATABASE_URL` targeting `oath_restore`. See the PostgreSQL 
 
 Check migration status against the restored database, rehearse the upgrade there and test an existing account, an active session and a revoked session. Isolate outbound mail and provider callbacks during rehearsal. If a committed upgrade must be reversed, restore the pre-upgrade backup into a separate database and use its matching binary and secrets. There is no automatic down migration. Restoring an older snapshot can lose newer writes and revive revoked credentials. Reconcile those changes and invalidate affected credentials before reopening traffic.
 
+## Optional Redis rate limits
+
+The primary database provides `sql.Db` and keeps all durable authentication data. By default the HTTP rate limiter also uses that database. To share its counters across processes, add this optional block to the standalone configuration and set `OATH_REDIS_PASSWORD` in the server environment.
+
+```json
+{
+  "secondaryStorage": {
+    "driver": "redis",
+    "prefix": "projects-dev",
+    "port": 6379
+  }
+}
+```
+
+Use an authenticated Redis default user on IPv4 loopback. The adapter speaks RESP2 over local TCP and does not implement TLS, remote host selection or pooling. For a remote deployment use an authenticated local TLS tunnel. Choose a distinct prefix for each deployment, up to 64 ASCII letters, digits, dots, underscores, hyphens or tildes. Instances sharing counters must agree on the prefix, [budgets and window](../README.md#http-rate-limits). Startup rejects missing credentials or disabled limits with this block. Omit the block to use SQL.
+
+Each reservation opens a connection, authenticates and runs one [atomic Redis script](https://redis.io/docs/latest/develop/programmability/eval-intro/). It uses `EVAL`, `GET`, `SET`, `PTTL` and `INCR`. Keys contain a route and address digest under the configured prefix. Retries leave the original expiry intact. A rejected request returns 429 with a retry delay. A counter failure returns 503 for requests requiring that counter. There is no automatic switch to a second budget. The readiness probe checks the primary database only.
+
+Redis loss, eviction or a prefix change resets the affected budgets. Restrict access and monitor memory and eviction. Sessions, MFA attempts, proofs, refresh tokens, audit events and revocations remain in SQL. Direct library calls still require application-level defenses.
+
+### Embedded rate stores
+
+The standard handlers provide `oath.SqlRates`. To choose a backend, provide `oath.RedisRates(redis)` with an `oath.RedisConfig` containing `port`, `prefix` and `password`, or implement `oath.RateStore` yourself. Use `handle_with_rates`, `handle_providers_with_rates` and `handle_email_with_rates` for the corresponding routes. The store reserves one hashed bucket atomically and returns zero to allow a hit, positive seconds to wait, or an error. Supply the same backend on all routes.
+
+Run `mise run verify-redis` with `redis-server` and `redis-cli` on PATH. The test starts its own password-protected instance on a disposable port. It checks simultaneous requests across independent databases, namespace isolation, expiry and failure behavior.
+
 ## Transaction boundaries
 
 - **SQLite** starts multi-step writes with an immediate transaction.

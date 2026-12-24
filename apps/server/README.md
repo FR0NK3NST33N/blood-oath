@@ -102,6 +102,7 @@ Override individual [policy fields](../../docs/configuration.md) or `rateLimits`
 | `passkeys` | Defaults to false. Enable [passkey enrollment and sign-in](../../docs/passkeys.md) for verified accounts. |
 | `mail` | Optional. Set true to mount verification and recovery routes with an authenticated mail relay. Defaults to false. |
 | `auditRetentionDays` | Optional [authentication event](../../docs/events.md) retention, 1–3650 days. Defaults to 30. |
+| `secondaryStorage` | Optional [Redis rate counters](../../docs/storage.md#optional-redis-rate-limits). Set `OATH_REDIS_PASSWORD` separately. SQL is the default. |
 | `rateLimits` | Optional [per-address HTTP limits](../../README.md#http-rate-limits). Omitted values inherit the defaults below. |
 
 ### Social providers

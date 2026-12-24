@@ -27,36 +27,49 @@ priv struct RequestWindow { pub hits: i64, pub expires_at: i64 }
 // Reserve a slot before hashing a password or queuing mail. The first rejected
 // hit is a sentinel; retries cannot extend the window or overflow the counter.
 priv fn limit_request(path: str, address: str, maximum: i64, limits: RateLimits) -> Option<http.Response>
-    needs { sql.Db, std.sys.Clock } {
+    needs { RateStore } {
     if !limits.enabled { return .None }
     let .Ok(email) = try email_key(address) else { return .None }
     limit_address(path, email, maximum, limits)
 }
 
 priv fn limit_address(path: str, email: str, maximum: i64, limits: RateLimits) -> Option<http.Response>
-    needs { sql.Db, std.sys.Clock } {
+    needs { RateStore } {
     if !limits.enabled { return .None }
     let bucket = digest("$path:$email")
-    let time = now()
-    let expires = time + limits.window_seconds
-    let .Ok(row) = try sql"""
-        INSERT INTO oath_request_limits(bucket,hits,expires_at) VALUES($bucket,1,$expires)
-        ON CONFLICT(bucket) DO UPDATE SET
-          hits=CASE WHEN oath_request_limits.expires_at<=$time THEN 1 WHEN oath_request_limits.hits<=$maximum THEN oath_request_limits.hits+1 ELSE oath_request_limits.hits END,
-          expires_at=CASE WHEN oath_request_limits.expires_at<=$time THEN $expires ELSE oath_request_limits.expires_at END
-        RETURNING hits,expires_at
-        """.query_opt<RequestWindow>() else { return .Some(http.Response.status_json(503)) }
-    let .Some(window) = row else { return .Some(http.Response.status_json(503)) }
-    if window.hits <= maximum { return .None }
-    let wait = window.expires_at - time
+    let .Ok(wait) = try RateStore.reserve(bucket, maximum, limits.window_seconds) else { return .Some(http.Response.status_json(503)) }
+    if wait == 0 { return .None }
+    if wait < 0 || wait > limits.window_seconds { return .Some(http.Response.status_json(503)) }
     .Some(http.Response.error_json(429, "RATE_LIMITED", "Too many requests. Try again later.")
         .with_header("Retry-After", "$wait"))
 }
 
 priv fn limit_session_request(path: str, token: str, maximum: i64, limits: RateLimits) -> Option<http.Response>
-    needs { sql.Db, std.sys.Clock } {
+    needs { RateStore, sql.Db, std.sys.Clock } {
     if !limits.enabled { return .None }
     let .Ok(found) = try get_session(token) else { return .Some(http.Response.status_json(503)) }
     let .Some(session) = found else { return .None }
     limit_address(path, session.user.email, maximum, limits)
+}
+
+/// Reserve one hit atomically. Zero allows the request. Positive values are seconds to retry.
+pub service RateStore {
+    fn reserve(bucket: str, maximum: i64, seconds: i64) -> i64 fails { Error };
+}
+
+pub layer SqlRates: RateStore needs { sql.Db, std.sys.Clock } {
+    fn reserve(bucket: str, maximum: i64, seconds: i64) -> i64 fails { Error } {
+        let time = now()
+        let expires = time + seconds
+        let .Ok(row) = try sql"""
+            INSERT INTO oath_request_limits(bucket,hits,expires_at) VALUES($bucket,1,$expires)
+            ON CONFLICT(bucket) DO UPDATE SET
+              hits=CASE WHEN oath_request_limits.expires_at<=$time THEN 1 WHEN oath_request_limits.hits<=$maximum THEN oath_request_limits.hits+1 ELSE oath_request_limits.hits END,
+              expires_at=CASE WHEN oath_request_limits.expires_at<=$time THEN $expires ELSE oath_request_limits.expires_at END
+            RETURNING hits,expires_at
+            """.query_opt<RequestWindow>() else { fail .Unavailable }
+        let .Some(window) = row else { fail .Unavailable }
+        if window.hits <= maximum { return 0 }
+        window.expires_at - time
+    }
 }

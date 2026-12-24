@@ -644,6 +644,8 @@ Mounting checks values even when disabled. Counts change immediately. Existing c
 
 ### Counter storage
 
+SQL is the default. Configure [Redis rate counters](docs/storage.md#optional-redis-rate-limits) to share a budget across processes while keeping credentials in SQL.
+
 Run `oath.install()` at startup and `oath.purge_expired()` periodically to remove expired counters. The standalone server does both. The counter table stores a digest of the route and address, a count and an expiry. Direct library calls bypass these HTTP limits. Apply traffic limits at the edge too, since clients can rotate addresses or exhaust another user’s allowance.
 
 ## Defaults and limits
