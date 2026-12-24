@@ -41,6 +41,7 @@ pub fn complete_link(origin: str, token: str, input: Callback)
     let subject = identity.subject.clone()
     // Recheck the initiating session under the write lock after network I/O.
     sql.tx_write(|mut tx: sql.Tx| {
+        lock_auth(mut tx)?
         provide { sql.InTx(tx.id()) } {
             let user = active_user(token)?
             if !email_verified(user)? { fail .UnverifiedEmail }
@@ -76,6 +77,7 @@ priv fn usable_method(methods: SignInMethods, configured: Option<EnabledProvider
 priv fn unlink_with_providers(token: str, provider: str, configured: Option<EnabledProviders>)
     needs { sql.Db, std.sys.Clock } fails { Error } {
     sql.tx_write(|mut tx: sql.Tx| {
+        lock_auth(mut tx)?
         provide { sql.InTx(tx.id()) } {
             let user = active_user(token)?
             let n = sql"DELETE FROM oath_accounts WHERE user_id=${user.id} AND provider=$provider".exec()?

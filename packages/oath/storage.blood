@@ -1,0 +1,114 @@
+namespace oath
+
+// SQLite begins an immediate write transaction. PostgreSQL begins at READ
+// COMMITTED, so take a common lock before any reads that authorize changes.
+// It conflicts with other writers (including standalone event inserts), keeping
+// event IDs in commit order for cursor consumers. Read-only queries can proceed.
+priv fn lock_auth(mut tx: sql.Tx) needs { sql.Db } fails { sql.Error } {
+    if sql.Db.dialect() is .Postgres {
+        let _ = tx.exec(sql"LOCK TABLE oath_events IN SHARE ROW EXCLUSIVE MODE")?
+    }
+}
+
+pub fn install() needs { sql.Db } fails { sql.Error } {
+    let event_id = if sql.Db.dialect() is .Postgres {
+        "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY"
+    } else {
+        "INTEGER PRIMARY KEY AUTOINCREMENT"
+    }
+    // The PostgreSQL adapter sends the whole script as one simple query.
+    // Serialize first-time DDL when two standalone processes start together.
+    let guard = if sql.Db.dialect() is .Postgres { "SELECT pg_advisory_xact_lock(1868657768);" } else { "" }
+    sql.exec_script("""
+        $guard
+        CREATE TABLE IF NOT EXISTS oath_events (
+            id $event_id,
+            occurred_at BIGINT NOT NULL, action TEXT NOT NULL, user_id TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_event_time ON oath_events(occurred_at);
+        CREATE TABLE IF NOT EXISTS oath_users (
+            id TEXT PRIMARY KEY NOT NULL,
+            email TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            salt TEXT NOT NULL,
+            password_hash TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oath_verified (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            email TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oath_verifying (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT UNIQUE NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            expires_at BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_verifying_expiry ON oath_verifying(expires_at);
+        CREATE TABLE IF NOT EXISTS oath_mail (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            email TEXT NOT NULL,
+            purpose TEXT NOT NULL,
+            expires_at BIGINT NOT NULL,
+            UNIQUE(user_id, purpose)
+        );
+        CREATE INDEX IF NOT EXISTS oath_mail_expiry ON oath_mail(expires_at);
+        CREATE TABLE IF NOT EXISTS oath_accounts (
+            provider TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            PRIMARY KEY(provider, subject)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS oath_user_provider ON oath_accounts(user_id,provider);
+        CREATE TABLE IF NOT EXISTS oath_pending (
+            digest TEXT PRIMARY KEY NOT NULL,
+            challenge TEXT NOT NULL,
+            callback TEXT NOT NULL,
+            expires_at BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_pending_expiry ON oath_pending(expires_at);
+        CREATE TABLE IF NOT EXISTS oath_sessions (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            expires_at BIGINT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oath_session_times (
+            digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
+            created_at BIGINT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oath_mfa (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            nonce TEXT NOT NULL, sealed TEXT NOT NULL, last_step BIGINT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oath_setup (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            session_digest TEXT NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
+            nonce TEXT NOT NULL, sealed TEXT NOT NULL, expires_at BIGINT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oath_recovery (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_mfa(user_id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS oath_challenges (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id TEXT NOT NULL REFERENCES oath_mfa(user_id) ON DELETE CASCADE,
+            expires_at BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_challenge_user ON oath_challenges(user_id);
+        CREATE INDEX IF NOT EXISTS oath_challenge_expiry ON oath_challenges(expires_at);
+        CREATE TABLE IF NOT EXISTS oath_attempts (
+            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+            attempts BIGINT NOT NULL, expires_at BIGINT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS oath_request_limits (
+            bucket TEXT PRIMARY KEY NOT NULL,
+            hits BIGINT NOT NULL, expires_at BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_request_expiry ON oath_request_limits(expires_at);
+        CREATE TABLE IF NOT EXISTS oath_devices (
+            digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
+            device TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_user_sessions ON oath_sessions(user_id);
+        CREATE INDEX IF NOT EXISTS oath_expiry ON oath_sessions(expires_at);
+        """)?
+}

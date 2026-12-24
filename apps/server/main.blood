@@ -54,40 +54,51 @@ pub fn main() fails { ConfigError, sql.Error, std.sys.IoError, std.Malformed, ht
             let .Ok(key) = try oath.mfa_key(hex) else { fail .InvalidMfaKey }
             config.mfa = .Some(key)
         }
-        let addr = if settings.bind == "127.0.0.1" { http.LOOPBACK } else { http.ANY_ADDR }
-        provide { sql.sqlite.Open(settings.database, .{}), http.DnsLookup, http.ClientFetch(.{}) } {
-            oath.install()?
-            install_queue()?
-            oath.check_mfa_key(config.mfa) catch {
-                _ => { fail .InvalidMfaKey }
-            }
-            if !settings.mail {
-                let _ = sql"DELETE FROM oath_reset_queue".exec()?
-            }
-            let retention = settings.audit_retention_days
-            cleanup(retention)?
-            let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
-            defer { std.sys.Signals.close(move signals) ?? () }
-            let listener = http.listen_on(addr, settings.port)?
-            defer { std.sys.Net.close(move listener) ?? () }
-            std.sys.Stdio.write_out("Blood Oath listening on ${settings.bind}:${settings.port} for ${settings.origin}\n")?
-            provide { RelayDelivery(mailer), Server(config, host) } {
-                let interval: u64 = if settings.mail { 1000 } else { 60000 }
-                let options = http.ServeOptions { config: http.Config { max_body: 8192 }, tick_ms: .Some(interval) }
-                let next_cleanup: u64 = 0
-                http.serve_on_signals(listener, signals, options, |ms: u64| -> http.TickAction {
-                    if settings.mail {
-                        let sent: Option<()> = try process_reset(config.policy)
-                        if sent.is_none() { std.sys.Stdio.eprintln("Password reset delivery failed.") }
-                    }
-                    if ms < next_cleanup { return .Continue }
-                    next_cleanup = ms + 60000
-                    if (try cleanup(retention)) is .Err(_) {
-                        std.sys.Stdio.eprintln("Oath cleanup failed. Retrying on the next tick.")
-                    }
-                    .Continue
-                })?
-            }
+        if settings.database_driver == "postgres" {
+            let pool = postgres_settings()?
+            provide { sql.pg.Open(pool) } { serve(settings, host, config, mailer)? }
+        } else {
+            provide { sql.sqlite.Open(settings.database, .{}) } { serve(settings, host, config, mailer)? }
+        }
+    }
+}
+
+priv fn serve(settings: Settings, host: str, config: oath.Config, mailer: Option<Relay>)
+    needs { sql.Db, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }
+    fails { ConfigError, sql.Error, std.sys.IoError, http.RouteConflict } {
+    let addr = if settings.bind == "127.0.0.1" { http.LOOPBACK } else { http.ANY_ADDR }
+    provide { http.DnsLookup, http.ClientFetch(.{}) } {
+        oath.install()?
+        install_queue()?
+        oath.check_mfa_key(config.mfa) catch {
+            _ => { fail .InvalidMfaKey }
+        }
+        if !settings.mail {
+            let _ = sql"DELETE FROM oath_reset_queue".exec()?
+        }
+        let retention = settings.audit_retention_days
+        cleanup(retention)?
+        let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+        defer { std.sys.Signals.close(move signals) ?? () }
+        let listener = http.listen_on(addr, settings.port)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        std.sys.Stdio.write_out("Blood Oath listening on ${settings.bind}:${settings.port} for ${settings.origin}\n")?
+        provide { RelayDelivery(mailer), Server(config, host) } {
+            let interval: u64 = if settings.mail { 1000 } else { 60000 }
+            let options = http.ServeOptions { config: http.Config { max_body: 8192 }, tick_ms: .Some(interval) }
+            let next_cleanup: u64 = 0
+            http.serve_on_signals(listener, signals, options, |ms: u64| -> http.TickAction {
+                if settings.mail {
+                    let sent: Option<()> = try process_reset(config.policy)
+                    if sent.is_none() { std.sys.Stdio.eprintln("Password reset delivery failed.") }
+                }
+                if ms < next_cleanup { return .Continue }
+                next_cleanup = ms + 60000
+                if (try cleanup(retention)) is .Err(_) {
+                    std.sys.Stdio.eprintln("Oath cleanup failed. Retrying on the next tick.")
+                }
+                .Continue
+            })?
         }
     }
 }

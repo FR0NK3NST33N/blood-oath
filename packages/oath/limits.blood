@@ -42,8 +42,8 @@ priv fn limit_address(path: str, email: str, maximum: i64, limits: RateLimits) -
     let .Ok(row) = try sql"""
         INSERT INTO oath_request_limits(bucket,hits,expires_at) VALUES($bucket,1,$expires)
         ON CONFLICT(bucket) DO UPDATE SET
-          hits=CASE WHEN expires_at<=$time THEN 1 WHEN hits<=$maximum THEN hits+1 ELSE hits END,
-          expires_at=CASE WHEN expires_at<=$time THEN $expires ELSE expires_at END
+          hits=CASE WHEN oath_request_limits.expires_at<=$time THEN 1 WHEN oath_request_limits.hits<=$maximum THEN oath_request_limits.hits+1 ELSE oath_request_limits.hits END,
+          expires_at=CASE WHEN oath_request_limits.expires_at<=$time THEN $expires ELSE oath_request_limits.expires_at END
         RETURNING hits,expires_at
         """.query_opt<RequestWindow>() else { return .Some(http.Response.status_json(503)) }
     let .Some(window) = row else { return .Some(http.Response.status_json(503)) }

@@ -1,6 +1,6 @@
 # Authentication events
 
-The embedded library and standalone server record authentication actions in the SQLite table `oath_events`. Each row has a monotonic `id`, Unix time in seconds (`occurred_at`), a fixed `action`, and an internal `user_id`. Rejected passwords have an empty user ID. There is no payload field for names, addresses, credentials, cookies, request bodies or provider responses. Protect access to the database since user IDs still connect activity to accounts.
+The embedded library and standalone server record authentication actions in the database table `oath_events`. Each row has a monotonic `id`, Unix time in seconds (`occurred_at`), a fixed `action`, and an internal `user_id`. Rejected passwords have an empty user ID. There is no payload field for names, addresses, credentials, cookies, request bodies or provider responses. Protect access to the database since user IDs still connect activity to accounts.
 
 | Actions | Meaning |
 | --- | --- |

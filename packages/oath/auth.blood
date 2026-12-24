@@ -40,100 +40,6 @@ pub struct Login {
     pub session: Session,
 }
 
-pub fn install() needs { sql.Db } fails { sql.Error } {
-    sql.exec_script("""
-        CREATE TABLE IF NOT EXISTS oath_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            occurred_at BIGINT NOT NULL, action TEXT NOT NULL, user_id TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_event_time ON oath_events(occurred_at);
-        CREATE TABLE IF NOT EXISTS oath_users (
-            id TEXT PRIMARY KEY NOT NULL,
-            email TEXT NOT NULL UNIQUE,
-            name TEXT NOT NULL,
-            salt TEXT NOT NULL,
-            password_hash TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS oath_verified (
-            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
-            email TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS oath_verifying (
-            digest TEXT PRIMARY KEY NOT NULL,
-            user_id TEXT UNIQUE NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
-            expires_at BIGINT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_verifying_expiry ON oath_verifying(expires_at);
-        CREATE TABLE IF NOT EXISTS oath_mail (
-            digest TEXT PRIMARY KEY NOT NULL,
-            user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
-            email TEXT NOT NULL,
-            purpose TEXT NOT NULL,
-            expires_at BIGINT NOT NULL,
-            UNIQUE(user_id, purpose)
-        );
-        CREATE INDEX IF NOT EXISTS oath_mail_expiry ON oath_mail(expires_at);
-        CREATE TABLE IF NOT EXISTS oath_accounts (
-            provider TEXT NOT NULL,
-            subject TEXT NOT NULL,
-            user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
-            PRIMARY KEY(provider, subject)
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS oath_user_provider ON oath_accounts(user_id,provider);
-        CREATE TABLE IF NOT EXISTS oath_pending (
-            digest TEXT PRIMARY KEY NOT NULL,
-            challenge TEXT NOT NULL,
-            callback TEXT NOT NULL,
-            expires_at BIGINT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_pending_expiry ON oath_pending(expires_at);
-        CREATE TABLE IF NOT EXISTS oath_sessions (
-            digest TEXT PRIMARY KEY NOT NULL,
-            user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
-            expires_at BIGINT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS oath_session_times (
-            digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
-            created_at BIGINT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS oath_mfa (
-            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
-            nonce TEXT NOT NULL, sealed TEXT NOT NULL, last_step BIGINT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS oath_setup (
-            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
-            session_digest TEXT NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
-            nonce TEXT NOT NULL, sealed TEXT NOT NULL, expires_at BIGINT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS oath_recovery (
-            digest TEXT PRIMARY KEY NOT NULL,
-            user_id TEXT NOT NULL REFERENCES oath_mfa(user_id) ON DELETE CASCADE
-        );
-        CREATE TABLE IF NOT EXISTS oath_challenges (
-            digest TEXT PRIMARY KEY NOT NULL,
-            user_id TEXT NOT NULL REFERENCES oath_mfa(user_id) ON DELETE CASCADE,
-            expires_at BIGINT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_challenge_user ON oath_challenges(user_id);
-        CREATE INDEX IF NOT EXISTS oath_challenge_expiry ON oath_challenges(expires_at);
-        CREATE TABLE IF NOT EXISTS oath_attempts (
-            user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
-            attempts BIGINT NOT NULL, expires_at BIGINT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS oath_request_limits (
-            bucket TEXT PRIMARY KEY NOT NULL,
-            hits BIGINT NOT NULL, expires_at BIGINT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_request_expiry ON oath_request_limits(expires_at);
-        CREATE TABLE IF NOT EXISTS oath_devices (
-            digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
-            device TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS oath_user_sessions ON oath_sessions(user_id);
-        CREATE INDEX IF NOT EXISTS oath_expiry ON oath_sessions(expires_at);
-        """)?
-}
-
 priv fn email_key(input: str) -> str fails { Error } {
     if input.len() > 254 { fail .InvalidEmail }
     let email = std.text.ascii_lower_str(input.trim())
@@ -195,6 +101,7 @@ pub fn begin_sign_up(name: str, email: str, password: str, policy: Policy = Poli
     let hash = hash_password(password, salt)?
     let token = random_hex(32)?
     sql.tx_write(|mut tx: sql.Tx| -> SignIn {
+        lock_auth(mut tx)?
         let n = tx.exec(sql"INSERT INTO oath_users(id,email,name,salt,password_hash) VALUES($id,$key,$display,$salt,$hash) ON CONFLICT(email) DO NOTHING")?
         if n == 0 { fail .EmailTaken }
         let user = User { id: id.clone(), email: key.clone(), name: display.clone() }
@@ -257,6 +164,7 @@ pub fn begin_sign_in(email: str, password: str, policy: Policy = Policy {}) -> S
     let user = User { id: row.id.clone(), email: key, name: row.name.clone() }
     let token = random_hex(32)?
     sql.tx_write(|mut tx: sql.Tx| -> SignIn {
+        lock_auth(mut tx)?
         provide { sql.InTx(tx.id()) } {
             record_event("password.accepted", user.id)?
             first_factor(user, token, row.password_hash, policy)?
@@ -280,6 +188,7 @@ pub fn change_password(token: str, current: str, replacement: str, policy: Polic
     let fresh = random_hex(32)?
     let key = digest(token)
     sql.tx_write(|mut tx: sql.Tx| -> Login {
+        lock_auth(mut tx)?
         // Recheck both credentials under the write lock after the expensive hashes.
         let time = now()
         let n = tx.exec(sql"UPDATE oath_users SET salt=$salt,password_hash=$hash WHERE id=${row.id} AND password_hash=${row.password_hash} AND id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?

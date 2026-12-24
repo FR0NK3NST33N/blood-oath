@@ -6,7 +6,8 @@ priv struct Settings {
     pub origin: str,
     pub bind: str,
     pub port: u16,
-    pub database: str,
+    pub database: str = "",
+    pub database_driver: str = "sqlite",
     pub google: bool,
     pub github: bool,
     pub mail: bool = false,
@@ -61,7 +62,10 @@ priv fn validate(settings: Settings) -> str fails { ConfigError } {
     if settings.port == 0 || (settings.bind != "127.0.0.1" && settings.bind != "0.0.0.0") {
         fail .InvalidListener
     }
-    if settings.database.trim().is_empty() || settings.database == ":memory:" || settings.database.starts_with("file:") {
+    if settings.database_driver == "postgres" {
+        if !settings.database.is_empty() { fail .InvalidDatabase }
+    } else if settings.database_driver != "sqlite" || settings.database.trim().is_empty() ||
+        settings.database == ":memory:" || settings.database.starts_with("file:") || settings.database.contains("://") {
         fail .InvalidDatabase
     }
     let .Ok(url) = try std.url.parse(settings.origin) else { fail .InvalidOrigin }
@@ -90,4 +94,13 @@ priv fn providers(settings: Settings) -> oath.Providers needs { std.sys.Env } fa
         enabled.github = .Some(oath.GitHubConfig { client_id: id, client_secret: secret })
     }
     enabled
+}
+
+priv fn postgres_settings() -> sql.pg.PoolConfig needs { std.sys.Env } fails { ConfigError } {
+    let url = std.sys.Env.var("OATH_DATABASE_URL") ?? ""
+    if url.trim().is_empty() { fail .InvalidDatabase }
+    let .Ok(connection) = try pg.Config.from_url(url) else { fail .InvalidDatabase }
+    if connection.host != "127.0.0.1" && connection.host != "localhost" &&
+        !(connection.sslmode is .Require || connection.sslmode is .VerifyFull) { fail .InvalidDatabase }
+    sql.pg.PoolConfig.from_pg(connection)
 }

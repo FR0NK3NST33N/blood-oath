@@ -65,6 +65,7 @@ priv fn claim_email(token: str, purpose: str, owner: str)
 pub fn verify_email(session_token: str, token: str)
     needs { sql.Db, std.sys.Clock } fails { Error } {
     sql.tx_write(|mut tx: sql.Tx| {
+        lock_auth(mut tx)?
         provide { sql.InTx(tx.id()) } {
             let owner = verification_owner(session_token)?
             let row = claim_email(token, "verify", owner.id)?
@@ -102,6 +103,7 @@ pub fn reset_password(token: str, replacement: str, policy: Policy = Policy {})
     let salt = random_hex(16)?
     let hash = hash_password(replacement, salt)?
     sql.tx_write(|mut tx: sql.Tx| {
+        lock_auth(mut tx)?
         provide { sql.InTx(tx.id()) } {
             let row = claim_email(token, "reset", expected.id)?
             let n = sql"UPDATE oath_users SET salt=$salt,password_hash=$hash WHERE id=${row.id} AND password_hash<>''".exec()?

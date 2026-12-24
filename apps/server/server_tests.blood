@@ -160,3 +160,27 @@ test "reset jobs coalesce and expire, and failures consume the job once" {
         assert sql"DELETE FROM oath_reset_queue".exec()? == 0
     }
 }
+
+test "database drivers are explicit and server credentials stay out of JSON" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let settings = load(["serve"])?
+        assert settings.database_driver == "sqlite"
+        settings.database = "postgres://localhost/example"
+        assert (try validate(settings)) is .Err(ConfigError.InvalidDatabase)
+        settings.database_driver = "postgres"
+        assert (try validate(settings)) is .Err(ConfigError.InvalidDatabase)
+        settings.database = ""
+        assert validate(settings)? == "localhost:8787"
+        assert (try postgres_settings()) is .Err(ConfigError.InvalidDatabase)
+        for url in ["bad-url", "postgres://user@db.example.org/oath", "postgres://user@db.example.org/oath?sslmode=disable"] {
+            std.sys.Env.Test.set("OATH_DATABASE_URL", url)
+            assert (try postgres_settings()) is .Err(ConfigError.InvalidDatabase)
+        }
+        for url in ["postgres://user@127.0.0.1/oath?sslmode=disable", "postgres://user@db.example.org/oath?sslmode=verify-full"] {
+            std.sys.Env.Test.set("OATH_DATABASE_URL", url)
+            assert (try postgres_settings()) is .Ok(_)
+        }
+        settings.database_driver = "unknown"
+        assert (try validate(settings)) is .Err(ConfigError.InvalidDatabase)
+    }
+}

@@ -114,6 +114,7 @@ priv fn social_login(provider: str, identity: Identity, policy: Policy) -> SignI
     let token = random_hex(32)?
     let new_id = random_hex(16)?
     sql.tx_write(|mut tx: sql.Tx| -> SignIn {
+        lock_auth(mut tx)?
         provide { sql.InTx(tx.id()) } {
             let row = resolve_account(provider, identity, new_id)?
             let user = User { id: row.id.clone(), email: row.email.clone(), name: row.name.clone() }

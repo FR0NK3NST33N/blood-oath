@@ -51,6 +51,7 @@ pub fn sign_out(token: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } 
     if token.len() != 64 { return }
     let key = digest(token)
     sql.tx_write(|mut tx: sql.Tx| {
+        lock_auth(mut tx)?
         provide { sql.InTx(tx.id()) } {
             let _ = sql"DELETE FROM oath_verifying WHERE digest=$key".exec()?
             let removed = sql"DELETE FROM oath_sessions WHERE digest=$key RETURNING user_id".query_opt<SessionOwner>()?
@@ -64,6 +65,7 @@ pub fn revoke_sessions(token: str) needs { sql.Db, std.sys.Clock } fails { Error
     let key = digest(token)
     let time = now()
     sql.tx_write(|mut tx: sql.Tx| {
+        lock_auth(mut tx)?
         let _ = tx.exec(sql"INSERT INTO oath_events(occurred_at,action,user_id) SELECT $time,'sessions.revoked',user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time")?
         let _ = tx.exec(sql"DELETE FROM oath_verifying WHERE user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
         let _ = tx.exec(sql"DELETE FROM oath_challenges WHERE user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time)")?
@@ -139,6 +141,7 @@ pub fn revoke_session(token: str, id: str) -> bool needs { sql.Db, std.sys.Clock
             // Recheck both sessions and ownership at deletion time.
             let time = now()
             let done = sql.tx_write(|mut tx: sql.Tx| -> bool {
+                lock_auth(mut tx)?
                 provide { sql.InTx(tx.id()) } {
                     let found = sql"DELETE FROM oath_sessions WHERE digest=${row.digest} AND expires_at>$time AND user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time) RETURNING user_id".query_opt<SessionOwner>()?
                     let .Some(owner) = found else { return false }

@@ -177,7 +177,7 @@ def check_qr(port, setup):
     print("All three QR sizes decoded to their provisioning URIs")
 
 
-def smoke(scan_qr=False):
+def smoke(scan_qr=False, *, postgres_url=None):
     with tempfile.TemporaryDirectory() as directory:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -185,6 +185,10 @@ def smoke(scan_qr=False):
         env = dict(os.environ, OATH_MFA_KEY=secrets.token_hex(32))
         config = json.loads((ROOT / "apps/server/oath.example.json").read_text())
         config.update(port=port, origin=f"http://localhost:{port}")
+        if postgres_url:
+            env["OATH_DATABASE_URL"] = postgres_url
+            del config["database"]
+            config["databaseDriver"] = "postgres"
         Path(directory, "test.json").write_text(json.dumps(config))
         with running(directory, port, env):
             cookie, body = request(port, "/api/auth/sign-up/email", 200, data={

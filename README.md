@@ -23,6 +23,10 @@ The project pins Blood 0.0.20 through mise's GitHub backend. On this Mac, mise 2
 
 The initial fetch records package provenance on a new machine. `mise run verify` verifies locked dependencies, checks the package, lints project files and runs optimized native tests. Use `mise run test` during development. SQLite runs in process, including a test that closes and reopens a temporary database. No database service or Docker container is required.
 
+## Storage
+
+SQLite is the default. The [storage guide](docs/storage.md) covers PostgreSQL, embedded driver selection, transaction locking and the disposable PostgreSQL test suite.
+
 ## Standalone authentication server
 
 Run `mise run serve` to start the persistent JSON API at `http://localhost:8787`. Use `mise run build-server` to create `bin/oath`. See the [server guide](apps/server/README.md) for the CLI, configuration, Docker Compose, reverse proxy setup and a session walkthrough. Bring your own UI and optionally [configure an HTTP mail relay](apps/server/README.md#email-delivery).
@@ -272,7 +276,7 @@ The models assume atomic database claims. The recovery model gives one writer ex
 
 ## Authentication events
 
-See [authentication events](docs/events.md) for the redacted SQLite audit stream, `oath.EventSink` hooks, retention and cursor handling. Direct `sign_out` calls now require `std.sys.Clock` alongside `sql.Db` to timestamp the event.
+See [authentication events](docs/events.md) for the redacted audit stream, `oath.EventSink` hooks, retention and cursor handling. Direct `sign_out` calls now require `std.sys.Clock` alongside `sql.Db` to timestamp the event.
 
 ## Configuration
 
@@ -280,7 +284,7 @@ See the [shared policy guide](docs/configuration.md) for app identity, session l
 
 ## HTTP rate limits
 
-The embedded and standalone HTTP handlers share SQLite counters. By default each route has a separate 60-second window per normalized email address, starting on its first request. For authenticated requests the address comes from the session. Both successful and unsuccessful attempts count.
+The embedded and standalone HTTP handlers share database counters. By default each route has a separate 60-second window per normalized email address, starting on its first request. For authenticated requests the address comes from the session. Both successful and unsuccessful attempts count.
 
 | Route under `/api/auth` | Default requests per window |
 |---|---:|

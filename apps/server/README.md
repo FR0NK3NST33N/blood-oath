@@ -12,7 +12,7 @@ mise run build-server
 ./bin/oath serve --config apps/server/oath.example.json
 ```
 
-Without `--config`, `oath serve` uses the same settings as [the example](oath.example.json). The server binds IPv4 loopback on port 8787, opens `./oath.db`, installs the schema and enables password authentication. Run one instance per database. Stop with Ctrl-C or SIGTERM to drain requests.
+Without `--config`, `oath serve` uses the same settings as [the example](oath.example.json). The server binds IPv4 loopback on port 8787, opens `./oath.db`, installs the schema and enables password authentication. Run one instance per SQLite file. For PostgreSQL, see the [storage guide](../../docs/storage.md). Stop with Ctrl-C or SIGTERM to drain requests.
 
 Use a separate cookie jar from the other localhost examples. Cookies on the same host can cross ports. In a second shell, try the following with a fresh test address.
 
@@ -33,13 +33,14 @@ The first session lookup returns the user and expiry. The second returns JSON `n
 
 ## Configuration
 
-Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitly. Supply the six required fields. The optional [authentication policy fields](../../docs/configuration.md) and `rateLimits` support partial overrides. Unknown keys are rejected.
+Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitly. Supply the listener, origin, provider flags and database settings for your chosen driver. The optional [authentication policy fields](../../docs/configuration.md) and `rateLimits` support partial overrides. Unknown keys are rejected.
 
 | Field | Meaning |
 | --- | --- |
 | `origin` | Exact public HTTPS origin, or HTTP on localhost. Omit trailing slash and default port. Auth requests must carry its Host including any non-default port. POST requests must also carry the exact Origin. |
 | `bind` | `127.0.0.1` for local use or `0.0.0.0` inside an isolated network. |
 | `port` | Internal TCP port from 1 through 65535. |
+| `databaseDriver` | Defaults to `sqlite`. For `postgres`, supply `OATH_DATABASE_URL` and omit `database`. See [the PostgreSQL example](oath.postgres.example.json). |
 | `database` | Persistent SQLite file relative to the working directory or an absolute path. The parent directory must exist and allow the service to write the database and its sidecars. |
 | `google` | Set true to read `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from the server environment. |
 | `github` | Set true to read `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` from the server environment. |
@@ -87,7 +88,7 @@ Oath sends a JSON POST with `Authorization: Bearer …` and four string fields, 
 
 **Frontend integration.** The message contains a link to the configured origin with a fragment of `/#verify-email=TOKEN` or `/#reset-password=TOKEN`. Serve your frontend at the root. Read the fragment before loading third-party scripts, clear it with `history.replaceState`, and keep the token in memory. Ask for confirmation or a new password before POSTing to the [corresponding route](../../README.md#email-verification-and-recovery). Verification requires the original browser cookie. See [required verification](../../docs/configuration.md#require-email-verification) for the 202 response and follow-up sign-in.
 
-**Delivery behavior.** Verification sends synchronously. A relay failure returns 500. Reset requests return 204 after queuing a valid address, before account lookup. The SQLite queue temporarily contains normalized addresses and timestamps, never tokens. Duplicate pending addresses coalesce. The server claims one job per second, discards jobs aged five minutes or more and clears queued jobs when started with mail disabled. Only password accounts receive reset messages. A failed or interrupted delivery can lose a claimed job. Request a fresh link to retry. Relay calls run on the server loop and can delay other requests. This implementation is intended for low-volume testing.
+**Delivery behavior.** Verification sends synchronously. A relay failure returns 500. Reset requests return 204 after queuing a valid address, before account lookup. The database queue temporarily contains normalized addresses and timestamps, never tokens. Duplicate pending addresses coalesce. The server claims one job per second, discards jobs aged five minutes or more and clears queued jobs when started with mail disabled. Only password accounts receive reset messages. A failed or interrupted delivery can lose a claimed job. Request a fresh link to retry. Relay calls run on the server loop and can delay other requests. This implementation is intended for low-volume testing.
 
 `mise run smoke-server` exercises the full flow with a disposable local HTTP receiver, including sign-in after verification, reset replay rejection and session revocation.
 

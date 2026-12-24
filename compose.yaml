@@ -4,6 +4,7 @@ services:
     image: blood-oath:local
     command: ["serve", "--config", "/etc/oath.json"]
     environment:
+      - OATH_DATABASE_URL
       - OATH_MFA_KEY
       - OATH_MAIL_URL
       - OATH_MAIL_FROM
