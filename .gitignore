@@ -22,3 +22,7 @@ apps/playground/oath.db*
 example/oath.db*
 /examples/go-api/go-api
 /bin/oath-go
+/clients/dotnet/bin/
+/clients/dotnet/obj/
+/examples/aspnet-api/bin/
+/examples/aspnet-api/obj/

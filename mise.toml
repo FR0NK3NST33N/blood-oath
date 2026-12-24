@@ -76,3 +76,12 @@ run = """
 (cd examples/go-api && go build -o ../../bin/oath-go .)
 python3 -B contracts/v1/check_client.py bin/oath-go
 """
+
+[tasks.verify-dotnet]
+tools = { dotnet = "10.0.405" }
+description = "Test ASP.NET Core authentication against native Oath and v1 failure cases"
+depends = ["build-server"]
+run = """
+dotnet build examples/aspnet-api -c Release -warnaserror
+python3 -B contracts/v1/check_client.py dotnet examples/aspnet-api/bin/Release/net10.0/Example.dll
+"""
