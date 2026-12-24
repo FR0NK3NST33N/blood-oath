@@ -1,0 +1,176 @@
+namespace oath
+
+priv fn count_action(action: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.scalar<i64>("SELECT COUNT(*) FROM oath_events WHERE action=?", [.Text(action.clone())])?
+}
+
+test "parallel MFA challenges share one recovery proof and commit one new session" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Random.Live, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("oath-mfa")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(std.r#test.TempDir.path(dir), "auth.db")
+        provide { sql.sqlite.Open(path, readers: 2) } {
+            install()?
+            let key = test_key()?
+            let login = sign_up("Ada", "ada@example.org", "correct horse")?
+            let setup = begin_enrollment(key, login.token, "")?
+            let recovery = confirm_enrollment(key, login.token, current_code(setup)?)?
+            let a = challenge_for_ada()?
+            let b = challenge_for_ada()?
+            let code = recovery.codes[0].clone()
+            let (left, right) = all {
+                try complete_mfa(key, a, code),
+                try complete_mfa(key, b, code)
+            }
+            assert (left is .Ok(_) && right is .Err(Error.InvalidCode)) ||
+                (right is .Ok(_) && left is .Err(Error.InvalidCode))
+            assert list_sessions(login.token)?.len() == 2
+        }
+        provide { sql.sqlite.Open(path, .{}) } {
+            assert count_action("mfa.recovery_used")? == 1
+            assert count_action("session.created")? == 2
+            assert sql.scalar<i64>("SELECT COUNT(*) FROM oath_recovery", [])? == 9
+            assert sql.scalar<i64>("SELECT COUNT(*) FROM oath_challenges", [])? == 1
+        }
+    }
+}
+
+test "two reset commits select one password and revoke the prior session" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, std.tasks.PoolTasks } {
+        install()?
+        let email = "ada@example.org"
+        let old = sign_up("Ada", email, "original password")?
+        let .Some(reset) = request_password_reset(email)? else { assert false; return }
+        let (a, b) = all {
+            try reset_password(reset.token, "first replacement"),
+            try reset_password(reset.token, "second replacement")
+        }
+        assert (a is .Ok(_) && b is .Err(Error.InvalidToken)) ||
+            (b is .Ok(_) && a is .Err(Error.InvalidToken))
+        assert count_action("password.reset")? == 1
+        assert get_session(old.token)?.is_none()
+        assert (try sign_in(email, "original password")) is .Err(Error.InvalidCredentials)
+        let first = try sign_in(email, "first replacement")
+        let second = try sign_in(email, "second replacement")
+        assert (first is .Ok(_)) == (a is .Ok(_))
+        assert (second is .Ok(_)) == (b is .Ok(_))
+    }
+}
+
+test "password reset racing with sign-in leaves no old-password session" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, std.tasks.PoolTasks } {
+        install()?
+        let email = "ada@example.org"
+        let original = sign_up("Ada", email, "original password")?
+        let .Some(reset) = request_password_reset(email)? else { assert false; return }
+        let (login, changed) = all {
+            try sign_in(email, "original password"),
+            try reset_password(reset.token, "new password")
+        }
+        assert changed is .Ok(_)
+        match login {
+            .Ok(early) => { assert get_session(early.token)?.is_none() }
+            .Err(error) => { assert error == Error.InvalidCredentials }
+        }
+        assert get_session(original.token)?.is_none()
+        assert sql.scalar<i64>("SELECT COUNT(*) FROM oath_sessions", [])? == 0
+        assert count_action("password.reset")? == 1
+        let _ = sign_in(email, "new password")?
+    }
+}
+
+test "concurrent session revocation records only the winning deletion" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, std.tasks.PoolTasks } {
+        install()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let b = sign_in("ada@example.org", "correct horse")?
+        let target = public_id(digest(b.token))
+        let (first, second) = all {
+            try revoke_session(a.token, target),
+            try revoke_session(a.token, target)
+        }
+        assert (first is .Ok(true) && second is .Ok(false)) ||
+            (second is .Ok(true) && first is .Ok(false))
+        assert count_action("session.revoked")? == 1
+        assert get_session(a.token)?.is_some()
+        assert get_session(b.token)?.is_none()
+    }
+}
+
+test "revoke-all wins over a concurrent MFA completion in either commit order" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, std.tasks.PoolTasks } {
+        install()?
+        let key = test_key()?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let setup = begin_enrollment(key, login.token, "")?
+        let recovery = confirm_enrollment(key, login.token, current_code(setup)?)?
+        let challenge = challenge_for_ada()?
+        let code = recovery.codes[0].clone()
+        let (proof, revoked) = all {
+            try complete_mfa(key, challenge, code),
+            try revoke_sessions(login.token)
+        }
+        assert revoked is .Ok(_)
+        assert proof is .Ok(_) || proof is .Err(Error.InvalidCode)
+        let used: i64 = if proof is .Ok(_) { 1 } else { 0 }
+        assert count_action("mfa.recovery_used")? == used
+        assert sql.scalar<i64>("SELECT COUNT(*) FROM oath_recovery", [])? == 10 - used
+        assert sql.scalar<i64>("SELECT COUNT(*) FROM oath_sessions", [])? == 0
+        assert sql.scalar<i64>("SELECT COUNT(*) FROM oath_challenges", [])? == 0
+    }
+}
+
+test "a stale password snapshot cannot issue a session, verification grant or MFA challenge" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let email = "ada@example.org"
+        let login = sign_up("Ada", email, "original password")?
+        // Stop between the expensive password check and the write transaction.
+        let snapshot = verify(email, "original password")?
+        let fresh = change_password(login.token, "original password", "replacement password")?
+        let user = login.session.user
+        for mode in 0..3 {
+            let policy = Policy {}
+            if mode == 1 { policy.password.require_email_verification = true }
+            if mode == 2 {
+                let key = test_key()?
+                let setup = begin_enrollment(key, fresh.token, "")?
+                let _ = confirm_enrollment(key, fresh.token, current_code(setup)?)?
+            }
+            let token = random_hex(32)?
+            let rejected = sql.tx_write(|mut tx: sql.Tx| -> bool {
+                provide { sql.InTx(tx.id()) } {
+                    first_factor(user, token, snapshot.password_hash, policy)?
+                    false
+                }
+            }) catch {
+                Error.InvalidCredentials => true
+                _ => { assert false; false }
+            }
+            assert rejected
+        }
+        assert list_sessions(fresh.token)?.len() == 1
+        assert sql.scalar<i64>("SELECT COUNT(*) FROM oath_verifying", [])? == 0
+        assert sql.scalar<i64>("SELECT COUNT(*) FROM oath_challenges", [])? == 0
+    }
+}
+
+test "failed session audit insertion rolls back proof consumption and its audit records" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let key = test_key()?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let setup = begin_enrollment(key, login.token, "")?
+        let recovery = confirm_enrollment(key, login.token, current_code(setup)?)?
+        let challenge = challenge_for_ada()?
+        sql.exec_script("CREATE TRIGGER refuse_audit BEFORE INSERT ON oath_events WHEN NEW.action='session.created' BEGIN SELECT RAISE(ABORT, 'test failure'); END;")?
+        assert (try complete_mfa(key, challenge, recovery.codes[0])) is .Err(Error.Unavailable)
+        assert count_action("mfa.recovery_used")? == 0
+        assert count_action("mfa.verified")? == 0
+        assert list_sessions(login.token)?.len() == 1
+        sql.exec_script("DROP TRIGGER refuse_audit")?
+        let _ = complete_mfa(key, challenge, recovery.codes[0])?
+        assert count_action("mfa.recovery_used")? == 1
+        assert count_action("mfa.verified")? == 1
+    }
+}

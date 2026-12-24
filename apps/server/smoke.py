@@ -15,7 +15,7 @@ from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from queue import Queue
-from threading import Thread
+from threading import Barrier, Thread
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,11 +33,27 @@ def request(port, path, expected, cookie="", data=None, *, window=60):
             assert response.getheader("Cache-Control") == "no-store"
             assert response.getheader("Set-Cookie") is None
         if expected is None:
+            if response.status >= 400:
+                assert response.getheader("Set-Cookie") is None
+            response.read()
             return response.status
         assert response.status == expected, (path, response.status)
         return response.getheader("Set-Cookie", "").split(";")[0], response.read()
     finally:
         conn.close()
+
+
+def compete(port, path, attempts):
+    """Release distinct HTTP clients together and preserve the caller order."""
+    start = Barrier(len(attempts), timeout=5)
+
+    def send(attempt):
+        cookie, data = attempt
+        start.wait()
+        return request(port, "/api/auth/" + path, None, cookie, data)
+
+    with ThreadPoolExecutor(max_workers=len(attempts)) as pool:
+        return list(pool.map(send, attempts))
 
 
 @contextmanager
@@ -117,13 +133,18 @@ def check_mail(directory, port, config, env):
                 assert json.loads(request(port, "/api/auth/get-session", 200, pending)[1]) is None
                 request(port, "/api/auth/send-verification-email", 204, pending, {})
                 proof = {"token": read_token("verify-email")}
-                request(port, "/api/auth/verify-email", 204, pending, proof)
+                assert sorted(compete(port, "verify-email", [(pending, proof)] * 2)) == [204, 401]
                 cookie, _ = request(port, "/api/auth/sign-in/email", 200, data=credentials)
                 for address in ["unknown@example.org", credentials["email"]]:
                     request(port, "/api/auth/request-password-reset", 204, data={"email": address})
-                reset = {"token": read_token("reset-password"), "newPassword": "my new password"}
-                request(port, "/api/auth/reset-password", 204, data=reset)
+                reset_token = read_token("reset-password")
+                choices = [{"token": reset_token, "newPassword": f"replacement password {i}"} for i in range(2)]
+                results = compete(port, "reset-password", [("", choice) for choice in choices])
+                assert sorted(results) == [204, 400]
+                reset = choices[results.index(204)]
+                rejected = choices[results.index(400)]
                 request(port, "/api/auth/reset-password", 400, data=reset)
+                request(port, "/api/auth/sign-in/email", 401, data=dict(credentials, password=rejected["newPassword"]))
                 assert json.loads(request(port, "/api/auth/get-session", 200, cookie)[1]) is None
                 request(port, "/api/auth/sign-in/email", 200, data=dict(credentials, password=reset["newPassword"]))
                 assert messages.empty()
@@ -196,11 +217,10 @@ def smoke(scan_qr=False):
             request(port, "/api/auth/revoke-sessions", 204, cookie, {})
             registration = {"name": "Grace", "email": "grace@example.org", "password": "short"}
 
-            def attempt(_):
-                return request(port, "/api/auth/sign-up/email", None, data=registration)
-
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                assert sorted(pool.map(attempt, range(8))) == [400] * 5 + [429] * 3
+            statuses = compete(port, "sign-up/email", [("", registration)] * 8)
+            assert sorted(statuses) == [400] * 5 + [429] * 3
+            valid = dict(registration, email="race@example.org", password="a strong example")
+            assert sorted(compete(port, "sign-up/email", [("", valid)] * 2)) == [200, 409]
         with running(directory, port, env):
             _, body = request(port, "/api/auth/get-session", 200, cookie)
             assert json.loads(body) is None
@@ -213,6 +233,21 @@ def smoke(scan_qr=False):
                 login, body = request(port, "/api/auth/mfa/verify", 200, challenge, {"code": code})
                 assert login.startswith("__Host-oath=") and json.loads(body)["user"] == user
                 request(port, "/api/auth/mfa/verify", 401, challenge, {"code": codes[1]})
+            challenges = [request(port, "/api/auth/sign-in/email", 202, data=credentials)[0]
+                          for _ in range(2)]
+            assert challenges[0] != challenges[1]
+            results = compete(port, "mfa/verify", [(c, {"code": codes[1]}) for c in challenges])
+            assert sorted(results) == [200, 401]
+            # A losing claim cannot burn the other challenge or grant a cookie.
+            loser = challenges[results.index(401)]
+            request(port, "/api/auth/mfa/verify", 200, loser, {"code": codes[2]})
+            one = request(port, "/api/auth/sign-in/email", 202, data=credentials)[0]
+            results = compete(port, "mfa/verify", [(one, {"code": c}) for c in codes[3:5]])
+            assert sorted(results) == [200, 401]
+            unused = codes[3 + results.index(401)]
+            fresh = request(port, "/api/auth/sign-in/email", 202, data=credentials)[0]
+            request(port, "/api/auth/mfa/verify", 200, fresh, {"code": unused})
+        print("Concurrent registration, MFA challenge and recovery proof claims passed")
         config["rateLimits"] = {"windowSeconds": 120, "signUp": 1}
         Path(directory, "test.json").write_text(json.dumps(config))
         registration["email"] = "limits@example.org"

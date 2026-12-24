@@ -14,6 +14,15 @@ run = [
   "blood test --engine native --release",
 ]
 
+[tasks.concurrency]
+env = { BLOOD_NO_VERDICT_CACHE = "1" }
+description = "Exercise competing SQLite transactions and synchronized HTTP requests"
+depends = ["build-server"]
+run = [
+  "blood test --engine native --release packages/oath/concurrency_tests.blood",
+  "python3 apps/server/smoke.py",
+]
+
 [tasks.model]
 description = "Check OAuth, email and MFA replay models"
 run = "blood test --engine native packages/oath/replay_tests.blood"
