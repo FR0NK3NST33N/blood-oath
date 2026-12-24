@@ -87,7 +87,7 @@ Use the [TypeScript](../clients/typescript/README.md#verify-jwt-access-tokens-of
 
 Run `mise run verify-access` to issue and refresh a real token, revoke it online, stop the issuer and run [the same checks](../contracts/access/check.py) in all four languages. The suite includes signed claim changes, retired keys and previous keys during rollover. Run `mise run verify-clients` to include the existing session contracts.
 
-For other languages, configure a JWT library for [JWT access tokens](https://www.rfc-editor.org/rfc/rfc9068.html#section-4). Require the exact `at+jwt` type, RS256 signature from a trusted `kid`, matching `iss`, `aud` and `client_id`, nonempty `sub`, `jti` and `scope`, and `iat <= now < exp` with at most 300 seconds between issuance and expiry. Reject ID tokens. The payload is readable. It omits names, email and custom fields. Fetch [consented attributes](#share-selected-subject-fields) online when needed.
+For other languages, configure a JWT library for [JWT access tokens](https://www.rfc-editor.org/rfc/rfc9068.html#section-4). Require the exact `at+jwt` type, RS256 signature from a trusted `kid`, matching `iss`, `aud` and `client_id`, nonempty `sub`, `jti` and `scope`, and `iat <= now < exp` with at most 300 seconds between issuance and expiry. Reject ID tokens. The payload is readable. It omits names and email. Custom fields require [explicit opt-in](#signed-subject-snapshots). Fetch [consented attributes](#share-selected-subject-fields) online when needed.
 
 ## Client flow
 
@@ -169,6 +169,34 @@ The profile or UserInfo response adds a single claim. For example, the OAuth res
 Oath reads stored user attributes on each lookup. Only matching fields appear, with their original JSON types. Clearing the record yields an empty object. An incompatible record fails the request. Check each field your application requires and handle missing values explicitly. Keep sensitive data out of consent labels and logs.
 
 Ordinary scopes omit the claim. ID tokens never contain these fields. Refresh preserves the approved scope. The issuer uses the SQL records provisioned through the subject administrator, independently of any resolver supplied to embedded application code.
+
+### Signed subject snapshots
+
+With a JWT registration and a nonempty `subjectFields` list, set `jwtAttributes: true` on the client to include a snapshot in the access token. The default is false. For example, a registration using the employee schema can include these settings.
+
+```json
+{
+  "id": "notes",
+  "name": "Notes",
+  "redirectUri": "https://notes.example.org/cb",
+  "accessTokens": {"strategy":"jwt","audience":"https://api.example.org","lifetime":"2m"},
+  "subjectFields": ["employee.teamId", "employee.level"],
+  "jwtAttributes": true
+}
+```
+
+Request `profile oath:attributes`. In the SDK options set `attributes: true` in TypeScript or Rust, `Attributes: true` in Go or .NET. The hosted page warns about offline disclosure. Custom consent pages must display the warning when the preview includes `snapshot: true` and return that flag, the audience and the exact fields on approval.
+
+At exchange and refresh the issuer validates the stored record against its schema and copies only approved fields. The resulting `oath_attributes` map uses qualified names and JSON strings, booleans and safe integers. Oath rejects tokens larger than 3,500 characters and rolls back the exchange. Keep the field list small and avoid sensitive information. Anyone holding a JWT can read it. A snapshot can remain valid after a change, removal or sign-out until the token expires. Use a live lookup for current data.
+
+| SDK | Signed fields | Value types |
+| --- | --- | --- |
+| TypeScript | `claims.oath_attributes` | string, number or boolean |
+| Go | `claims.Attributes` | string, int64 or bool |
+| .NET | `claims.Attributes` | JsonElement primitives |
+| Rust | `claims.oath_attributes` | Attribute enum |
+
+Treat missing fields as unavailable. Require the specific names and types your application expects before using them. Never convert arbitrary fields into roles.
 
 ## OAuth client SDKs
 

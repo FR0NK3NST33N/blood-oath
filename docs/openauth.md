@@ -23,7 +23,7 @@ Both projects can host sign-in and issue OAuth tokens. Choose based on how your 
 
 Blood Oath is not a drop-in replacement for the OpenAuth SDK. Register the application as a public client, use authorization code with S256 PKCE and update its issuer and callback settings. Choose online [profile](issuer.md) or [UserInfo](openid-provider.md) checks, or update local verification for Oath’s audience, client ID, token type and claims. Signed OIDC ID tokens identify a login and cannot be used as API access tokens. Plan for fresh sign-ins and map subject properties explicitly. The two projects do not share database records, token formats or plugin APIs.
 
-Applications that previously consumed custom JWT properties can [request selected fields](issuer.md#share-selected-subject-fields) and validate the nested `oath_attributes` object on a live lookup. Keep `iss` and `sub` as the stable identity.
+Applications that previously consumed custom JWT properties can [request selected fields](issuer.md#share-selected-subject-fields) and validate the nested `oath_attributes` object on a live lookup or explicitly enable [signed snapshots](issuer.md#signed-subject-snapshots). Keep `iss` and `sub` as the stable identity.
 
 ## Blood Oath limits
 

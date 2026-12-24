@@ -7,6 +7,7 @@ pub struct OAuthClient {
     pub name: str,
     pub redirect_uri: str,
     pub access_tokens: AccessTokens = AccessTokens {},
+    pub jwt_attributes: bool = false,
     pub subject_fields: Vec<str> = [],
 }
 
@@ -21,6 +22,7 @@ priv fn unreserved(value: str, limit: u64) -> bool {
 
 pub fn valid_clients(clients: Vec<OAuthClient>, signing: bool = false) -> bool {
     for client in clients {
+        if client.jwt_attributes && (client.access_tokens.strategy != "jwt" || client.subject_fields.is_empty()) { return false }
         if !valid_access(client.access_tokens) || (client.access_tokens.strategy == "jwt" && !signing) { return false }
         if !unreserved(client.id, 128) || !valid_label(client.name) { return false }
         let uri = client.redirect_uri
@@ -51,7 +53,8 @@ priv fn registered(config: Config, id: str) -> Option<OAuthClient> {
 
 priv fn client_binding(origin: str, client: OAuthClient) -> str {
     if client.access_tokens.strategy == "jwt" || client.access_tokens.lifetime != "5m" {
-        return digest("tokens|$origin|${std.json.encode(client.id)}|${std.json.encode(client.redirect_uri)}|${std.json.encode(client.access_tokens)}|${std.json.encode(client.subject_fields)}")
+        let purpose = if client.jwt_attributes { "snapshot" } else { "tokens" }
+        return digest("$purpose|$origin|${std.json.encode(client.id)}|${std.json.encode(client.redirect_uri)}|${std.json.encode(client.access_tokens)}|${std.json.encode(client.subject_fields)}")
     }
     if !client.subject_fields.is_empty() {
         return digest("attributes|$origin|${client.id}|${client.redirect_uri}|${std.json.encode(client.subject_fields)}")

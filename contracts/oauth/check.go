@@ -67,6 +67,11 @@ func main() {
 	if options.Audience != "" {
 		v, err := c.Verify(ctx, pair.AccessToken)
 		check(err == nil && v.Subject == options.Subject)
+		if options.Attributes {
+			for _, a := range []oath.Attributes{p.Attributes, v.Attributes} {
+				check(len(a) == 3 && a["employee.team"] == "A" && a["employee.level"] == int64(3) && a["employee.active"] == true)
+			}
+		}
 		_, err = c.Verify(ctx, pair.AccessToken+"x")
 		check(err != nil)
 	}

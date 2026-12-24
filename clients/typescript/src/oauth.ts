@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { AccessVerifier, type AccessClaims } from "./access.js";
+import { AccessVerifier, attributes, type Attributes, type AccessClaims } from "./access.js";
 
 export interface OAuthOptions {
   issuer: string;
@@ -7,6 +7,7 @@ export interface OAuthOptions {
   redirectUri: string;
   /** Set for JWT registrations only. */
   audience?: string;
+  attributes?: boolean;
 }
 
 export interface Tokens {
@@ -14,10 +15,10 @@ export interface Tokens {
   refresh_token: string;
   token_type: "Bearer";
   expires_in: number;
-  scope: "profile";
+  scope: "profile" | "profile oath:attributes";
 }
 
-export interface Profile { iss: string; client_id: string; sub: string; name: string }
+export interface Profile { oath_attributes?: Attributes; iss: string; client_id: string; sub: string; name: string }
 
 export class OAuthError extends Error {
   constructor() { super("Blood Oath OAuth request failed"); }
@@ -57,7 +58,7 @@ export class OAuthClient {
     const verifier = randomBytes(32).toString("hex");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const query = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri,
-      response_type: "code", scope: "profile", state, code_challenge: challenge, code_challenge_method: "S256" });
+      response_type: "code", scope: this.#scope(), state, code_challenge: challenge, code_challenge_method: "S256" });
     const until = Date.now() + 600_000;
     let used = false;
     return {
@@ -103,12 +104,14 @@ export class OAuthClient {
     } catch { throw new OAuthError(); }
   }
 
+  #scope() { return this.#options.attributes ? "profile oath:attributes" : "profile"; }
+
   async #tokens(form: Record<string, string>): Promise<Tokens> {
     const { access_token, refresh_token, token_type, expires_in, scope } = await this.#request("/oauth/token", form);
     if (typeof access_token !== "string" || !this.#access(access_token) || typeof refresh_token !== "string" ||
-        !refreshPattern.test(refresh_token) || token_type !== "Bearer" || scope !== "profile" ||
+        !refreshPattern.test(refresh_token) || token_type !== "Bearer" || scope !== this.#scope() ||
         typeof expires_in !== "number" || !Number.isInteger(expires_in) || expires_in < 1 || expires_in > 300) throw new OAuthError();
-    return { access_token, refresh_token, token_type, expires_in, scope };
+    return { access_token, refresh_token, token_type, expires_in, scope: this.#scope() };
   }
 
   #access(token: string) {
@@ -127,9 +130,10 @@ export class OAuthClient {
 
   async profile(token: string): Promise<Profile> {
     if (!this.#access(token)) throw new OAuthError();
-    const { iss, client_id, sub, name } = await this.#request("/oauth/profile", undefined, token);
+    const { iss, client_id, sub, name, oath_attributes } = await this.#request("/oauth/profile", undefined, token);
     if (iss !== this.#options.issuer || client_id !== this.#options.clientId ||
         typeof sub !== "string" || !sub || typeof name !== "string" || !name) throw new OAuthError();
+    if (this.#options.attributes) return { iss, client_id, sub, name, oath_attributes: attributes(oath_attributes) };
     return { iss, client_id, sub, name };
   }
 

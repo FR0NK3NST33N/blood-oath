@@ -71,6 +71,9 @@ def check_openid(directory, port, config, env, running, cookie, user):
                 call("authorize?" + urlencode(dict(params, scope=invalid)), [400])
             call("authorize?" + urlencode(dict(params, client_id="calendar", redirect_uri=CLIENTS[1]["redirectUri"])), [400])
             approval["fields"] = fields
+            if preview.get("snapshot"):
+                call("consent", [400], data=approval)
+                approval["snapshot"] = True
         target = call("consent", [200], data=approval)["url"]
         code, = parse_qs(urlsplit(target).query)["code"]
         return dict(grant_type="authorization_code", client_id=client["id"], code=code,
@@ -144,12 +147,14 @@ def check_openid(directory, port, config, env, running, cookie, user):
     print("OAuth and OpenID attribute consent, live filtering and policy changes passed")
     settings.write_text(json.dumps(dict(config, openidProvider=True)))
     policy = dict(strategy="jwt", audience="https://api.example.org", lifetime="2m")
-    clients = [dict(CLIENTS[0], accessTokens=policy),
+    clients = [dict(CLIENTS[0], accessTokens=policy, subjectFields=fields, jwtAttributes=True),
                dict(CLIENTS[1], accessTokens=dict(strategy="opaque", lifetime="90s"))]
-    jwt_config = dict(config, openidProvider=True, oauthClients=clients)
+    jwt_config = dict(custom, openidProvider=True, oauthClients=clients)
     settings.write_text(json.dumps(dict(jwt_config, openidProvider=False)))
     command(directory, env, "migrate", success=False)
     settings.write_text(json.dumps(jwt_config))
+
+    command(directory, env, "subject", "set", "user", user["id"], payload.name)
 
     def check_access(pair, public):
         header, claims = verify_signature(pair["access_token"], public)
@@ -172,6 +177,14 @@ def check_openid(directory, port, config, env, running, cookie, user):
         call("userinfo", [401], bearer=jwt["id_token"])
         call("userinfo", [401], bearer=jwt["access_token"] + "x")
         assert call("userinfo", [200], bearer=jwt["access_token"])["sub"] == user["id"]
+        snapshot = call("token", [200], form=grant("profile oath:attributes", fields=fields))
+        _, data = verify_signature(snapshot["access_token"], keys)
+        assert data["oath_attributes"] == {"employee.level": 3}
+        command(directory, env, "subject", "clear", "user", user["id"])
+        assert call("profile", [200], bearer=snapshot["access_token"])["oath_attributes"] == {}
+        changed = call("token", [200], form=dict(grant_type="refresh_token", client_id="notes", refresh_token=snapshot["refresh_token"]))
+        _, data = verify_signature(changed["access_token"], keys)
+        assert data["oath_attributes"] == {}
         pending = grant("profile")
     with running(directory, port, dict(env, OATH_OIDC_KEY_FILE=str(second))):
         check_access(jwt, rotated)

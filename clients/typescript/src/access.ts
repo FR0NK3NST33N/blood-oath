@@ -6,7 +6,19 @@ export interface AccessRequirements {
   clientId: string;
 }
 
+export type Attributes = Record<string, boolean | number | string>;
+
+export function attributes(value: unknown): Attributes {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length > 32) throw new Error("Invalid attributes");
+  for (const [key, v] of Object.entries(value)) {
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,63}\.[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key) ||
+        !(typeof v === "boolean" || Number.isSafeInteger(v) || (typeof v === "string" && Buffer.byteLength(v) <= 512))) throw new Error("Invalid field");
+  }
+  return value as Attributes;
+}
+
 export interface AccessClaims {
+  oath_attributes?: Attributes;
   iss: string;
   aud: string;
   client_id: string;
@@ -29,11 +41,13 @@ function bytes(value: string): Buffer {
 function object(part: string, count: number) {
   const text = decoder.decode(bytes(part));
   const value = JSON.parse(text);
-  // Oath headers and claims are flat. Count separators outside quoted strings
-  // as well as parsed members so duplicate names cannot disappear in JSON.parse.
+  // Count members before and after parsing, including the optional flat field map.
+  const extended = count === 8 && Object.hasOwn(value, "oath_attributes");
+  const nested = extended ? Object.keys(attributes(value.oath_attributes)).length : 0;
+  if (extended) count++;
   if (!value || typeof value !== "object" || Array.isArray(value) ||
       Object.keys(value).length !== count ||
-      text.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length !== count + 1) throw new Error("Invalid JWT object");
+      text.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length !== count + nested + 1) throw new Error("Invalid JWT object");
   return value as Record<string, unknown>;
 }
 
@@ -76,13 +90,15 @@ export class AccessVerifier {
       if (typ !== "at+jwt" || alg !== "RS256" || typeof kid !== "string") return null;
       const key = this.#keys.get(kid);
       if (!key || !verify("sha256", Buffer.from(head + "." + body), key, bytes(signature))) return null;
-      const { iss, aud, client_id, sub, jti, scope, iat, exp } = object(body, 8);
+      const { iss, aud, client_id, sub, jti, scope, iat, exp, oath_attributes } = object(body, 8);
       const now = Math.floor(Date.now() / 1000);
       if (iss !== this.#expected.issuer || aud !== this.#expected.audience || client_id !== this.#expected.clientId ||
           typeof sub !== "string" || !sub || typeof jti !== "string" || !jti || typeof scope !== "string" || !scope ||
           typeof iat !== "number" || typeof exp !== "number" || !Number.isSafeInteger(iat) || !Number.isSafeInteger(exp) ||
           iat < 0 || iat > now || exp <= now || exp - iat > 300) return null;
-      return { iss, aud, client_id, sub, jti, scope, iat, exp };
+      const result = { iss, aud, client_id, sub, jti, scope, iat, exp };
+      if (oath_attributes === undefined) return result;
+      return scope.endsWith(" oath:attributes") ? { ...result, oath_attributes: attributes(oath_attributes) } : null;
     } catch {
       return null;
     }

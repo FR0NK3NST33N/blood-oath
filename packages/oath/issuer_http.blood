@@ -69,10 +69,10 @@ priv fn authorization(config: Config, query: str) -> Option<GrantRequest> {
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields: true)
-priv struct Decision { pub query: str, pub decision: str, pub user: str, pub fields: Vec<str> = [], pub audience: str = "" }
+priv struct Decision { pub query: str, pub decision: str, pub user: str, pub fields: Vec<str> = [], pub audience: str = "", pub snapshot: bool = false }
 
 @derive(std.Json)
-priv struct FieldConsent { pub name: str, pub redirect: str, pub scope: str, pub fields: Vec<str>, pub audience: str }
+priv struct FieldConsent { pub name: str, pub redirect: str, pub scope: str, pub fields: Vec<str>, pub audience: str, pub snapshot: bool }
 
 @derive(std.Json)
 priv struct ConsentInfo { pub name: str, pub redirect: str, pub scope: str }
@@ -91,15 +91,16 @@ priv fn consent(req: http.Request, config: Config) -> http.Response
     let .Some(session) = get_session(token)? else { return http.Response.status_json(401) }
     if session.user.id != input.user { return http.Response.status_json(403) }
     let audience = auth.client.access_tokens.audience
+    let snapshot = auth.client.jwt_attributes && auth.scope.ends_with(" oath:attributes")
     if input.decision == "preview" {
         if !audience.is_empty() || auth.scope.ends_with(" oath:attributes") {
             let fields: Vec<str> = if auth.scope.ends_with(" oath:attributes") { auth.client.subject_fields.clone() } else { [] }
-            return http.Response.json(200, FieldConsent { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone(), scope: auth.scope.clone(), fields, audience: audience.clone() })
+            return http.Response.json(200, FieldConsent { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone(), scope: auth.scope.clone(), fields, audience: audience.clone(), snapshot })
         }
         return http.Response.json(200, ConsentInfo { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone(), scope: auth.scope.clone() })
     }
     let result = if input.decision == "approve" {
-        if input.audience != audience { return oauth_error("invalid_request") }
+        if input.snapshot != snapshot || input.audience != audience { return oauth_error("invalid_request") }
         if auth.scope.ends_with(" oath:attributes") && std.json.encode(input.fields) != std.json.encode(auth.client.subject_fields) {
             return oauth_error("invalid_request")
         }
@@ -230,7 +231,8 @@ priv fn issuer_dispatch(req: http.Request, config: Config) -> http.Response
     } else { return oauth_error("unsupported_grant_type") }
     if proof.is_empty() { return oauth_error("invalid_request") }
     let requested_scope = if grant == "refresh_token" { field_value(fields, "scope") } else { "" }
-    let context = ExchangeContext { keys: config.openid.clone(), origin: config.origin.clone(), client_id: client.id.clone(), access_tokens: client.access_tokens.clone(), requested_scope }
+    let snapshot_fields: Vec<str> = if client.jwt_attributes { client.subject_fields.clone() } else { [] }
+    let context = ExchangeContext { plugins: config.plugins.clone(), snapshot_fields, keys: config.openid.clone(), origin: config.origin.clone(), client_id: client.id.clone(), access_tokens: client.access_tokens.clone(), requested_scope }
     let .Some(tokens) = redeem(binding, proof, verifier, grant == "refresh_token", context)? else { return oauth_error("invalid_grant") }
     redemption_response(tokens)
 }

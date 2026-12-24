@@ -16,7 +16,7 @@ if (first.probe) {
   process.exit(0);
 }
 const { issuer, clientId, redirectUri, audience, subject } = first;
-const client = createClient({ issuer, clientId, redirectUri, audience });
+const client = createClient({ issuer, clientId, redirectUri, audience, attributes:first.attributes });
 const pending = client.authorize();
 console.log(pending.url);
 const { callback, invalid } = await read();
@@ -27,6 +27,11 @@ assert.equal((await client.profile(pair.access_token)).sub, subject);
 if (audience) {
   const results = await Promise.all(Array.from({length: 8}, () => client.verify(pair.access_token)));
   for (const claims of results) assert.equal(claims?.sub, subject);
+  if (first.attributes) {
+    const fields = {"employee.team":"A", "employee.level":3, "employee.active":true};
+    assert.deepEqual(results[0].oath_attributes, fields);
+    assert.deepEqual((await client.profile(pair.access_token)).oath_attributes, fields);
+  }
   assert.equal(await client.verify(pair.access_token + "x"), null);
 }
 const fresh = await client.refresh(pair.refresh_token);

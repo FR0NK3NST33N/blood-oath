@@ -43,6 +43,14 @@ Check((await client.ProfileAsync(pair.AccessToken)).Sub == subject);
 if (options.Audience != null)
 {
     Check((await client.VerifyAsync(pair.AccessToken))?.Subject == subject);
+    if (options.Attributes)
+    {
+        var signed = (await client.VerifyAsync(pair.AccessToken))!.Attributes!;
+        var live = (await client.ProfileAsync(pair.AccessToken)).OathAttributes!;
+        foreach (var fields in new[] { signed, live })
+            Check(fields.Count == 3 && fields["employee.team"].GetString() == "A"
+                && fields["employee.level"].GetInt64() == 3 && fields["employee.active"].GetBoolean());
+    }
     Check(await client.VerifyAsync(pair.AccessToken + "x") == null);
 }
 var next = await client.RefreshAsync(pair.RefreshToken);

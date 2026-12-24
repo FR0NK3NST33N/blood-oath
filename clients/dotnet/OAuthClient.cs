@@ -7,15 +7,16 @@ using Microsoft.AspNetCore.WebUtilities;
 
 namespace BloodOath;
 
-public sealed record OAuthOptions(string Issuer, string ClientId, string RedirectUri, string? Audience = null);
+public sealed record OAuthOptions(string Issuer, string ClientId, string RedirectUri, string? Audience = null, bool Attributes = false);
 public sealed record Tokens(string AccessToken, string RefreshToken, string TokenType, int ExpiresIn, string Scope);
-public sealed record Profile(string Iss, string ClientId, string Sub, string Name);
+public sealed record Profile(string Iss, string ClientId, string Sub, string Name, Dictionary<string, JsonElement>? OathAttributes = null);
 public sealed class OAuthException() : Exception("Blood Oath OAuth request failed");
 
 /// <summary>Reuse a client across requests to share connections and the public key cache.</summary>
 public sealed class OAuthClient : IDisposable
 {
     private readonly OAuthOptions options;
+    private string Scope => options.Attributes ? "profile oath:attributes" : "profile";
     private readonly HttpClient http = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false, UseCookies = false, UseProxy = false, ActivityHeadersPropagator = null
@@ -61,7 +62,7 @@ public sealed class OAuthClient : IDisposable
             Url = QueryHelpers.AddQueryString(o.Issuer + "/oauth/authorize", new Dictionary<string, string?>
             {
                 ["client_id"] = o.ClientId, ["redirect_uri"] = o.RedirectUri, ["state"] = state,
-                ["response_type"] = "code", ["scope"] = "profile", ["code_challenge_method"] = "S256",
+                ["response_type"] = "code", ["scope"] = client.Scope, ["code_challenge_method"] = "S256",
                 ["code_challenge"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))
             });
         }
@@ -116,7 +117,7 @@ public sealed class OAuthClient : IDisposable
     {
         var t = await Request<Tokens>("/oauth/token", ct, form);
         if (!Access(t.AccessToken) || !RefreshToken(t.RefreshToken) || t.TokenType != "Bearer"
-            || t.Scope != "profile" || t.ExpiresIn is < 1 or > 300) throw new OAuthException();
+            || t.Scope != Scope || t.ExpiresIn is < 1 or > 300) throw new OAuthException();
         return t;
     }
 
@@ -137,6 +138,7 @@ public sealed class OAuthClient : IDisposable
         if (!Access(token)) throw new OAuthException();
         var p = await Request<Profile>("/oauth/profile", ct, token: token);
         if (p.Iss != options.Issuer || p.ClientId != options.ClientId || string.IsNullOrEmpty(p.Sub)
+            || (options.Attributes && (p.OathAttributes == null || !AccessVerifier.ValidFields(p.OathAttributes)))
             || string.IsNullOrEmpty(p.Name)) throw new OAuthException();
         return p;
     }

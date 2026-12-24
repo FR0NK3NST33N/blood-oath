@@ -19,6 +19,8 @@ pub struct OAuthOptions {
     pub client_id: String,
     pub redirect_uri: String,
     pub audience: Option<String>,
+    #[serde(default)]
+    pub attributes: bool,
 }
 #[derive(Deserialize)]
 pub struct Tokens {
@@ -30,6 +32,8 @@ pub struct Tokens {
 }
 #[derive(Deserialize)]
 pub struct Profile {
+    #[serde(default, deserialize_with = "super::access::decode_fields")]
+    pub oath_attributes: Option<super::Attributes>,
     pub iss: String,
     pub client_id: String,
     pub sub: String,
@@ -114,6 +118,13 @@ impl Authorization {
 }
 
 impl OAuthClient {
+    fn scope(&self) -> &'static str {
+        if self.options.attributes {
+            "profile oath:attributes"
+        } else {
+            "profile"
+        }
+    }
     pub fn new(o: OAuthOptions) -> Result<Self, OAuthError> {
         let redirect = Url::parse(&o.redirect_uri).map_err(|_| OAuthError)?;
         if origin(&o.issuer, false).is_none()
@@ -160,7 +171,7 @@ impl OAuthClient {
             ("redirect_uri", &o.redirect_uri),
             ("state", &state),
             ("response_type", "code"),
-            ("scope", "profile"),
+            ("scope", self.scope()),
             ("code_challenge_method", "S256"),
             ("code_challenge", &challenge),
         ]);
@@ -244,7 +255,7 @@ impl OAuthClient {
         if !self.access(&t.access_token)
             || !refresh_token(&t.refresh_token)
             || t.token_type != "Bearer"
-            || t.scope != "profile"
+            || t.scope != self.scope()
             || !(1..=300).contains(&t.expires_in)
         {
             return Err(OAuthError);
@@ -275,6 +286,7 @@ impl OAuthClient {
                 .map_err(|_| OAuthError)?;
         if p.iss != self.options.issuer
             || p.client_id != self.options.client_id
+            || (self.options.attributes && p.oath_attributes.is_none())
             || p.sub.is_empty()
             || p.name.is_empty()
         {

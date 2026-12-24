@@ -17,6 +17,8 @@ pub struct AccessRequirements {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccessClaims {
+    #[serde(default, deserialize_with = "decode_fields")]
+    pub oath_attributes: Option<Attributes>,
     pub iss: String,
     pub aud: String,
     pub client_id: String,
@@ -59,6 +61,59 @@ pub struct InvalidAccessConfig;
 pub struct AccessVerifier {
     expected: AccessRequirements,
     keys: HashMap<String, Vec<u8>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Attribute {
+    Text(String),
+    Integer(i64),
+    Boolean(bool),
+}
+pub type Attributes = HashMap<String, Attribute>;
+
+pub(super) fn decode_fields<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Attributes>, D::Error> {
+    struct Fields;
+    impl<'de> serde::de::Visitor<'de> for Fields {
+        type Value = Attributes;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an object with unique subject fields")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> Result<Self::Value, M::Error> {
+            let mut fields = Attributes::new();
+            while let Some((key, value)) = map.next_entry()? {
+                if fields.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate subject field"));
+                }
+            }
+            Ok(fields)
+        }
+    }
+    let fields = d.deserialize_map(Fields)?;
+    let valid = fields.len() <= 32
+        && fields.iter().all(|(name, v)| {
+            name.split('.').count() == 2
+                && name.split('.').all(|s| {
+                    !s.is_empty()
+                        && s.len() <= 64
+                        && s.as_bytes()[0].is_ascii_alphabetic()
+                        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                })
+                && match v {
+                    Attribute::Text(t) => t.len() <= 512,
+                    Attribute::Integer(n) => n.unsigned_abs() <= 9007199254740991,
+                    Attribute::Boolean(_) => true,
+                }
+        });
+    if !valid {
+        return Err(serde::de::Error::custom("invalid subject fields"));
+    }
+    Ok(Some(fields))
 }
 
 fn identifier(s: &str) -> bool {
@@ -133,6 +188,7 @@ impl AccessVerifier {
             && c.client_id == self.expected.client_id
             && !c.sub.is_empty()
             && !c.scope.is_empty()
+            && (c.oath_attributes.is_none() || c.scope.ends_with(" oath:attributes"))
             && !c.jti.is_empty()
             && c.iat <= now
             && c.exp > now

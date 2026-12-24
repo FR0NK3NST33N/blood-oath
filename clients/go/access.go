@@ -17,15 +17,59 @@ import (
 )
 
 type AccessRequirements struct{ Issuer, Audience, ClientID string }
+type Attributes map[string]any
+
+var fieldName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}\.[A-Za-z][A-Za-z0-9_]{0,63}$`)
+
+func (a *Attributes) UnmarshalJSON(data []byte) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return errAccessConfig
+	}
+	attrs := Attributes{}
+	for d.More() {
+		k, e := d.Token()
+		key, ok := k.(string)
+		if e != nil || !ok || !fieldName.MatchString(key) || attrs[key] != nil || len(attrs) >= 32 {
+			return errAccessConfig
+		}
+		v, e := d.Token()
+		if e != nil {
+			return errAccessConfig
+		}
+		switch value := v.(type) {
+		case bool:
+			attrs[key] = value
+		case string:
+			if len(value) > 512 {
+				return errAccessConfig
+			}
+			attrs[key] = value
+		case json.Number:
+			n, e := value.Int64()
+			if e != nil || n < -9007199254740991 || n > 9007199254740991 {
+				return errAccessConfig
+			}
+			attrs[key] = n
+		default:
+			return errAccessConfig
+		}
+	}
+	*a = attrs
+	return nil
+}
+
 type AccessClaims struct {
-	Issuer    string `json:"iss"`
-	Audience  string `json:"aud"`
-	ClientID  string `json:"client_id"`
-	Subject   string `json:"sub"`
-	Scope     string `json:"scope"`
-	ID        string `json:"jti"`
-	IssuedAt  int64  `json:"iat"`
-	ExpiresAt int64  `json:"exp"`
+	Attributes Attributes `json:"oath_attributes"`
+	Issuer     string     `json:"iss"`
+	Audience   string     `json:"aud"`
+	ClientID   string     `json:"client_id"`
+	Subject    string     `json:"sub"`
+	Scope      string     `json:"scope"`
+	ID         string     `json:"jti"`
+	IssuedAt   int64      `json:"iat"`
+	ExpiresAt  int64      `json:"exp"`
 }
 
 type AccessVerifier struct {
@@ -87,9 +131,14 @@ func accessObject(part string, dest any, names ...string) bool {
 	for _, name := range names {
 		missing[name] = true
 	}
+	optional := len(names) == 8
 	for d.More() {
 		t, e := d.Token()
 		name, ok := t.(string)
+		if optional && name == "oath_attributes" {
+			missing[name] = true
+			optional = false
+		}
 		if e != nil || !ok || !missing[name] {
 			return false
 		}
@@ -122,7 +171,7 @@ func (v *AccessVerifier) Verify(token string) (AccessClaims, bool) {
 	now := time.Now().Unix()
 	if !accessObject(p[1], &c, "iss", "aud", "client_id", "sub", "scope", "jti", "iat", "exp") ||
 		c.Issuer != v.expected.Issuer || c.Audience != v.expected.Audience || c.ClientID != v.expected.ClientID ||
-		c.Subject == "" || c.Scope == "" || c.ID == "" || c.IssuedAt < 0 || c.IssuedAt > now || c.ExpiresAt <= now || c.ExpiresAt-c.IssuedAt > 300 {
+		(c.Attributes != nil && !strings.HasSuffix(c.Scope, " oath:attributes")) || c.Subject == "" || c.Scope == "" || c.ID == "" || c.IssuedAt < 0 || c.IssuedAt > now || c.ExpiresAt <= now || c.ExpiresAt-c.IssuedAt > 300 {
 		return zero, false
 	}
 	return c, true

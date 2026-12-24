@@ -40,15 +40,22 @@ pub struct AccessClaims {
     pub iat: i64,
     pub exp: i64,
     pub jti: str,
+    pub oath_attributes: Option<std.json.Value>,
 }
 
 priv fn signed_access(context: ExchangeContext, user: str, scope: str, time: i64, expires: i64, id: str) -> str
-    needs { IdTokenSigner } fails { Error } {
+    needs { sql.Db, IdTokenSigner } fails { Error } {
     let .Some(keys) = context.keys else { fail .Unavailable }
     let header = AccessHeader { alg: "RS256", typ: "at+jwt", kid: keys.public_set.keys[0].kid.clone() }
-    let claims = AccessClaims { iss: context.origin.clone(), aud: context.access_tokens.audience.clone(),
-        sub: user.clone(), client_id: context.client_id.clone(), scope: scope.clone(), iat: time, exp: expires, jti: id.clone() }
-    let input = "${jwt_part(std.json.encode(header))}.${jwt_part(std.json.encode(claims))}"
+    let claims = "{\"iss\":${std.json.encode(context.origin)},\"aud\":${std.json.encode(context.access_tokens.audience)}"
+    claims.push(",\"sub\":${std.json.encode(user)},\"client_id\":${std.json.encode(context.client_id)}")
+    claims.push(",\"scope\":${std.json.encode(scope)},\"iat\":$time,\"exp\":$expires,\"jti\":${std.json.encode(id)}")
+    if !context.snapshot_fields.is_empty() && scope.ends_with(" oath:attributes") {
+        let attributes = released_fields(context.plugins, context.snapshot_fields, user)?
+        claims.push(",\"oath_attributes\":${std.json.encode(attributes)}")
+    }
+    claims.push("}")
+    let input = "${jwt_part(std.json.encode(header))}.${jwt_part(claims)}"
     let signature = checked_signature(keys, input)?
     let token = "$input.$signature"
     if token.len() > 3500 { fail .Unavailable }
@@ -83,6 +90,18 @@ pub fn AccessVerifier.verify(v: AccessVerifier, token: str) -> AccessClaims need
     if header.alg != "RS256" || header.typ != "at+jwt" { fail .ProviderRejected }
     oidc_verify(v.keys, header.kid, "${parts[0]}.${parts[1]}", parts[2])?
     let data = oidc_json<AccessClaims>(parts[1])?
+    if data.oath_attributes is .Some(attributes) {
+        if !data.scope.ends_with(" oath:attributes") { fail .ProviderRejected }
+        let .Object { keys, values } = attributes else { fail .ProviderRejected }
+        if keys.len() > 32 { fail .ProviderRejected }
+        for i in 0u64..keys.len() {
+            let parts = keys[i].split(".")
+            if parts.len() != 2 || !attribute_name(parts[0]) || !attribute_name(parts[1]) ||
+                (!field_matches("string", values[i]) && !field_matches("integer", values[i]) && !field_matches("boolean", values[i])) {
+                fail .ProviderRejected
+            }
+        }
+    }
     let time = now()
     if data.iss != v.expected.issuer || data.aud != v.expected.audience || data.client_id != v.expected.client_id ||
         data.iat < 0 || data.iat > time || data.exp <= time || data.exp - data.iat > 300 ||

@@ -147,4 +147,4 @@ Send either the `__Host-oath` cookie or the service bearer token to `GET /api/au
 
 ## Share fields with another app
 
-A schema alone grants no OAuth client access. [Choose fields for each registered client](issuer.md#share-selected-subject-fields) and request explicit consent to share them through OAuth profile or OpenID UserInfo.
+A schema alone grants no OAuth client access. [Choose fields for each registered client](issuer.md#share-selected-subject-fields) and request explicit consent to share them through OAuth profile or OpenID UserInfo. [Signed access token snapshots](issuer.md#signed-subject-snapshots) require separate opt-in.

@@ -33,6 +33,7 @@ async fn main() {
     let options: OAuthOptions = serde_json::from_str(&first).unwrap();
     let subject = serde_json::from_str::<serde_json::Value>(&first).unwrap()["subject"].clone();
     let jwt = options.audience.is_some();
+    let attributes = options.attributes;
     let client = OAuthClient::new(options).unwrap();
     let mut pending = client.authorize().unwrap();
     println!("{}", pending.url);
@@ -46,6 +47,23 @@ async fn main() {
         client.profile(&pair.access_token).await.unwrap().sub,
         subject
     );
+    if attributes {
+        use blood_oath::Attribute;
+        let live = client.profile(&pair.access_token).await.unwrap();
+        let signed = client.verify(&pair.access_token).await.unwrap();
+        for fields in [
+            live.oath_attributes.unwrap(),
+            signed.oath_attributes.unwrap(),
+        ] {
+            assert_eq!(fields.len(), 3);
+            assert!(matches!(fields["employee.level"], Attribute::Integer(3)));
+            assert!(matches!(
+                fields["employee.active"],
+                Attribute::Boolean(true)
+            ));
+            assert!(matches!(&fields["employee.team"],Attribute::Text(s) if s=="A"));
+        }
+    }
     if jwt {
         assert_eq!(
             client.verify(&pair.access_token).await.unwrap().sub,

@@ -80,6 +80,7 @@ let client = OAuthClient::new(OAuthOptions {
     client_id: "notes".into(),
     redirect_uri: "https://notes.example.org/cb".into(),
     audience: Some("https://api.example.org".into()),
+    attributes: false,
 })?;
 let mut pending = client.authorize()?;
 // Store pending in the initiating browser's server-side session and redirect to pending.url.

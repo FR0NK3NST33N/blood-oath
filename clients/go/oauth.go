@@ -19,7 +19,18 @@ import (
 	"time"
 )
 
-type OAuthOptions struct{ Issuer, ClientID, RedirectURI, Audience string }
+type OAuthOptions struct {
+	Issuer, ClientID, RedirectURI, Audience string
+	Attributes                              bool
+}
+
+func (o OAuthOptions) scope() string {
+	if o.Attributes {
+		return "profile oath:attributes"
+	}
+	return "profile"
+}
+
 type OAuthClient struct {
 	config         OAuthOptions
 	http           *http.Client
@@ -42,10 +53,11 @@ type Tokens struct {
 	Scope        string `json:"scope"`
 }
 type Profile struct {
-	Issuer   string `json:"iss"`
-	ClientID string `json:"client_id"`
-	Subject  string `json:"sub"`
-	Name     string `json:"name"`
+	Attributes Attributes `json:"oath_attributes"`
+	Issuer     string     `json:"iss"`
+	ClientID   string     `json:"client_id"`
+	Subject    string     `json:"sub"`
+	Name       string     `json:"name"`
 }
 
 var ErrOAuth = errors.New("Blood Oath OAuth request failed")
@@ -80,7 +92,7 @@ func (c *OAuthClient) Authorize() (*Authorization, error) {
 	}
 	a := &Authorization{client: c, state: hex.EncodeToString(r[:32]), verifier: hex.EncodeToString(r[32:]), until: time.Now().Add(10 * time.Minute)}
 	hash := sha256.Sum256([]byte(a.verifier))
-	q := url.Values{"client_id": {c.config.ClientID}, "redirect_uri": {c.config.RedirectURI}, "state": {a.state}, "scope": {"profile"}, "response_type": {"code"}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(hash[:])}}
+	q := url.Values{"client_id": {c.config.ClientID}, "redirect_uri": {c.config.RedirectURI}, "state": {a.state}, "scope": {c.config.scope()}, "response_type": {"code"}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(hash[:])}}
 	a.URL = c.config.Issuer + "/oauth/authorize?" + q.Encode()
 	return a, nil
 }
@@ -153,7 +165,7 @@ func (c *OAuthClient) access(token string) bool {
 func (c *OAuthClient) tokens(ctx context.Context, form url.Values) (Tokens, error) {
 	var t Tokens
 	if c.request(ctx, "/oauth/token", form, "", &t) != nil || !c.access(t.AccessToken) || !refreshPattern.MatchString(t.RefreshToken) ||
-		t.TokenType != "Bearer" || t.Scope != "profile" || t.ExpiresIn < 1 || t.ExpiresIn > 300 {
+		t.TokenType != "Bearer" || t.Scope != c.config.scope() || t.ExpiresIn < 1 || t.ExpiresIn > 300 {
 		return Tokens{}, ErrOAuth
 	}
 	return t, nil
@@ -175,7 +187,7 @@ func (c *OAuthClient) Revoke(ctx context.Context, token string) error {
 
 func (c *OAuthClient) Profile(ctx context.Context, token string) (Profile, error) {
 	var p Profile
-	if !c.access(token) || c.request(ctx, "/oauth/profile", nil, token, &p) != nil || p.Issuer != c.config.Issuer || p.ClientID != c.config.ClientID || p.Subject == "" || p.Name == "" {
+	if !c.access(token) || c.request(ctx, "/oauth/profile", nil, token, &p) != nil || p.Issuer != c.config.Issuer || p.ClientID != c.config.ClientID || (c.config.Attributes && p.Attributes == nil) || p.Subject == "" || p.Name == "" {
 		return Profile{}, ErrOAuth
 	}
 	return p, nil

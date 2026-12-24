@@ -317,10 +317,10 @@ function verify(token) {
 // Preserve only the public request across a provider redirect in this tab.
 const pendingGrant='oath.pendingAuthorization'
 async function consent(user,request) {
-  let fields=[], audience=''
+  let fields=[], audience='', snapshot=false
   async function decide(decision) {
     const response=await fetch('/oauth/consent',{method:'POST',redirect:'error',cache:'no-store',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({query:request.query,decision,user:user.id,fields,audience})})
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({query:request.query,decision,user:user.id,fields,audience,snapshot})})
     if(!response.ok) {
       sessionStorage.removeItem(pendingGrant)
       throw Error('Authorization could not continue. Start again from the requesting application.')
@@ -335,6 +335,8 @@ async function consent(user,request) {
   if(audience)row('API audience',audience)
   fields=info.fields||[]
   if(fields.length)row('Shared fields',fields.join(', '))
+  snapshot=info.snapshot===true
+  if(snapshot)row('Offline access','These fields are readable in signed tokens that can remain valid for up to five minutes after sign-out.')
   row('Return to',info.redirect)
   async function finishGrant(decision) {
     if(Date.now()>request.until) {

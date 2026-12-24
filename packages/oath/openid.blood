@@ -101,6 +101,8 @@ priv struct ExchangeContext {
     pub keys: Option<OpenIdKeys> = .None,
     pub origin: str = "",
     pub client_id: str = "",
+    pub plugins: Plugins = Plugins {},
+    pub snapshot_fields: Vec<str> = [],
     pub access_tokens: AccessTokens = AccessTokens {},
     pub requested_scope: str = "",
 }

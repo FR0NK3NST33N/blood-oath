@@ -202,7 +202,9 @@ mod tests {
 }
 
 mod access;
-pub use access::{AccessClaims, AccessRequirements, AccessVerifier, InvalidAccessConfig};
+pub use access::{
+    AccessClaims, AccessRequirements, AccessVerifier, Attribute, Attributes, InvalidAccessConfig,
+};
 
 mod oauth;
 pub use oauth::{Authorization, OAuthClient, OAuthError, OAuthOptions, Profile, Tokens};

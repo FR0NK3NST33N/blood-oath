@@ -8,7 +8,7 @@ namespace BloodOath;
 
 public sealed record AccessRequirements(string Issuer, string Audience, string ClientId);
 public sealed record AccessClaims(string Issuer, string Audience, string ClientId, string Subject,
-    string Scope, string Id, long IssuedAt, long ExpiresAt);
+    string Scope, string Id, long IssuedAt, long ExpiresAt, IReadOnlyDictionary<string, JsonElement>? Attributes = null);
 
 /// <summary>Offline access-token verification. Replace on key rotation. Cannot detect revocation.</summary>
 public sealed class AccessVerifier
@@ -51,6 +51,15 @@ public sealed class AccessVerifier
         }
     }
 
+    internal static bool ValidFields(IReadOnlyDictionary<string, JsonElement> fields) =>
+        fields.Count <= 32 && fields.All(f => Regex.IsMatch(f.Key, @"\A[A-Za-z][A-Za-z0-9_]{0,63}\.[A-Za-z][A-Za-z0-9_]{0,63}\z") &&
+            (f.Value.ValueKind switch {
+                JsonValueKind.True or JsonValueKind.False => true,
+                JsonValueKind.String => Encoding.UTF8.GetByteCount(f.Value.GetString()!) <= 512,
+                JsonValueKind.Number => f.Value.TryGetInt64(out var n) && n is >= -9007199254740991 and <= 9007199254740991,
+                _ => false
+            }));
+
     public AccessClaims? Verify(string token)
     {
         if (string.IsNullOrEmpty(token) || token.Length > 3500) return null;
@@ -70,11 +79,17 @@ public sealed class AccessVerifier
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var iat = c.GetProperty("iat").GetInt64();
             var exp = c.GetProperty("exp").GetInt64();
-            if (c.EnumerateObject().Count() != 8 || Field(c, "iss") != expected.Issuer
+            Dictionary<string, JsonElement>? fields = null;
+            if (c.TryGetProperty("oath_attributes", out var attributes))
+            {
+                fields = attributes.Deserialize<Dictionary<string, JsonElement>>();
+                if (fields == null || !ValidFields(fields) || !Field(c, "scope").EndsWith(" oath:attributes", StringComparison.Ordinal)) return null;
+            }
+            if (c.EnumerateObject().Count() != (fields == null ? 8 : 9) || Field(c, "iss") != expected.Issuer
                 || Field(c, "aud") != expected.Audience || Field(c, "client_id") != expected.ClientId
                 || iat < 0 || iat > now || exp <= now || exp - iat > 300) return null;
             return new(expected.Issuer, expected.Audience, expected.ClientId, Field(c, "sub"),
-                Field(c, "scope"), Field(c, "jti"), iat, exp);
+                Field(c, "scope"), Field(c, "jti"), iat, exp, fields);
         }
         catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException
             or KeyNotFoundException or CryptographicException or ArgumentException)

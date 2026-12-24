@@ -102,6 +102,11 @@ def suite(folder):
         case(name, signed(header, json.dumps(dict(claims, **change))))
     for name, change in [("type", dict(typ="JWT")), ("algorithm", dict(alg="HS256")), ("critical", dict(crit=["test"]))]:
         case(name, signed(dict(header, **change), json.dumps(claims)))
+    case("unscoped fields", signed(header, json.dumps(dict(claims, oath_attributes={"employee.team": "X"}))))
+    for bad in [["a"], {"team": 1}, {"employee.level": 1.25}, {"employee.obj": {}}, {"employee.note": None}]:
+        case("malformed fields", signed(header, json.dumps(dict(claims, scope="profile oath:attributes", oath_attributes=bad))))
+    scoped = json.dumps(dict(claims, scope="profile oath:attributes"))
+    case("duplicate field", signed(header, scoped[:-1] + ',"oath_attributes":{"a.b":1,"a.b":2}}'))
     case("duplicate", signed(header, '{"sub":"wrong",' + json.dumps(claims)[1:]))
     case("array", signed(header, json.dumps([claims[k] for k in ("iss","aud","client_id","sub","scope","jti","iat","exp")])))
     return dict(issuer=config["origin"], audience=audience, client=client["id"], cases=cases,

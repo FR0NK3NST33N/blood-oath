@@ -118,5 +118,5 @@ export class OathClient {
   }
 }
 
-export { AccessVerifier, type AccessClaims, type AccessRequirements } from "./access.js";
+export { AccessVerifier, type AccessClaims, type Attributes, type AccessRequirements } from "./access.js";
 export * from "./oauth.js";
