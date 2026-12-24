@@ -93,7 +93,7 @@ def failures(auth, port):
         thread.start()
         try:
             reply = (200, "application/json", valid, 0)
-            for bad in [cookie + "; " + cookie, cookie + "; __Host-oath", cookie.upper().replace("__HOST-OATH", "__Host-oath"), cookie[:-1]]:
+            for bad in [cookie + "; " + cookie, cookie + "; __Host-oath", "__Host-oath=" + "A" * 64, cookie[:-1]]:
                 me(port, bad, 401)
             assert not calls
             assert me(port, "other=secret; " + cookie, 200) == user
@@ -102,6 +102,9 @@ def failures(auth, port):
                 (302, valid, 503), (500, valid, 503), (200, b"{}", 503),
                 (200, valid + b" " * 16384, 503), (200, valid + b"null", 503),
                 (200, valid.replace(b"Ada", b"\xff"), 503),
+                (200, valid.replace(b"private", b"\xff"), 503),
+                (200, valid.replace(b"expires_at", b"Expires_at"), 503),
+                (200, valid.replace(b"Ada", b"x" * 129), 503),
                 (200, valid.replace(b"ada@example.org", b"bad"), 503),
                 (200, valid.replace(b"b" * 32, b"Z" * 32), 503),
                 (200, valid.replace(b"Ada", b"  "), 503),

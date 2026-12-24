@@ -82,7 +82,9 @@ internal sealed class OathHandler(IOptionsMonitor<OathOptions> options, ILoggerF
                 !string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json",
                     StringComparison.OrdinalIgnoreCase)) return Unavailable();
             await response.Content.LoadIntoBufferAsync(16384, deadline.Token);
-            using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(deadline.Token));
+            var body = await response.Content.ReadAsByteArrayAsync(deadline.Token);
+            if (!System.Text.Unicode.Utf8.IsValid(body)) return Unavailable();
+            using var json = JsonDocument.Parse(body);
             return Decode(json.RootElement);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException

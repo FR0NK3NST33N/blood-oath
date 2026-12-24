@@ -85,3 +85,16 @@ run = """
 dotnet build examples/aspnet-api -c Release -warnaserror
 python3 -B contracts/v1/check_client.py dotnet examples/aspnet-api/bin/Release/net10.0/Example.dll
 """
+
+[tasks.verify-rust]
+description = "Test Rust and Axum against native Oath and v1 failure cases"
+depends = ["build-server"]
+run = """
+cargo test --locked --workspace
+cargo build --locked -p oath-example
+python3 -B contracts/v1/check_client.py target/debug/oath-example
+"""
+
+[tasks.verify-clients]
+description = "Run all four standalone session client suites"
+depends = ["verify-typescript", "verify-go", "verify-dotnet", "verify-rust"]

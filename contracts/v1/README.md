@@ -28,3 +28,23 @@ Use the stable user ID to scope application data. Names and emails are profile f
 Check each protected request with a fresh lookup. Never reuse the last successful result on failure. Treat non-200 statuses, redirects, transport failures, timeouts, wrong media types, invalid UTF-8, invalid JSON and schema violations as unavailable. The Node implementation imposes a 16 KiB body limit and a three-second default deadline including body reads. The [example backend](../../examples/node-api/app.ts) returns 401 for anonymous requests and 503 for unavailable authentication.
 
 The [integration test](../../examples/node-api/integration.test.ts) checks authenticated and anonymous responses from the compiled Blood server against the schema and exercises revocation across independent clients.
+
+## Try a protected endpoint
+
+Start `mise run serve` using the default localhost configuration. Start one of the [Go](../../clients/go/README.md), [ASP.NET Core](../../clients/dotnet/README.md) or [Axum](../../clients/rust/README.md) examples in a second terminal. Each exposes `GET /me` on port 8080. Use a fresh test address and a private cookie jar.
+
+```sh
+base=http://localhost:8787
+jar=$(mktemp)
+curl -fsS -c "$jar" -H "Origin: $base" -H 'Content-Type: application/json' \
+  -d '{"name":"Ada","email":"ada-client@example.org","password":"example passphrase"}' \
+  "$base/api/auth/sign-up/email"
+curl -i -b "$jar" http://localhost:8080/me
+curl -fsS -b "$jar" -H "Origin: $base" -X POST "$base/api/auth/sign-out"
+curl -i -b "$jar" http://localhost:8080/me
+rm "$jar"
+```
+
+Expect the user's profile first and a 401 after sign-out. Localhost cookies can cross ports. Use a single public origin behind a reverse proxy in a deployed application. Configure the public origin and optional direct endpoint from trusted server settings. The endpoint defaults to the public origin. Use HTTPS for remote connections. A direct HTTP endpoint is supported only on loopback. Keep resource ownership checks and protection against cross-site writes in your application.
+
+Run `mise run verify-clients` for all four SDKs. The [shared harness](check_client.py) starts each of the three middleware examples against a temporary native Oath server. It then substitutes controlled upstream responses to check cookie isolation, redirect rejection, schema validation, body limits, deadlines and failure handling. The Node client has its own unit and integration suites.

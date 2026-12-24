@@ -26,3 +26,6 @@ example/oath.db*
 /clients/dotnet/obj/
 /examples/aspnet-api/bin/
 /examples/aspnet-api/obj/
+/clients/rust/target/
+/examples/rust-api/target/
+/target/

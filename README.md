@@ -31,7 +31,20 @@ SQLite is the default. The [storage guide](docs/storage.md) covers PostgreSQL, e
 
 Run `mise run serve` to start the persistent JSON API at `http://localhost:8787`. Use `mise run build-server` to create `bin/oath`. See the [server guide](apps/server/README.md) for the CLI, configuration, Docker Compose, reverse proxy setup and a session walkthrough. Bring your own UI and optionally [configure an HTTP mail relay](apps/server/README.md#email-delivery).
 
-## Use Oath from Node.js
+## Use Oath from another backend
+
+All four server-side clients validate sessions through the [v1 session contract](contracts/v1/README.md). The SDKs are available from this checkout. Run `mise run verify-clients` to test them together or choose an individual suite.
+
+| Backend | Integration | Test command |
+| --- | --- | --- |
+| [Node.js](clients/typescript/README.md) | TypeScript client and private notes API | `mise run verify-typescript` |
+| [Go](clients/go/README.md) | `net/http` middleware and request context | `mise run verify-go` |
+| [ASP.NET Core](clients/dotnet/README.md) | Authentication scheme and `[Authorize]` | `mise run verify-dotnet` |
+| [Rust](clients/rust/README.md) | Axum middleware and `Extension<Session>` | `mise run verify-rust` |
+
+Follow the [protected endpoint walkthrough](contracts/v1/README.md#try-a-protected-endpoint) to test a session before and after sign-out.
+
+### Node.js
 
 Run `mise run serve` and `mise run notes` in separate terminals. Follow the [TypeScript walkthrough](clients/typescript/README.md) to sign in through Oath and access private notes in the Node service. The [v1 session contract](contracts/v1/README.md) and [JSON Schema](contracts/v1/session.schema.json) also apply to other backend languages. Run `mise run verify-typescript` for client and cross-language tests.
 

@@ -1,0 +1,3 @@
+[workspace]
+members = ["clients/rust", "examples/rust-api"]
+resolver = "2"
