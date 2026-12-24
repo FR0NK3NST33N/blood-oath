@@ -544,3 +544,72 @@ footer {
     font-size: 10px;
   }
 }
+.actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.actions:not(:empty) {
+  margin-top: 16px;
+}
+.actions button {
+  font-size: 12px;
+}
+[data-action='delete'],
+.suspended {
+  color: #ff8793;
+  border-color: #63333a;
+}
+.suspended,
+.event code {
+  display: block;
+}
+.event b,
+article,
+.row b,
+.row span,
+#target {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.event b code {
+  margin-top: 5px;
+  font-size: 10px;
+}
+dialog label {
+  display: block;
+  margin-top: 16px;
+  color: var(--muted);
+}
+dialog select,
+dialog input {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  padding: 10px;
+  color: white;
+  background: #191719;
+  border: 1px solid #393538;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+article header {
+  flex-wrap: wrap;
+}
+.event > code {
+  text-align: right;
+  max-width: 22ch;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .event {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .event > code {
+    text-align: left;
+    max-width: 100%;
+  }
+}

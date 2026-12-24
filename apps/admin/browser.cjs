@@ -31,12 +31,16 @@ async function check() {
     await p.fill('[type=search]', 'Mira')
     assert.equal(await p.locator('button.row:visible').count(), 1)
     await p.click('button.row:visible')
-    await p.click('[data-revoke="S-1000"]')
+    const handle = await p.locator('#acct_100 [data-revoke]').first().getAttribute('data-revoke')
+    const target = '[data-revoke="' + handle + '"]'
+    await p.click(target)
     await p.click('#cancel')
-    assert(inspect().includes('S-1000'))
-    await p.click('[data-revoke="S-1000"]')
+    assert(inspect().includes(handle))
+    await p.click(target)
+    assert(await p.isDisabled('#confirm'))
+    await p.selectOption('#reason', 'incident')
     await p.click('#confirm')
-    await p.waitForSelector('[data-revoke="S-1000"]', { state: 'detached' })
+    await p.waitForSelector(target, { state: 'detached' })
     assert.equal(await markers.count(), 7)
     assert(inspect().includes('7 active'))
     await p.click('#history')
@@ -47,6 +51,19 @@ async function check() {
     await p.click('button.row[data-user=acct_111]')
     await p.waitForSelector('text=No active sessions.')
     assert(await p.evaluate(() => document.documentElement.scrollWidth <= 390))
+    for (const action of ['suspend', 'restore', 'suspend', 'delete']) {
+      const control = '#acct_111 [data-action=' + action + ']'
+      await p.click(control)
+      await p.selectOption('#reason', 'user_request')
+      if (action === 'delete') {
+        await p.fill('#confirmation', 'wrong')
+        assert(await p.isDisabled('#confirm'))
+        await p.fill('#confirmation', 'acct_111')
+      }
+      await p.click('#confirm')
+      await p.waitForSelector(control, { state: 'detached' })
+    }
+    assert.equal(await p.locator('#acct_111').count(), 0)
     await p.click('#lock')
     assert.equal(await p.locator('article').count(), 0)
   } finally {

@@ -1,46 +1,54 @@
 namespace oathadmin
 
-test "one revocation removes one device and writes one event" {
+test "operator authorization covers reads, changes, approval and API-only mode" {
     provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         seed()?
-        let before = snapshot()?
-        assert before.sessions.len() == 39
-        assert before.accounts[0].active == 8
-        assert revoke("S-1000")?
-        assert !revoke("S-1000")?
-        assert !revoke("unknown")?
-        let after = snapshot()?
-        assert after.sessions.len() == 38
-        assert after.accounts[0].active == 7
-        assert after.events.len() == before.events.len() + 1
-        assert after.events[0].action == "admin.session.revoked"
-        assert after.events[0].user_id == "acct_100"
-    }
-}
-
-test "console guards the read model and every mutation" {
-    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
-        seed()?
-        let key = random_id()?
+        let access = Access { reader: random_id()?, responder: random_id()?, owner: random_id()?, approval: random_id()? }
+        assert valid_access(access)
+        assert !valid_access(Access {})
+        assert !valid_access(Access { owner: access.owner.clone() })
+        assert !valid_access(Access { owner: access.owner.clone(), approval: access.owner.clone() })
         let host = "Host: 127.0.0.1:14319\r\n"
-        let auth = "${host}Authorization: Bearer $key\r\n"
-        let valid = "${auth}Origin: $ORIGIN\r\n"
-        provide { Console(key, Assets { page: "page", style: "css", script: "js" }) } {
+        let origin = "Origin: $ORIGIN\r\nContent-Type: application/json\r\n"
+        let reader = "${host}Authorization: Bearer ${access.reader}\r\n"
+        let responder = "${host}Authorization: Bearer ${access.responder}\r\n"
+        let owner = "${host}Authorization: Bearer ${access.owner}\r\n"
+        let approval = "X-Oath-Approval: ${access.approval}\r\n"
+        let change = oath.AdminChange { action: "suspend", user_id: "acct_100", reason: "incident" }
+        let body = std.json.encode(change)
+        let assets = Assets { page: "page", style: "css", script: "js" }
+        provide { Console(access, assets) } {
             assert http.call(.Get, "/", "Host: wrong").status == 403
             assert http.call(.Get, "/snapshot", host).status == 401
             assert http.call(.Get, "/view", host).status == 401
-            assert http.call(.Get, "/view", "${host}Authorization: Bearer wrong").status == 401
-            assert http.call(.Get, "/view", valid).status == 200
-            assert http.call(.Post, "/revoke", host, "S-1000").status == 401
-            assert http.call(.Post, "/revoke", auth, "S-1000").status == 403
-            assert http.call(.Post, "/revoke", "${auth}Origin: https://example.test", "S-1000").status == 403
-            let response = http.call(.Get, "/snapshot", auth)
+            assert http.call(.Get, "/view", "${host}Authorization: Bearer ${access.approval}").status == 401
+            let view = http.call(.Get, "/view", reader)
+            assert view.status == 200
+            assert !std.text.from_utf8_slice(view.body.as_bytes())?.contains("data-action=")
+            assert http.call(.Post, "/change", host, body).status == 401
+            assert http.call(.Post, "/change", "${owner}$approval", body).status == 403
+            assert http.call(.Post, "/change", "${owner}${approval}Origin: https://example.test", body).status == 403
+            assert http.call(.Post, "/change", "${reader}${origin}$approval", body).status == 403
+            assert http.call(.Post, "/change", "${responder}$origin", body).status == 403
+            assert http.call(.Post, "/change", "${responder}${origin}$approval", body).status == 204
+            assert http.call(.Post, "/change", "${owner}${origin}$approval", body).status == 409
+            change.action = "delete"
+            change.confirmation = "acct_100"
+            let deletion = std.json.encode(change)
+            assert http.call(.Post, "/change", "${responder}${origin}$approval", deletion).status == 403
+            assert http.call(.Post, "/change", "${owner}${origin}$approval", deletion).status == 204
+            let response = http.call(.Get, "/snapshot", reader)
             assert response.status == 200
             assert (response.header("Cache-Control") ?? "") == "no-store"
-            let body = std.text.from_utf8_slice(response.body.as_bytes())?
-            assert !body.contains(key) && !body.contains("digest") && !body.contains("password")
-            assert http.call(.Post, "/revoke", valid, "S-1000").status == 204
-            assert http.call(.Post, "/revoke", valid, "S-1000").status == 404
+            let json = std.text.from_utf8_slice(response.body.as_bytes())?
+            assert !json.contains(access.owner) && !json.contains(access.approval) && !json.contains("digest") && !json.contains("password")
+            assert json.contains("admin.account.deleted") && json.contains("responder")
+        }
+        access.dashboard = false
+        provide { Console(access, assets) } {
+            assert http.call(.Get, "/", host).status == 404
+            assert http.call(.Get, "/view", reader).status == 404
+            assert http.call(.Get, "/snapshot", reader).status == 200
         }
     }
 }
@@ -49,25 +57,16 @@ test "atlas omits empty accounts while the directory retains them" {
     provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
         seed()?
         let data = snapshot()?
-        let html = render(data)
+        let html = render(data, .Owner, true)
         assert html.split("<foreignObject").len() == 12
         assert html.contains("Kai Gray")
         assert escape("<'&>") == "&lt;&#39;&amp;&gt;"
-        for s in data.sessions { assert revoke(s.id)? }
-        let empty = render(snapshot()?)
+        for s in data.sessions {
+            let change = oath.AdminChange { action: "revoke", user_id: s.user_id.clone(), session_id: s.id.clone(), reason: "policy" }
+            assert oath.admin_change(oath.Plugins { admin: true }, .Responder, "ops", change)?
+        }
+        let empty = render(snapshot()?, .Owner, true)
         assert !empty.contains("<foreignObject")
         assert empty.contains("No active sessions.")
-    }
-}
-
-test "failed deletion rolls back the operator audit event" {
-    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
-        seed()?
-        let before = snapshot()?
-        sql.exec_script("CREATE TRIGGER deny_delete BEFORE DELETE ON oath_sessions BEGIN SELECT RAISE(ABORT,'blocked'); END;")?
-        assert (try revoke("S-1000")).is_err()
-        let after = snapshot()?
-        assert before.events.len() == after.events.len()
-        assert before.sessions.len() == after.sessions.len()
     }
 }

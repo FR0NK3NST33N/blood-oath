@@ -37,7 +37,7 @@ priv fn device_icon(device: str) -> str {
 }
 
 // Bisect the longest axis near half the session count. Zeroes stay in the directory.
-priv fn tiles(accounts: Vec<Account>, start: u64, end: u64, total: i64, box: Rect) -> str {
+priv fn tiles(accounts: Vec<oath.AdminAccount>, start: u64, end: u64, total: i64, box: Rect) -> str {
     if start == end || total == 0 { return "" }
     if end == start + 1 {
         let a = accounts[start]
@@ -76,7 +76,7 @@ priv fn tiles(accounts: Vec<Account>, start: u64, end: u64, total: i64, box: Rec
     result
 }
 
-priv fn render(data: Snapshot) -> str {
+priv fn render(data: oath.AdminSnapshot, role: oath.AdminRole, demo: bool) -> str {
     let rows = ""
     let details = ""
     let audit = ""
@@ -89,13 +89,24 @@ priv fn render(data: Snapshot) -> str {
         let name = escape(a.name)
         let email = escape(a.email)
         let status = if a.mfa == 1 { "Enabled" } else { "Off" }
+        let state = if a.suspended == 1 { "<small class='suspended'>Suspended</small>" } else { "" }
+        let controls = ""
+        if role.permits("suspend") {
+            if a.suspended == 1 {
+                controls.push("<button data-action='restore'>Restore access</button>")
+                if role.permits("delete") { controls.push("<button data-action='delete'>Delete account</button>") }
+            } else {
+                controls.push("<button data-action='suspend'>Suspend account</button>")
+            }
+        }
         rows.push("""
-            <button class='row' data-user='$id'><b>$name</b><span>$email</span><span class='mfa${a.mfa}'>$status</span><strong>${a.active}</strong></button>
+            <button class='row' data-user='$id'><b>$name $state</b><span>$email</span><span class='mfa${a.mfa}'>$status</span><strong>${a.active}</strong></button>
             """)
         details.push("""
             <article hidden id='$id'>
               <header><small>Account inspector</small><code>$id</code></header>
-              <h2>$name</h2><p>$email</p>
+              <h2>$name</h2><p>$email</p>$state
+              <div class='actions'>$controls</div>
               <div class='pair'>Multi-factor authentication <b class='mfa${a.mfa}'>$status</b></div>
               <h3>Active sessions <code>${a.active}</code></h3>
             """)
@@ -104,25 +115,33 @@ priv fn render(data: Snapshot) -> str {
             if s.user_id != a.id { continue }
             let handle = escape(s.id)
             let device = escape(s.device)
+            let short = escape(handle[0..10].clone())
+            let revoke = if role.permits("revoke") {
+                "<button data-action='revoke' data-revoke='$handle' aria-label='Revoke $short'>Revoke</button>"
+            } else { "" }
             details.push("""
-                <div class='device'>${device_icon(s.device)}<div><b>$device</b><code>$handle · <time data-ts='${s.created_at}'></time></code>
+                <div class='device'>${device_icon(s.device)}<div><b>$device</b><code>$short · <time data-ts='${s.created_at}'></time></code>
                   <span>Expires <time data-ts='${s.expires_at}'></time></span></div>
-                  <button data-revoke='$handle' aria-label='Revoke $handle'>Revoke</button>
+                  $revoke
                 </div>
                 """)
         }
         details.push("</article>")
     }
     for e in data.events {
-        audit.push("<button class='event' data-user='${escape(e.user_id)}'><time data-ts='${e.occurred_at}'></time><b>${escape(e.action)}</b><code>${escape(e.user_id)}</code></button>")
+        let meta = if e.actor.is_empty() { "" } else {
+            "<code>${escape(e.actor)} · ${escape(e.role)} · ${escape(e.reason)} ${escape(e.session_id)}</code>"
+        }
+        audit.push("<button class='event' data-user='${escape(e.user_id)}'><time data-ts='${e.occurred_at}'></time><b>${escape(e.action)}$meta</b><code>${escape(e.user_id)}</code></button>")
     }
     let count = data.sessions.len()
-    let map = tiles(data.accounts, 0, active, count.to_i64(), Rect { x: 0, y: 0, w: 840, h: 380 })
-    let figure = if count == 0 { "<p>No active sessions.</p>" } else {
+    let map = if active > 24 { "" } else { tiles(data.accounts, 0, active, count.to_i64(), Rect { x: 0, y: 0, w: 840, h: 380 }) }
+    let figure = if active > 24 { "<p>Use the directory below to inspect more than 24 signed-in accounts.</p>" } else if count == 0 { "<p>No active sessions.</p>" } else {
         "<svg viewBox='0 0 840 380' aria-label='Accounts sized by active sessions'>$map</svg>"
     }
     """
-    <section class='overview'>
+    <section class='overview' data-demo='$demo'>
+      <small>Operator / ${role.label()}</small>
       <header><h1>Session <em>atlas</em></h1><button id='refresh'>↻ Refresh</button></header>
       <div class='metrics'><div><strong>$count</strong> Active sessions</div><div><strong>$active</strong> Signed-in accounts</div><div><strong>$enrolled/${data.accounts.len()}</strong> MFA enabled</div></div>
       <section id='map'><header><small>Session density</small><span>Fewer <i></i> More</span></header>$figure</section>

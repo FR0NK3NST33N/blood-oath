@@ -31,7 +31,7 @@ cd blood-oath
 
 Run the commands below from this directory in a POSIX shell. For prebuilt binaries, see [server releases](docs/releases.md).
 
-For account investigation and session revocation, try the [isolated Blood admin console and CLI](apps/admin/README.md). The demo uses disposable data and runs separately on loopback.
+Try the [Blood admin console and CLI](apps/admin/README.md) with disposable data or opt into the admin plugin for audited account controls on a local SQLite development store. The operator runs separately on loopback.
 
 ### Start the API with Docker
 

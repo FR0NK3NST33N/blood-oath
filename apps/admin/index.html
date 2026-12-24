@@ -29,14 +29,14 @@
     </svg>
     <small>Blood Oath / Local access</small>
     <h1>Session <em>atlas</em></h1>
-    <p>Inspect accounts and revoke sessions in a disposable workspace.</p>
+    <p>Use your operator key to inspect accounts and manage access.</p>
     <label for="key">Operator key</label>
     <input
       id="key"
       type="password"
       required
       autocomplete="off"
-      placeholder="Paste your demo key"
+      placeholder="Paste your operator key"
       autofocus
     />
     <button class="primary">Unlock console →</button>
@@ -44,13 +44,30 @@
   <div role="status" id="notice"></div>
   <main hidden></main>
   <dialog>
-    <small>End access</small>
-    <h2>Revoke this session?</h2>
+    <small>Confirm operator action</small>
+    <h2 id="question"></h2>
     <p id="target"></p>
-    <p>Other devices will stay signed in. This action will appear in the audit log.</p>
+    <p id="effect"></p>
+    <label
+      >Audit reason
+      <select id="reason">
+        <option value="">Select a reason</option>
+        <option value="incident">Security incident</option>
+        <option value="user_request">User request</option>
+        <option value="policy">Account policy</option>
+      </select>
+    </label>
+    <label hidden id="typing"
+      >Type the account ID to delete
+      <input id="confirmation" autocomplete="off" />
+    </label>
+    <label hidden id="approval-label"
+      >Approval key
+      <input id="approval" type="password" autocomplete="off" />
+    </label>
     <footer>
-      <button id="cancel">Cancel</button
-      ><button id="confirm" class="primary">Revoke session</button>
+      <button id="cancel">Cancel</button>
+      <button id="confirm" class="primary" disabled>Confirm</button>
     </footer>
   </dialog>
 </html>

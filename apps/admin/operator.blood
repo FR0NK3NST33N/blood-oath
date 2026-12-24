@@ -1,30 +1,5 @@
 namespace oathadmin
 
-@derive(sql.Row, std.Json)
-priv struct Account {
-    pub id: str,
-    pub name: str,
-    pub email: str,
-    pub mfa: i64,
-    pub active: i64,
-}
-
-@derive(sql.Row, std.Json)
-priv struct Device {
-    pub id: str,
-    pub user_id: str,
-    pub device: str,
-    pub created_at: i64,
-    pub expires_at: i64,
-}
-
-@derive(std.Json)
-priv struct Snapshot {
-    pub accounts: Vec<Account>,
-    pub sessions: Vec<Device>,
-    pub events: Vec<oath.AuthEvent>,
-}
-
 priv fn now() -> i64 needs { std.sys.Clock } {
     std.sys.Clock.wall().ns / 1_000_000_000
 }
@@ -36,11 +11,7 @@ priv fn random_id() -> str needs { std.sys.Random } fails { oath.Error } {
 
 // Fixture-only metadata. No usable passwords, MFA material or session tokens.
 priv fn seed() needs { sql.Db, std.sys.Clock, std.sys.Random } fails { oath.Error, sql.Error } {
-    oath.install()?
-    sql.exec_script("""
-        CREATE TABLE demo_accounts(id TEXT PRIMARY KEY, mfa INTEGER NOT NULL);
-        CREATE TABLE demo_handles(id TEXT PRIMARY KEY, digest TEXT UNIQUE REFERENCES oath_sessions(digest) ON DELETE CASCADE);
-        """)?
+    oath.install(oath.Plugins { admin: true })?
     let names = ["Mira Chen","Ezra Bell","Noor Shah","Theo Park","Ada Lewis","Luca Silva","Iris Moon","Sam Reed","June Kim","Niko West","Alma Ortiz","Kai Gray"]
     let counts: Vec<u64> = [8,6,5,4,4,3,3,2,2,1,1,0]
     let devices = ["Safari / macOS","Chrome / Windows","Safari / iPhone","Firefox / Linux","Chrome / Android","Arc / macOS","Safari / iPad","Edge / Windows"]
@@ -51,36 +22,18 @@ priv fn seed() needs { sql.Db, std.sys.Clock, std.sys.Random } fails { oath.Erro
         let email = "user${100 + i}@example.test"
         let mfa: i64 = if i % 4 == 1 { 0 } else { 1 }
         let _ = sql"INSERT INTO oath_users VALUES($uid,$email,$name,'','')".exec()?
-        let _ = sql"INSERT INTO demo_accounts VALUES($uid,$mfa)".exec()?
+        if mfa == 1 {
+            let _ = sql"INSERT INTO oath_mfa VALUES($uid,'fixture','fixture',0)".exec()?
+        }
         for j in 0..counts[i] {
-            let id = "S-${1000 + i * 10 + j}"
             let key = random_id()?
             let device = devices[(i + j) % devices.len()]
             let created = time - (i * 113 + j * 9713 + 82).to_i64()
             let expires = created + oath.SESSION_SECONDS
             let _ = sql"INSERT INTO oath_sessions VALUES($key,$uid,$expires)".exec()?
-            let _ = sql"INSERT INTO demo_handles VALUES($id,$key)".exec()?
             let _ = sql"INSERT INTO oath_devices VALUES($key,$device)".exec()?
             let _ = sql"INSERT INTO oath_session_times VALUES($key,$created)".exec()?
             let _ = sql"INSERT INTO oath_events(occurred_at,action,user_id) VALUES($created,'session.created',$uid)".exec()?
         }
     }
-}
-
-priv fn snapshot() -> Snapshot needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let time = now()
-    let accounts = sql"SELECT u.id,u.name,u.email,a.mfa,COUNT(s.digest) AS active FROM oath_users u JOIN demo_accounts a ON a.id=u.id LEFT JOIN oath_sessions s ON s.user_id=u.id AND s.expires_at>$time GROUP BY u.id ORDER BY active DESC,u.id".query_as<Account>()?
-    let sessions = sql"SELECT h.id,s.user_id,d.device,t.created_at,s.expires_at FROM oath_sessions s JOIN demo_handles h USING(digest) JOIN oath_devices d USING(digest) JOIN oath_session_times t USING(digest) WHERE s.expires_at>$time ORDER BY t.created_at DESC".query_as<Device>()?
-    let events = sql"SELECT id,occurred_at,action,user_id FROM oath_events ORDER BY occurred_at DESC,id DESC LIMIT 100".query_as<oath.AuthEvent>()?
-    Snapshot { accounts, sessions, events }
-}
-
-priv fn revoke(id: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let time = now()
-    sql.tx_write(|mut tx: sql.Tx| -> bool {
-        let count = tx.exec(sql"INSERT INTO oath_events(occurred_at,action,user_id) SELECT $time,'admin.session.revoked',user_id FROM oath_sessions JOIN demo_handles USING(digest) WHERE id=$id AND expires_at>$time")?
-        if count == 0 { return false }
-        let _ = tx.exec(sql"DELETE FROM oath_sessions WHERE digest=(SELECT digest FROM demo_handles WHERE id=$id)")?
-        true
-    })?
 }

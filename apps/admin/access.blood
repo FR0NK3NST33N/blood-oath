@@ -1,0 +1,48 @@
+namespace oathadmin
+
+// Read just the relevant fields from the API server's JSON settings.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Settings {
+    pub database: str,
+    pub database_driver: str = "sqlite",
+    pub plugins: oath.Plugins,
+}
+
+priv struct Access {
+    pub reader: str = "",
+    pub responder: str = "",
+    pub owner: str = "",
+    pub approval: str = "",
+    pub demo: bool = false,
+    pub dashboard: bool = true,
+}
+
+priv fn valid_key(key: str) -> bool {
+    key.len() == 64 && std.enc.is_lower_hex(key)
+}
+
+priv fn valid_access(access: Access) -> bool {
+    if access.reader.is_empty() && access.responder.is_empty() && access.owner.is_empty() { return false }
+    if !access.demo && (!access.responder.is_empty() || !access.owner.is_empty()) && access.approval.is_empty() { return false }
+    let seen: Vec<str> = []
+    for key in [access.reader.clone(), access.responder.clone(), access.owner.clone(), access.approval.clone()] {
+        if key.is_empty() { continue }
+        if !valid_key(key) || seen.contains(key) { return false }
+        seen.push(key.clone())
+    }
+    true
+}
+
+priv fn operator_role(access: Access, key: str) -> Option<oath.AdminRole> {
+    if !valid_key(key) { return .None }
+    if std.crypto.ct_eq(key, access.reader) { return .Some(.Reader) }
+    if std.crypto.ct_eq(key, access.responder) { return .Some(.Responder) }
+    if std.crypto.ct_eq(key, access.owner) { return .Some(.Owner) }
+    .None
+}
+
+priv fn snapshot() -> oath.AdminSnapshot needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(data) = oath.admin_snapshot(oath.Plugins { admin: true })? else { fail sql.Error.Usage }
+    data
+}

@@ -23,12 +23,13 @@ The standalone server and embedded router share a typed selection of built-in fe
 }
 ```
 
-| Selection | Machine access |
+| Selection | Enabled features |
 | --- | --- |
 | Omit `plugins` | Preserve existing service and API key integrations. |
 | `"plugins": {}` | Neither machine route nor either administration command group is available. |
 | `"plugins": {"services": true}` | Enable service sessions, `get-subject` and the `service` commands. |
 | `"plugins": {"apiKeys": true}` | Also enable `get-api-key` and the `key` commands. API keys always include their service dependency. |
+| `"plugins": {"admin": true}` | Install suspension and operator audit tables. The separate loopback console requires its own keys. The API server exposes no admin routes. |
 
 Use [custom subject schemas](subjects.md#custom-subject-schemas) under `plugins.subjects` to add application fields and enable `get-identity`.
 
