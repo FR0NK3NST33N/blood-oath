@@ -54,6 +54,7 @@ const groups = {
     ['subjects', 'User & service identities', 'contact', 'docs/subjects.md'],
     ['issuer', 'OAuth issuer', 'ticket', 'docs/issuer.md'],
     ['openid-provider', 'OpenID provider', 'badge-check', 'docs/openid-provider.md'],
+    ['mcp', 'MCP authorization', 'ticket', 'docs/mcp.md'],
     ['openauth', 'OpenAuth comparison', 'columns-2', 'docs/openauth.md'],
     ['api-keys', 'API keys', 'key-square', 'docs/api-keys.md'],
     ['storage', 'Storage', 'database', 'docs/storage.md'],
