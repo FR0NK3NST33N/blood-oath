@@ -2,6 +2,7 @@
 *.exe
 *.dll
 *.pdb
+*.p8
 *.lib
 *.exp
 *.o

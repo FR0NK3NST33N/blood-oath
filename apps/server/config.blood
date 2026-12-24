@@ -11,6 +11,7 @@ priv struct Settings {
     pub google: bool,
     pub github: bool,
     pub discord: bool = false,
+    pub apple: bool = false,
     pub oidc_issuer: str = "",
     pub microsoft: bool = false,
     pub mail: bool = false,
@@ -38,6 +39,7 @@ pub enum ConfigError {
     MissingGoogleCredentials,
     MissingGitHubCredentials,
     MissingDiscordCredentials,
+    MissingAppleCredentials,
     MissingOidcCredentials,
     InvalidOidcDiscovery,
     MissingMicrosoftCredentials,
@@ -88,6 +90,12 @@ priv fn validate(settings: Settings) -> str fails { ConfigError } {
 
 priv fn providers(settings: Settings) -> oath.Providers needs { std.sys.Env, http.Client } fails { ConfigError } {
     let enabled = oath.Providers {}
+    if settings.apple {
+        let id = std.sys.Env.var("APPLE_CLIENT_ID") ?? ""
+        let secret = std.sys.Env.var("APPLE_CLIENT_SECRET") ?? ""
+        if id.trim().is_empty() || secret.trim().is_empty() { fail .MissingAppleCredentials }
+        enabled.apple = .Some(oath.AppleConfig { client_id: id, client_secret: secret })
+    }
     if settings.google {
         let id = std.sys.Env.var("GOOGLE_CLIENT_ID") ?? ""
         let secret = std.sys.Env.var("GOOGLE_CLIENT_SECRET") ?? ""

@@ -1,0 +1,101 @@
+namespace oath
+
+pub struct AppleConfig {
+    pub client_id: str,
+    /// Developer-signed client secret JWT, never the private key.
+    pub client_secret: str,
+}
+
+priv const APPLE_ISSUER: str = "https://appleid.apple.com"
+priv const APPLE_RETURN: str = "/api/auth/callback/apple"
+priv const APPLE_COOKIE: str = "__Host-oath-apple"
+
+priv fn apple_origin(origin: str) -> bool {
+    let .Ok(url) = try std.url.parse(origin) else { return false }
+    if url.scheme != "https" || !url.host.contains(".") || url.host.ends_with(".localhost") { return false }
+    for b in std.bytes.of_str(url.host) {
+        if (b >= 97 && b <= 122) || (b >= 65 && b <= 90) { return true }
+    }
+    false
+}
+
+priv fn apple_issuer(p: AppleConfig) -> OidcConfig {
+    OidcConfig {
+        issuer: APPLE_ISSUER, client_id: p.client_id.clone(), secret: p.client_secret.clone(),
+        authorize_url: "$APPLE_ISSUER/auth/authorize", token_url: "$APPLE_ISSUER/auth/token",
+        keys_url: "$APPLE_ISSUER/auth/keys", userinfo_url: .None, basic: false, require_iss: false,
+    }
+}
+
+pub layer Apple(p: AppleConfig): Provider needs { http.Client, std.sys.Clock } {
+    fn id() -> str { "apple" }
+
+    fn authorize(callback: str, state: str, challenge: str) -> str fails { Error } {
+        if !apple_origin(callback) || p.client_id.trim().is_empty() || p.client_secret.trim().is_empty() { fail .ProviderRejected }
+        let issuer = apple_issuer(p)
+        let url = "${issuer.authorize_url}?client_id=${component(p.client_id)}&redirect_uri=${component(callback)}"
+        url.push("&response_type=code&response_mode=form_post&scope=email")
+        url.push("&state=$state&nonce=${oidc_nonce(issuer, challenge)}")
+        url
+    }
+
+    fn fetch_user(callback: str, code: str, verifier: str) -> Identity fails { Error } {
+        let issuer = apple_issuer(p)
+        // Apple does not advertise PKCE. Bind the signed nonce to the browser verifier.
+        let tokens = oidc_exchange(issuer, callback, code, "")?
+        let claims = oidc_validate(issuer, tokens.id_token, oidc_nonce(issuer, pkce(verifier)), now())?
+        let identity = oidc_identity(issuer, claims, tokens)?
+        if claims.exp <= now() { fail .ProviderRejected }
+        identity
+    }
+}
+
+priv fn apple_cookie(data: str, seconds: i64) -> str {
+    "$APPLE_COOKIE=$data; Path=/; Max-Age=$seconds; HttpOnly; Secure; SameSite=Lax"
+}
+
+// Apple posts across sites. Redirect to a top-level GET so the initiating
+// browser sends its Lax cookies. Never put the code in a Location header.
+priv fn apple_post(req: http.Request) -> http.Response {
+    if req.query().len() != 0 { return http.Response.status_json(400) }
+    let media = (req.header("Content-Type") ?? "").split(";")
+    if std.text.ascii_lower_str(media[0].trim()) != "application/x-www-form-urlencoded" { return http.Response.status_json(415) }
+    if req.body_bytes().len() > 8192 { return http.Response.status_json(413) }
+    let form = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    let state = ""
+    let code = ""
+    let denied = false
+    let at: u64 = 0
+    while at < form.len() {
+        let next: Option<std.url.Param> = try std.url.next_param(form, mut at)
+        let .Some(param) = next else { return http.Response.status_json(400) }
+        if param.key == "state" {
+            if !state.is_empty() || param.value.is_empty() { return http.Response.status_json(400) }
+            state = param.value.clone()
+        } else if param.key == "code" {
+            if !code.is_empty() || param.value.is_empty() { return http.Response.status_json(400) }
+            code = param.value.clone()
+        } else if param.key == "error" {
+            if denied || param.value.is_empty() { return http.Response.status_json(400) }
+            denied = true
+        }
+    }
+    if !(state.len() == 64 || (state.len() == 69 && state.starts_with("link."))) ||
+        denied != code.is_empty() { return http.Response.status_json(400) }
+    let payload = "state=${component(state)}"
+    if denied { payload.push("&error=denied") } else { payload.push("&code=${component(code)}") }
+    if payload.len() > 2800 { return http.Response.status_json(413) }
+    let encoded = std.enc.base64_str(std.bytes.of_str(payload), .UrlNoPad)
+    http.Response.empty(303).with_header("Location", APPLE_RETURN).with_header("Set-Cookie", apple_cookie(encoded, 60))
+}
+
+priv fn apple_callback(req: http.Request, origin: str, policy: Policy) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock, Provider } {
+    if req.method() == .Post { return apple_post(req) }
+    if req.method() != .Get { return http.Response.wrong_method_json("GET, POST") }
+    let data = http.cookie_str_opt(req.wire(), req.rx.view_of(), APPLE_COOKIE) ?? ""
+    if data.len() > 3800 || req.query().len() != 0 { return http.Response.status_json(400) }
+    let .Ok(bytes) = try oidc_bytes(data) else { return http.Response.status_json(400) }
+    let .Ok(form) = try std.text.from_utf8_slice(bytes.view_of()) else { return http.Response.status_json(400) }
+    social_finish(req, origin, policy, form, "", false).with_added_header("Set-Cookie", apple_cookie("", 0))
+}

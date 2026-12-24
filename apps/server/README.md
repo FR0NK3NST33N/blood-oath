@@ -43,6 +43,7 @@ Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitl
 | `databaseDriver` | Defaults to `sqlite`. For `postgres`, supply `OATH_DATABASE_URL` and omit `database`. See [the PostgreSQL example](oath.postgres.example.json). |
 | `database` | Persistent SQLite file relative to the working directory or an absolute path. The parent directory must exist and allow the service to write the database and its sidecars. |
 | `google` | Set true to read `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from the server environment. |
+| `apple` | Defaults to false. Set `APPLE_CLIENT_ID` and `APPLE_CLIENT_SECRET` and register an HTTPS domain for [Sign in with Apple](../../docs/apple.md). |
 | `oidcIssuer` | Optional HTTPS issuer. Set `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` for [OpenID Connect](../../docs/oidc.md). |
 | `microsoft` | Defaults to false. Enable with `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`. Requires [explicit linking](../../README.md#microsoft) before sign-in. |
 | `discord` | Defaults to false. Enable with `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`. Requires verified Discord email. |
@@ -65,7 +66,7 @@ Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitl
 
 For example, add `"rateLimits": {"signIn": 5, "windowSeconds": 120}` at the top level of the configuration file and restart the server. The window applies to all routes. The two mail settings take effect only in applications with mail routes mounted. To bypass HTTP limits locally, set `"rateLimits": {"enabled": false}`. MFA still checks codes and limits failed attempts.
 
-Enabled providers require both values at startup. Register the public origin plus `/api/auth/callback/{provider}`, using the lowercase provider name (`google`, `github`, `discord`, `microsoft` or `oidc`). A successful OAuth callback returns to `/` on the public origin. Serve your frontend there. Keep credentials out of the JSON file and the image.
+Enabled providers require both values at startup. Register the public origin plus `/api/auth/callback/{provider}`, using the lowercase provider name (`apple`, `google`, `github`, `discord`, `microsoft` or `oidc`). A successful OAuth callback returns to `/` on the public origin. Serve your frontend there. Keep credentials out of the JSON file and the image.
 
 ## Email delivery
 

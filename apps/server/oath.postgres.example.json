@@ -3,6 +3,7 @@
   "bind": "127.0.0.1",
   "port": 8787,
   "databaseDriver": "postgres",
+  "apple": false,
   "google": false,
   "github": false,
   "discord": false,

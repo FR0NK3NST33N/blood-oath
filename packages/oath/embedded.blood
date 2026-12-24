@@ -1,6 +1,6 @@
 namespace oath
 
-/// Use a trusted canonical origin. Route IDs 1000–1021 are reserved for Oath.
+/// Use a trusted canonical origin. Route IDs 1000–1023 are reserved for Oath.
 pub struct Config {
     pub origin: str,
     pub providers: Providers = Providers {},
@@ -12,7 +12,7 @@ pub struct Config {
 
 pub const CALLBACK_ROUTE: u32 = 1012
 
-pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= 1021 }
+pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= 1023 }
 
 pub fn is_mfa_route(id: u32) -> bool { id >= 1018 && id <= 1021 }
 
@@ -29,6 +29,9 @@ pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConfli
     if !valid_origin(config.origin) {
         fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/api/auth", reason: "Expected an HTTPS or localhost origin" }
     }
+    if config.providers.apple.is_some() && !apple_origin(config.origin) {
+        fail http.RouteConflict.InvalidPattern { index: b.len(), path: APPLE_RETURN, reason: "Apple requires an HTTPS domain" }
+    }
     b.add(.Get, "/api/auth/get-session", 1000)?
     b.add(.Post, "/api/auth/sign-in/email", 1001)?
     b.add(.Post, "/api/auth/sign-up/email", 1002)?
@@ -39,10 +42,17 @@ pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConfli
     b.add(.Post, "/api/auth/revoke-session", 1007)?
     b.add(.Get, "/api/auth/list-accounts", 1008)?
     b.add(.Post, "/api/auth/unlink-account", 1009)?
-    if config.providers.google.is_some() || config.providers.microsoft.is_some() || config.providers.discord.is_some() || config.providers.github.is_some() || config.providers.oidc.is_some() {
+    if config.providers.apple.is_some() || config.providers.google.is_some() ||
+        config.providers.microsoft.is_some() || config.providers.discord.is_some() ||
+        config.providers.github.is_some() || config.providers.oidc.is_some() {
         b.add(.Post, "/api/auth/link-social", 1010)?
         b.add(.Post, "/api/auth/sign-in/social", 1011)?
         b.add(.Get, "/api/auth/callback/{provider}", CALLBACK_ROUTE)?
+    }
+    if config.providers.apple.is_some() {
+        // A literal path takes precedence over the wildcard for every method.
+        b.add(.Post, APPLE_RETURN, 1022)?
+        b.add(.Get, APPLE_RETURN, 1023)?
     }
     if config.mfa.is_some() {
         b.add(.Get, "/api/auth/mfa/status", 1018)?

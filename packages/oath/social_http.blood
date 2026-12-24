@@ -64,9 +64,15 @@ priv fn social_start(req: http.Request, origin: str, id: str) -> http.Response
 
 priv fn social_callback(req: http.Request, origin: str, policy: Policy, issuer: str = "", require_iss: bool = false) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, Provider } {
+    if Provider.id() == "apple" { return apple_callback(req, origin, policy) }
     if req.method() != .Get { return http.Response.wrong_method_json("GET") }
     if req.query().len() > 8192 { return http.Response.status_json(400) }
     let query = std.text.from_utf8_slice(req.query()) ?? ""
+    social_finish(req, origin, policy, query, issuer, require_iss)
+}
+
+priv fn social_finish(req: http.Request, origin: str, policy: Policy, query: str, issuer: str, require_iss: bool) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock, Provider } {
     let verifier = http.cookie_str_opt(req.wire(), req.rx.view_of(), FLOW_COOKIE) ?? ""
     let state = ""
     let code = ""
@@ -123,6 +129,7 @@ pub struct Providers {
     pub discord: Option<DiscordConfig> = .None,
     pub microsoft: Option<MicrosoftConfig> = .None,
     pub oidc: Option<OidcConfig> = .None,
+    pub apple: Option<AppleConfig> = .None,
 }
 
 pub fn handle_with_providers(req: http.Request, origin: str, providers: Providers, limits: RateLimits = RateLimits {}, policy: Policy = Policy {}) -> http.Response
@@ -130,7 +137,7 @@ pub fn handle_with_providers(req: http.Request, origin: str, providers: Provider
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if path == "/api/auth/list-accounts" || path == "/api/auth/unlink-account" {
         let enabled = EnabledProviders {
-            google: providers.google.is_some(), github: providers.github.is_some(),
+            apple: providers.apple.is_some(), google: providers.google.is_some(), github: providers.github.is_some(),
             discord: providers.discord.is_some(), microsoft: providers.microsoft.is_some(),
         }
         if providers.oidc is .Some(config) { enabled.oidc_issuer = config.issuer.clone() }
@@ -142,6 +149,8 @@ pub fn handle_with_providers(req: http.Request, origin: str, providers: Provider
             .Ok(name) => name
             .Err(reply) => { return social_headers(move reply) }
         }
+    } else if path == APPLE_RETURN {
+        "apple"
     } else if path == "/api/auth/callback/oidc" {
         "oidc"
     } else if path == "/api/auth/callback/google" {
@@ -154,6 +163,11 @@ pub fn handle_with_providers(req: http.Request, origin: str, providers: Provider
         "github"
     } else {
         return handle(req, origin, limits, policy)
+    }
+    if id == "apple" {
+        if providers.apple is .Some(config) {
+            provide { Apple(config) } { return run_provider(req, origin, starting, policy) }
+        }
     }
     if id == "oidc" {
         if providers.oidc is .Some(config) {

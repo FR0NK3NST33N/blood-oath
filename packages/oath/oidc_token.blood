@@ -33,7 +33,7 @@ priv struct OidcClaims {
     pub nbf: Option<i64>,
     pub nonce: str,
     pub email: Option<str>,
-    pub email_verified: Option<bool>,
+    pub email_verified: Option<std.json.Value>,
     pub name: Option<str>,
 }
 
@@ -105,7 +105,11 @@ priv fn oidc_identity(p: OidcConfig, claims: OidcClaims, tokens: OidcTokens) -> 
     needs { http.Client } fails { Error } {
     let subject = "${digest(p.issuer)}:${digest(claims.sub)}"
     let email = (claims.email ?? "").clone()
-    let verified = claims.email_verified ?? false
+    let verified = false
+    if claims.email_verified is .Some(flag) {
+        let raw = std.json.encode(flag)
+        verified = raw == "true" || (p.issuer == APPLE_ISSUER && raw == "\"true\"")
+    }
     let name = (claims.name ?? "").clone()
     if claims.at_hash is .Some(expected) {
         let .Some(access) = tokens.access_token else { fail .ProviderRejected }

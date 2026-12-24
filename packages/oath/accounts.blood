@@ -63,6 +63,7 @@ pub fn unlink_account(token: str, provider: str) needs { sql.Db, std.sys.Clock }
 
 priv struct EnabledProviders {
     pub oidc_issuer: str = "",
+    pub apple: bool = false,
     pub google: bool = false,
     pub github: bool = false,
     pub discord: bool = false,
@@ -78,6 +79,7 @@ priv fn usable_method(user_id: str, methods: SignInMethods, configured: Option<E
             let linked = sql"SELECT provider FROM oath_accounts WHERE user_id=$user_id AND provider='oidc' AND subject LIKE $prefix".query_opt<LinkedAccount>()?
             if linked.is_some() { return true }
         }
+        if account.provider == "apple" && enabled.apple { return true }
         if account.provider == "google" && enabled.google { return true }
         if account.provider == "microsoft" && enabled.microsoft { return true }
         if account.provider == "discord" && enabled.discord { return true }

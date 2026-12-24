@@ -1,0 +1,137 @@
+namespace oath
+
+// Static RS256 fixture for Blood's fixed clock and second Random.Fixed draw.
+// Only the public JWK and signed token are retained.
+priv const APPLE_TEST_JWKS: str = r#"{"keys":[{"kty":"RSA","n":"4Zepfp4vFpyuDSQfqoKC4rFQlyW1o2BNiMejh8LzxTiaiTsIJYEIrML2xTKaUeA3jOL6mnsQ_2Cyno8g25uKoKiCqyZXmVBiBALbdD1o5Ol-hi1d4drhzyrJ6gecgXKipGFUXujgTRit3LjzalnqrYRan8nMcFsKv3zDKYCYMT8j4bdblwkff2eU741DT7HcsAD93aA2_D9X-OMqR6OG9qeNxzjuOORdoyt3V88RzZxT3pyLKHFrS9R5qxwYpuBioR6I3OyIfgrrPVh7_pSVCwoM6ZrbAGd_De00Kc-b8YPBujIqdKLhoHo1T2s3NYwlnTbYO0nn6ercFjiEPL6YoQ","e":"AQAB","kid":"fixture","use":"sig","alg":"RS256"}]}"#
+priv const APPLE_TEST_TOKEN: str = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImZpeHR1cmUifQ.eyJpc3MiOiJodHRwczovL2FwcGxlaWQuYXBwbGUuY29tIiwic3ViIjoidXNlci0xMjMiLCJhdWQiOiJhcHAiLCJhenAiOiJhcHAiLCJpYXQiOjAsImV4cCI6MzAwLCJub25jZSI6Ijc1ZDIwZTc2Mzk1ODZjNzI4ODU1YTg4MTZmZjdhMzIxMDA5MTA2YzE5MTk2MmJhMjQ4NDY4NWIwMWRmY2RhMGMiLCJlbWFpbCI6Inh5ekBwcml2YXRlcmVsYXkuYXBwbGVpZC5jb20iLCJlbWFpbF92ZXJpZmllZCI6InRydWUifQ.s_2vQxKAyFB8MWVER9CREhcMy71kH3jBPyyXBPwUWhI_bSsQHN1VMMyTLcKaNwXpB2a9NlQBvwYL0WdscO57S4ZkY0LAPAKGGDA2x5yL0PIOJige0FmYU-LiPu5xF3pd-bYv-2S4X6vpAqqj5l7YPEwQBBKzr0VOBfXCNLLSw7L_CIA39tYUi7h0cfwLmuJw5DWMRmTzAc0E-gQD5RoEettweFyURPF6qrkp6-r3ImL62WG29WEBFsQmdrVBGZl9ghND2Dhj6GdSMZmPznf1vMAlyPW-Ymn75EC0QHNJgeKcW-KpaUkOAvxxG5Kd3-P1poGb30_zF6JQNpXMACNtaQ"
+priv const APPLE_TEST_NONCE: str = "75d20e7639586c728855a8816ff7a321009106c191962ba2484685b01dfcda0c"
+
+priv fn apple_app() -> AppleConfig {
+    AppleConfig { client_id: "app", client_secret: "test.developer.secret" }
+}
+
+priv fn apple_stub() needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_post("/auth/token", 200, "{\"id_token\":\"$APPLE_TEST_TOKEN\"}")
+    http.ClientStubCtrl.on_get("/auth/keys", 200, APPLE_TEST_JWKS)
+}
+
+test "Apple form post resumes only in the initiating browser and accepts signed relay email once" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        install()?
+        apple_stub()
+        let providers = Providers { apple: .Some(apple_app()) }
+        let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\n"
+        let start = handle_with_providers(wire_request("POST", "sign-in/social", headers, r#"{"provider":"apple"}"#)?, ORIGIN, providers)
+        assert start.status == 200
+        let redirect = std.json.decode<Redirect>(std.text.from_utf8_slice(start.body.as_bytes())?)?
+        assert redirect.url.starts_with("https://appleid.apple.com/auth/authorize?")
+        assert !redirect.url.contains("developer")
+        let query = redirect.url.split("?")[1].clone()
+        let state = std.url.query_param(query, "state")?
+        assert std.url.query_param(query, "response_mode")? == "form_post"
+        assert std.url.query_param(query, "response_type")? == "code"
+        assert std.url.query_param(query, "scope")? == "email"
+        assert std.url.query_param(query, "nonce")? == APPLE_TEST_NONCE
+        assert std.url.query_param(query, "redirect_uri")? == "$ORIGIN$APPLE_RETURN"
+        let verifier = (start.header("Set-Cookie") ?? "").split(";")[0].clone()
+        let form = "Origin: https://appleid.apple.com\r\nContent-Type: application/x-www-form-urlencoded; charset=UTF-8\r\n"
+        let posted = wire_request("POST", "callback/apple", form, "code=one%26two&state=$state&user=ignored&id_token=untrusted")?
+        let relay = handle_with_providers(posted, ORIGIN, providers)
+        assert relay.status == 303 && (relay.header("Location") ?? "") == APPLE_RETURN
+        let set = relay.header("Set-Cookie") ?? ""
+        assert set.starts_with("__Host-oath-apple=") && set.contains("HttpOnly; Secure; SameSite=Lax")
+        let bridge = set.split(";")[0].clone()
+        let missing = wire_request("GET", "callback/apple", "Cookie: $bridge\r\n", "")?
+        assert handle_with_providers(missing, ORIGIN, providers).status == 400
+        assert http.ClientStubCtrl.requests().is_empty()
+        let get = wire_request("GET", "callback/apple", "Cookie: $bridge; $verifier\r\n", "")?
+        let reply = handle_with_providers(get, ORIGIN, providers)
+        assert reply.status == 303 && reply.headers.contains("__Host-oath=")
+        assert reply.headers.contains("__Host-oath-apple=; Path=/; Max-Age=0")
+        let session = (reply.header("Set-Cookie") ?? "").split(";")[0].clone()
+        let me = handle_with_providers(wire_request("GET", "get-session", "Cookie: $session\r\n", "")?, ORIGIN, providers)
+        assert std.text.from_utf8_slice(me.body.as_bytes())?.contains("xyz@privaterelay.appleid.com")
+        assert handle_with_providers(get, ORIGIN, providers).status == 400
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2 && sent[0].url == "https://appleid.apple.com/auth/token"
+        assert sent[1].url == "https://appleid.apple.com/auth/keys"
+        let .Bytes { data } = sent[0].body else { assert false; return }
+        let body = std.text.from_utf8_slice(data)?
+        assert std.url.query_param(body, "code")? == "one&two"
+        assert std.url.query_param(body, "client_secret")? == "test.developer.secret"
+        assert !body.contains("code_verifier")
+    }
+}
+
+test "Apple only accepts bounded unambiguous form responses and HTTPS domain callbacks" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        install()?
+        let providers = Providers { apple: .Some(apple_app()) }
+        for bad in ["http://localhost:14317", "https://localhost", "https://127.0.0.1"] {
+            let builder = http.RouterBuilder.new()
+            assert (try mount(mut builder, Config { origin: bad.clone(), providers: providers.clone() })) is .Err(_)
+        }
+        let form = "Content-Type: application/x-www-form-urlencoded\r\n"
+        let state = digest("state")
+        for data in ["state=$state", "code=code", "state=$state&state=$state&code=A", "state=$state&code=a&code=b", "state=$state&code=a&error=denied"] {
+            let req = wire_request("POST", "callback/apple", form, data)?
+            assert handle_with_providers(req, ORIGIN, providers).status == 400
+        }
+        let wrong = wire_request("POST", "callback/apple", "Content-Type: application/json\r\n", "{}")?
+        assert handle_with_providers(wrong, ORIGIN, providers).status == 415
+        let direct = wire_request("GET", "callback/apple?code=code&state=$state", "", "")?
+        assert handle_with_providers(direct, ORIGIN, providers).status == 400
+        assert http.ClientStubCtrl.requests().is_empty()
+    }
+}
+
+test "Apple checks signed nonce and only accepts explicit email verification" {
+    provide { http.Client.Stub(.empty()) } {
+        apple_stub()
+        let issuer = apple_issuer(apple_app())
+        assert (try oidc_validate(issuer, APPLE_TEST_TOKEN, "wrong", 0)) is .Err(Error.ProviderRejected)
+        let claims = oidc_validate(issuer, APPLE_TEST_TOKEN, APPLE_TEST_NONCE, 0)?
+        let tokens = OidcTokens { id_token: APPLE_TEST_TOKEN, access_token: .None, token_type: .None }
+        assert oidc_identity(issuer, claims, tokens)?.verified
+        claims.email_verified = .Some(std.json.decode<std.json.Value>("true")?)
+        assert oidc_identity(issuer, claims, tokens)?.verified
+        for flag in ["false", "\"false\"", "\"TRUE\"", "1"] {
+            claims.email_verified = .Some(std.json.decode<std.json.Value>(flag)?)
+            assert oidc_identity(issuer, claims, tokens)?.linked_only
+        }
+        claims.email = .None
+        assert oidc_identity(issuer, claims, tokens)?.linked_only
+    }
+}
+
+test "Apple linking resumes with the verified initiating session and never replaces its profile" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        install()?
+        apple_stub()
+        let original = verified_login("original@example.org")?
+        let other = verified_login("other@example.org")?
+        let providers = Providers { apple: .Some(apple_app()) }
+        let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\nCookie: __Host-oath=${original.token}\r\n"
+        provide { std.sys.Random.Fixed } {
+            let start = handle_with_providers(wire_request("POST", "link-social", headers, r#"{"provider":"apple"}"#)?, ORIGIN, providers)
+            let redirect = std.json.decode<Redirect>(std.text.from_utf8_slice(start.body.as_bytes())?)?
+            let state = std.url.query_param(redirect.url.split("?")[1], "state")?
+            let verifier = (start.header("Set-Cookie") ?? "").split(";")[0].clone()
+            let form = "Content-Type: application/x-www-form-urlencoded\r\n"
+            let posted = wire_request("POST", "callback/apple", form, "code=test&state=$state")?
+            let relay = handle_with_providers(posted, ORIGIN, providers)
+            let bridge = (relay.header("Set-Cookie") ?? "").split(";")[0].clone()
+            let prefix = "Cookie: $verifier; $bridge; __Host-oath="
+            let wrong = wire_request("GET", "callback/apple", "$prefix${other.token}\r\n", "")?
+            assert handle_with_providers(wrong, ORIGIN, providers).status == 400
+            assert http.ClientStubCtrl.requests().is_empty()
+            let right = wire_request("GET", "callback/apple", "$prefix${original.token}\r\n", "")?
+            let result = handle_with_providers(right, ORIGIN, providers)
+            assert result.status == 303 && !result.headers.contains("__Host-oath=")
+            assert list_accounts(original.token)?.accounts[0].provider == "apple"
+            assert list_accounts(other.token)?.accounts.is_empty()
+            assert list_accounts(original.token)?.password
+            assert sign_in("original@example.org", "original password")?.session.user.id == original.session.user.id
+        }
+    }
+}

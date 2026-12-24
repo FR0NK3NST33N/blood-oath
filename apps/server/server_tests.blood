@@ -219,3 +219,23 @@ test "OIDC is opt-in and mounts from trusted discovery with secret post" {
         assert (try providers(settings)) is .Err(ConfigError.InvalidOidcDiscovery)
     }
 }
+
+test "Apple requires explicit credentials and mounts its cross-site form callback" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), DisabledDelivery } {
+        let settings = load(["serve"])?
+        assert providers(settings)?.apple.is_none()
+        settings.apple = true
+        std.sys.Env.Test.set("APPLE_CLIENT_ID", "app")
+        assert (try providers(settings)) is .Err(ConfigError.MissingAppleCredentials)
+        std.sys.Env.Test.set("APPLE_CLIENT_SECRET", "test.developer.secret")
+        let config = oath.Config { origin: "https://app.example.org", providers: providers(settings)? }
+        provide { Server(config, "app.example.org") } {
+            let headers = "Host: app.example.org\r\nOrigin: https://appleid.apple.com\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            let state = std.enc.hex_str(std.crypto.sha256("test"))
+            let posted = http.call(.Post, "/api/auth/callback/apple", headers, "state=$state&error=user_cancelled_authorize")
+            assert posted.status == 303
+            assert (posted.header("Location") ?? "") == "/api/auth/callback/apple"
+            assert http.call(.Get, "/api/auth/callback/apple", headers).status == 400
+        }
+    }
+}

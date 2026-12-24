@@ -52,7 +52,7 @@ Run `mise run serve` and `mise run notes` in separate terminals. Follow the [Typ
 
 Run `mise run projects` for a [protected projects API and curl walkthrough](examples/blood-api/README.md). The [application](examples/blood-api/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](apps/playground/main.blood) adds OAuth and optional mail delivery.
 
-In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1021 for Oath.
+In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1023 for Oath.
 
 ```blood
 fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -187,7 +187,7 @@ The [simulation layer](apps/playground/inbox.blood) runs the worker inline and s
 
 ## Social sign-in
 
-Use `oath.handle_with_providers(req, origin, providers)` to mount the built-in adapters alongside the email routes. Each configuration is optional. The request body selects `google`, `github`, `discord`, `microsoft` or `oidc` and the callback path selects the same adapter.
+Use `oath.handle_with_providers(req, origin, providers)` to mount the built-in adapters alongside the email routes. Each configuration is optional. The request body selects `apple`, `google`, `github`, `discord`, `microsoft` or `oidc` and the callback path selects the same adapter.
 
 ```blood
 let providers = oath.Providers {
@@ -244,6 +244,10 @@ The [Discord adapter](packages/oath/discord.blood) requests `identify email` and
 The [Microsoft adapter](packages/oath/microsoft.blood) uses the common v2.0 authority with the `openid` scope. It reads only the subject from [Microsoft UserInfo](https://learn.microsoft.com/en-us/entra/identity-platform/userinfo). Microsoft [does not guarantee the email claim](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference). Oath ignores it, along with any ID token.
 
 Register `/api/auth/callback/microsoft` as a web redirect URI. First sign in to a verified Oath account and send `{"provider":"microsoft"}` to `POST /api/auth/link-social`. After linking, the same body works with `POST /api/auth/sign-in/social`. An unknown or unlinked Microsoft subject gets 401 at callback. Keep the same app registration because the subject is app-specific. This adapter does not enforce tenant membership.
+
+### Sign in with Apple
+
+The [Apple provider](docs/apple.md) requires an HTTPS domain and a developer-signed client secret. Use `{"provider":"apple"}` for sign-in or linking. Allow POST and GET on `/api/auth/callback/apple`. The adapter supports verified private relay addresses. Apple does not accept the localhost playground as a return URL.
 
 ### OpenID Connect
 

@@ -74,7 +74,8 @@ priv struct OidcTokens {
 
 priv fn oidc_exchange(p: OidcConfig, callback: str, code: str, verifier: str) -> OidcTokens
     needs { http.Client } fails { Error } {
-    let form = "grant_type=authorization_code&code=${component(code)}&redirect_uri=${component(callback)}&code_verifier=${component(verifier)}"
+    let form = "grant_type=authorization_code&code=${component(code)}&redirect_uri=${component(callback)}"
+    if !verifier.is_empty() { form.push("&code_verifier=${component(verifier)}") }
     if !p.basic { form.push("&client_id=${component(p.client_id)}&client_secret=${component(p.secret)}") }
     let post = http.ClientRequest.post(p.token_url).with_bytes_body(std.bytes.of_str(form))
     let .Ok(req) = try post.with_header("Content-Type", "application/x-www-form-urlencoded") else { fail .ProviderRejected }
