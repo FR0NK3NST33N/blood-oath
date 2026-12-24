@@ -80,3 +80,7 @@ node apps/server/hosted_smoke.cjs --openid
 ```
 
 These are interoperability checks for the supported subset. The OpenID Foundation certification suite has not been run.
+
+## Custom UserInfo claims
+
+[Configure a client field list](issuer.md#share-selected-subject-fields) and request `openid profile oath:attributes` to read the consented fields in UserInfo. Discovery advertises the extension when at least one client has a field list. Individual clients still need their own list. Match `sub` before using the values. Use a fresh UserInfo request to see provisioning changes.

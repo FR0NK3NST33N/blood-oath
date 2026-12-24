@@ -144,3 +144,7 @@ Send either the `__Host-oath` cookie or the service bearer token to `GET /api/au
 - Missing, invalid, expired, disabled or mixed credentials return HTTP 200 with JSON `null`. Repeated Authorization or Cookie headers and duplicate Oath cookies are rejected.
 - Storage failures return HTTP 503. Responses use `Cache-Control: no-store`.
 - The existing `/api/auth/get-session` endpoint and session SDKs continue to use user cookies only.
+
+## Share fields with another app
+
+A schema alone grants no OAuth client access. [Choose fields for each registered client](issuer.md#share-selected-subject-fields) and request explicit consent to share them through OAuth profile or OpenID UserInfo.

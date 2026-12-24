@@ -78,3 +78,36 @@ node apps/server/hosted_smoke.cjs --issuer
 ```
 
 The [replay model](../packages/oath/replay_tests.blood) covers two rotations under atomic writes. These tests do not establish standards certification or production readiness.
+
+## Share selected subject fields
+
+After configuring and provisioning an [employee schema](subjects.md#custom-subject-schemas), add a field list to the registered client in `oauthClients`.
+
+```json
+{
+  "id": "notes",
+  "name": "Notes",
+  "redirectUri": "https://notes.example.org/cb",
+  "subjectFields": ["employee.teamId", "employee.level"]
+}
+```
+
+Choose up to 32 distinct `kind.field` names from user schemas. Startup rejects service fields, unknown names and duplicates. Blood clients set `OAuthClient.subject_fields`. Leave the list empty to disable sharing.
+
+Request `profile oath:attributes` for OAuth or `openid profile oath:attributes` for OpenID Connect. The hosted consent page lists every configured field for that client. Approval covers the whole list. If you implement consent yourself, display the preview's `fields` and return the same array in the approval body. A stale or missing list fails. Changing the list or its order prevents existing codes and tokens from working under the new configuration. Restoring the old configuration can restore access for unexpired grants, so revoke them separately for permanent removal.
+
+The profile or UserInfo response adds a single claim. For example, the OAuth response might contain the following data.
+
+```json
+{
+  "iss": "https://auth.example.org",
+  "client_id": "notes",
+  "sub": "usr_example",
+  "name": "Ada",
+  "oath_attributes": {"employee.teamId": "T1", "employee.level": 3}
+}
+```
+
+Oath reads stored user attributes on each lookup. Only matching fields appear, with their original JSON types. Clearing the record yields an empty object. An incompatible record fails the request. Check each field your application requires and handle missing values explicitly. Keep sensitive data out of consent labels and logs.
+
+Ordinary scopes omit the claim. ID tokens never contain these fields. Refresh preserves the approved scope. The issuer uses the SQL records provisioned through the subject administrator, independently of any resolver supplied to embedded application code.

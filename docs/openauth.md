@@ -28,3 +28,5 @@ Blood Oath is not a drop-in replacement for the OpenAuth SDK. Register the appli
 Blood Oath is experimental. Its [OIDC adapter](oidc.md) signs users in through an external issuer. The [OpenID provider](openid-provider.md) issues signed ID tokens for sign-in while access tokens still require online checks. See the [roadmap](../ROADMAP.md) for ongoing work.
 
 For machine access and auditing, see [scoped API keys](api-keys.md) and [authentication events](events.md).
+
+Applications that previously consumed custom JWT properties can [request selected fields](issuer.md#share-selected-subject-fields) and validate the nested `oath_attributes` object on a live lookup. Keep `iss` and `sub` as the stable identity.

@@ -1,0 +1,63 @@
+namespace oath
+
+pub fn valid_subject_fields(plugins: Plugins, clients: Vec<OAuthClient>) -> bool {
+    for client in clients {
+        if client.subject_fields.len() > 32 { return false }
+        for name in client.subject_fields {
+            let known = false
+            for schema in plugins.subjects {
+                if schema.source != "user" { continue }
+                for field in schema.fields {
+                    if name == "${schema.kind}.${field.name}" { known = true }
+                }
+            }
+            if !known { return false }
+            let seen = false
+            for other in client.subject_fields {
+                if other == name {
+                    if seen { return false }
+                    seen = true
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn grant_scope(requested: str, client: OAuthClient) -> Option<str> {
+    let profile = false
+    let openid = false
+    let attributes = false
+    for word in requested.split(" ") {
+        if word == "profile" && !profile { profile = true }
+        else if word == "openid" && !openid { openid = true }
+        else if word == "oath:attributes" && !attributes { attributes = true }
+        else { return .None }
+    }
+    if attributes {
+        if !profile || client.subject_fields.is_empty() { return .None }
+        return .Some(if openid { "openid profile oath:attributes" } else { "profile oath:attributes" })
+    }
+    if openid { return .Some(if profile { "openid profile" } else { "openid" }) }
+    if profile { return .Some("profile") }
+    .None
+}
+
+priv fn released_fields(plugins: Plugins, fields: Vec<str>, id: str) -> std.json.Value
+    needs { sql.Db } fails { Error } {
+    let result = std.json.object()
+    provide { StoredSubjects } {
+        let owner = SubjectInfo { kind: "user", id: id.clone(), name: "" }
+        if SubjectResolver.resolve(owner)? is .Some(data) {
+            if !plugins.accepts("user", data) { fail .Unavailable }
+            let .Object { keys, values } = data.properties else { fail .Unavailable }
+            for i in 0u64..keys.len() {
+                let key = "${data.kind}.${keys[i]}"
+                for allowed in fields {
+                    if key == allowed { result.push(key, values[i]) }
+                }
+            }
+        }
+    }
+    std.json.ObjectBuilder.finish(move result)
+}

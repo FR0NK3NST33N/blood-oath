@@ -47,11 +47,11 @@ priv fn authorization(config: Config, query: str) -> Option<GrantRequest> {
     let challenge = field_value(fields, "code_challenge")
     let state = field_value(fields, "state")
     let requested = field_value(fields, "scope")
-    let scope = if requested == "profile openid" { "openid profile" } else { requested.clone() }
+    let .Some(scope) = grant_scope(requested, client) else { return .None }
     let nonce = field_value(fields, "nonce")
     let prompt = field_value(fields, "prompt")
-    if scope != "profile" {
-        if config.openid.is_none() || (scope != "openid" && scope != "openid profile") || nonce.len() > 512 { return .None }
+    if scope.starts_with("openid") {
+        if config.openid.is_none() || nonce.len() > 512 { return .None }
         if !prompt.is_empty() && prompt != "none" && prompt != "consent" { return .None }
         for name in ["max_age", "request", "request_uri", "claims", "id_token_hint"] {
             if !field_value(fields, name).is_empty() { return .None }
@@ -69,7 +69,10 @@ priv fn authorization(config: Config, query: str) -> Option<GrantRequest> {
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields: true)
-priv struct Decision { pub query: str, pub decision: str, pub user: str }
+priv struct Decision { pub query: str, pub decision: str, pub user: str, pub fields: Vec<str> = [] }
+
+@derive(std.Json)
+priv struct FieldConsent { pub name: str, pub redirect: str, pub scope: str, pub fields: Vec<str> }
 
 @derive(std.Json)
 priv struct ConsentInfo { pub name: str, pub redirect: str, pub scope: str }
@@ -88,9 +91,15 @@ priv fn consent(req: http.Request, config: Config) -> http.Response
     let .Some(session) = get_session(token)? else { return http.Response.status_json(401) }
     if session.user.id != input.user { return http.Response.status_json(403) }
     if input.decision == "preview" {
+        if auth.scope.ends_with(" oath:attributes") {
+            return http.Response.json(200, FieldConsent { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone(), scope: auth.scope.clone(), fields: auth.client.subject_fields.clone() })
+        }
         return http.Response.json(200, ConsentInfo { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone(), scope: auth.scope.clone() })
     }
     let result = if input.decision == "approve" {
+        if auth.scope.ends_with(" oath:attributes") && std.json.encode(input.fields) != std.json.encode(auth.client.subject_fields) {
+            return oauth_error("invalid_request")
+        }
         let binding = client_binding(config.origin, auth.client)
         let code = authorize_session(token, Approval { binding, challenge: auth.challenge.clone(), user: input.user.clone(), scope: auth.scope.clone(), nonce: auth.nonce.clone() })?
         "code=$code"
@@ -113,6 +122,12 @@ priv struct SubjectOnly { pub sub: str }
 @derive(std.Json)
 priv struct UserInfoClaims { pub sub: str, pub name: str }
 
+@derive(std.Json)
+priv struct ExtendedProfile { pub sub: str, pub name: str, pub client_id: str, pub iss: str, pub oath_attributes: std.json.Value }
+
+@derive(std.Json)
+priv struct ExtendedUserInfo { pub sub: str, pub name: str, pub oath_attributes: std.json.Value }
+
 priv fn profile_response(req: http.Request, config: Config) -> http.Response
     needs { sql.Db, std.sys.Clock } fails { sql.Error, Error } {
     let denied = http.Response.json(401, ProtocolError { error: "invalid_token" }).with_header("WWW-Authenticate", "Bearer")
@@ -126,8 +141,16 @@ priv fn profile_response(req: http.Request, config: Config) -> http.Response
         if client_binding(config.origin, client) == row.binding {
             if req.route_id >= 1043 {
                 if row.scope == "openid" { return http.Response.json(200, SubjectOnly { sub: row.id.clone() }) }
+                if row.scope == "openid profile oath:attributes" {
+                    let fields = released_fields(config.plugins, client.subject_fields, row.id)?
+                    return http.Response.json(200, ExtendedUserInfo { sub: row.id.clone(), name: row.name.clone(), oath_attributes: fields })
+                }
                 if row.scope != "openid profile" { return denied }
                 return http.Response.json(200, UserInfoClaims { sub: row.id.clone(), name: row.name.clone() })
+            }
+            if row.scope == "profile oath:attributes" {
+                let fields = released_fields(config.plugins, client.subject_fields, row.id)?
+                return http.Response.json(200, ExtendedProfile { sub: row.id.clone(), name: row.name.clone(), client_id: client.id.clone(), iss: config.origin.clone(), oath_attributes: fields })
             }
             if row.scope != "profile" { return denied }
             return http.Response.json(200, Profile { sub: row.id.clone(), name: row.name.clone(), client_id: client.id.clone(), iss: config.origin.clone() })
@@ -146,7 +169,17 @@ priv fn issuer_dispatch(req: http.Request, config: Config) -> http.Response
             return profile_response(req, config)?
         }
         if req.method() != .Get { return http.Response.wrong_method_json("GET") }
-        if req.route_id == 1041 { return http.Response.json(200, metadata(config.origin)) }
+        if req.route_id == 1041 {
+            let doc = metadata(config.origin)
+            for client in config.oauth_clients {
+                if !client.subject_fields.is_empty() {
+                    doc.scopes_supported.push("oath:attributes")
+                    doc.claims_supported.push("oath_attributes")
+                    break
+                }
+            }
+            return http.Response.json(200, doc)
+        }
         return http.Response.json(200, keys.public_set)
     }
     if req.route_id == 1036 {

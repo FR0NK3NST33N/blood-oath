@@ -317,9 +317,10 @@ function verify(token) {
 // Preserve only the public request across a provider redirect in this tab.
 const pendingGrant='oath.pendingAuthorization'
 async function consent(user,request) {
+  let fields=[]
   async function decide(decision) {
     const response=await fetch('/oauth/consent',{method:'POST',redirect:'error',cache:'no-store',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({query:request.query,decision,user:user.id})})
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({query:request.query,decision,user:user.id,fields})})
     if(!response.ok) {
       sessionStorage.removeItem(pendingGrant)
       throw Error('Authorization could not continue. Start again from the requesting application.')
@@ -330,6 +331,8 @@ async function consent(user,request) {
   const details=info.scope==='openid'?'account ID':'display name and account ID'
   screen('Allow access?',info.name+' wants to read your '+details+'.')
   row('Signed in as',user.email)
+  fields=info.fields||[]
+  if(fields.length)row('Shared fields',fields.join(', '))
   row('Return to',info.redirect)
   async function finishGrant(decision) {
     if(Date.now()>request.until) {

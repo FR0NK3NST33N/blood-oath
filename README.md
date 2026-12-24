@@ -235,6 +235,8 @@ Enable the [experimental OAuth issuer](docs/issuer.md) to let registered applica
 
 [Identity subjects](docs/subjects.md) let a route accept a signed-in user or a service with a short-lived bearer token. The projects example exposes both through `GET /api/whoami` and keeps project ownership user-only.
 
+[Custom subject schemas](docs/subjects.md#custom-subject-schemas) attach typed fields to users and services. OAuth clients can [request selected user fields](docs/issuer.md#share-selected-subject-fields) with consent.
+
 [Scoped API keys](docs/api-keys.md) let machines access explicitly protected endpoints. The projects example requires `status:read` on `GET /api/machine/status`.
 
 ## Library API

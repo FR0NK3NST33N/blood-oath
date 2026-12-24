@@ -42,7 +42,7 @@ pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConfli
         fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/oauth", reason: "OpenID requires a registered client" }
     }
     if !config.oauth_clients.is_empty() {
-        if !config.hosted_ui || !valid_clients(config.oauth_clients) {
+        if !config.hosted_ui || !valid_clients(config.oauth_clients) || !valid_subject_fields(config.plugins, config.oauth_clients) {
             fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/oauth", reason: "Invalid OAuth client or missing hosted UI" }
         }
         b.add(.Get, "/oauth/authorize", 1036)?
