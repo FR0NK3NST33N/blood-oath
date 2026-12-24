@@ -9,6 +9,7 @@ pub struct Config {
     pub openid: Option<OpenIdKeys> = .None,
     pub oauth_clients: Vec<OAuthClient> = [],
     pub hosted_ui: bool = false,
+    pub appearance: Appearance = Appearance {},
     pub ui_theme: str = "ruby",
     pub mail: bool = false,
     pub mfa: Option<MfaKey> = .None,
@@ -56,8 +57,8 @@ pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConfli
         }
     }
     if config.hosted_ui {
-        if !valid_ui_theme(config.ui_theme) {
-            fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/auth", reason: "Invalid UI theme" }
+        if !valid_ui_theme(config.ui_theme) || !config.appearance.valid() {
+            fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/auth", reason: "Invalid hosted appearance or theme" }
         }
         b.add(.Get, "/auth", 1032)?
         b.add(.Get, "/auth/style.css", 1033)?

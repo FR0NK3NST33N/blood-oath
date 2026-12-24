@@ -13,8 +13,11 @@ priv const HOSTED_HTML: str = r#"<!doctype html>
 </head>
 <body>
 <header>
-  <canvas width="1440" height="1800" aria-hidden="true"></canvas>
-  <div class="brand"><svg aria-hidden="true" viewBox="0 0 40 40" fill="currentColor">
+  <canvas hidden width="1" height="1800" aria-hidden="true"></canvas>
+  <div class="brand"><svg id="keyhole" aria-hidden="true" viewBox="0 0 32 40" fill="currentColor">
+    <path d="M16 0C13 8 1 17 1 25a15 15 0 0 0 30 0C31 17 19 8 16 0"/>
+    <path fill="var(--surface)" d="M13 32l1.2-7a4.2 4.2 0 1 1 3.6 0l1.2 7Z"/>
+  </svg><svg id="original" hidden aria-hidden="true" viewBox="0 0 40 40" fill="currentColor">
     <path d="M20 0 39 34H1zm0 10L9 29h6l5-9 5 9h6z" fill-rule="evenodd"/>
   </svg><span id="brand"></span></div>
 </header>
@@ -26,12 +29,12 @@ priv const HOSTED_HTML: str = r#"<!doctype html>
     <div id="notice" role="status" aria-live="polite"></div>
     <div id="content"></div>
   </article>
-  <footer><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="8" width="12" height="10" rx="2"/><path d="M6 8V6a4 4 0 0 1 8 0v2M10 12v3"/></svg>Blood Oath</footer>
+  <footer><span><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="8" width="12" height="10" rx="2"/><path d="M6 8V6a4 4 0 0 1 8 0v2M10 12v3"/></svg>Blood Oath</span></footer>
 </main>
 </body>
 </html>"#
 
-priv const HOSTED_CSS: str = r#":root{--accent:#9f3024;--ink:#27211f;--paper:#f4e9d6;--line:#dedbd4;color:var(--ink);background:#fffefa;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+priv const HOSTED_CSS: str = r#":root{--accent:#9f3024;--ink:#27211f;--paper:#f4e9d6;--line:#dedbd4;color:var(--ink);--surface:#fffefa;--field:white;--muted:#625e57;background:var(--surface);font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 :root[data-theme=forest]{--accent:#22614d;--paper:#e4ebda}
 :root[data-theme=ocean]{--accent:#225687;--paper:#e5edf2}
 *{box-sizing:border-box}
@@ -44,33 +47,50 @@ main{display:flex;flex-direction:column;align-items:center;min-width:0;padding:6
 article{width:min(100%,400px);margin:auto;overflow-wrap:anywhere}
 h1{font:normal clamp(40px,4vw,56px)/1.08 Georgia,serif;letter-spacing:-.055em;margin:0}
 h1:focus{outline:none}
-p{margin:10px 0 24px;color:#625e57}
+p{margin:10px 0 24px;color:var(--muted)}
 #intro{margin-bottom:30px}
 #notice:not(:empty){border-left:3px solid var(--accent);padding:8px 12px;margin:0 0 20px;font-size:15px;background:var(--paper)}
 button,input{font:inherit;color:inherit}
 label{display:block;font-weight:600;font-size:14px;margin:0 0 18px}
-input{display:block;width:100%;margin-top:7px;border:1px solid #aba7a0;background:white;padding:13px;border-radius:7px;font-size:16px;font-weight:400}
+input{display:block;width:100%;margin-top:7px;border:1px solid #aba7a0;background:var(--field);padding:13px;border-radius:7px;font-size:16px;font-weight:400}
 :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 button{cursor:pointer;background:none;border:none;color:var(--accent);font-size:14px;font-weight:600;padding:7px 0}
 button:hover{text-decoration:underline}
 button:disabled{opacity:.6;cursor:wait}
 .primary,.option{width:100%;padding:14px 10px;border-radius:7px;font-size:16px;margin-top:8px}
-.primary{background:var(--accent);color:white}
+.primary{background:var(--button,var(--accent));color:var(--label,var(--surface));border:1px solid var(--line)}
 .primary:hover{filter:brightness(.91);text-decoration:none}
-.option{border:1px solid var(--line);color:var(--ink);background:white}
+.option{border:1px solid var(--line);color:var(--ink);background:var(--field)}
 .option:hover{background:var(--paper);text-decoration:none}
 .end{display:block;margin:-14px 0 6px auto}
 .switch{text-align:center;margin:22px 0 0;font-size:14px}
-.divider{display:flex;align-items:center;gap:16px;color:#726d68;font-size:14px;margin:22px 0 8px}
+.divider{display:flex;align-items:center;gap:16px;color:var(--muted);font-size:14px;margin:22px 0 8px}
 .divider:before,.divider:after{content:'';height:1px;background:var(--line);flex:1}
 .row{display:flex;gap:18px;justify-content:space-between;align-items:center;border-top:1px solid var(--line);min-height:58px;padding:10px 0;font-size:15px}
 .row button{flex:none}
-small{display:block;color:#615c55;font-size:13px}
+small{display:block;color:var(--muted);font-size:13px}
 img{display:block;width:min(240px,100%);margin:0 auto 16px}
 code{display:block;user-select:all;white-space:pre-wrap;background:var(--paper);padding:16px;margin-bottom:22px}
-footer{display:flex;align-items:center;gap:6px;margin-top:38px;font-size:13px;color:#726d68}
+footer{display:flex;align-items:center;margin-top:38px;font-size:13px;color:var(--muted)}
 footer svg{width:16px}
 @media(max-width:760px){body{display:block}header{position:relative;min-height:160px;height:auto;padding-bottom:90px}canvas{object-position:50% 42%}.brand{font-size:22px;padding:20px;background:linear-gradient(var(--paper) 78%,transparent)}.brand svg{width:30px}main{min-height:calc(100svh - 160px);padding:36px 24px 20px}article{margin:0 auto auto}}
+[hidden]{display:none!important}
+:root[data-mode=dark]{color-scheme:dark;--surface:#191716;--field:#252322;--ink:#f6f3ee;--muted:#c9c3bc;--line:#534d48;--paper:#392625;--accent:#ff998b}
+:root[data-mode=dark][data-theme=forest]{--paper:#192f28;--accent:#8ed8bd}
+:root[data-mode=dark][data-theme=ocean]{--paper:#1b2e43;--accent:#94c9ff}
+:root[data-font=sans] h1,:root[data-font=sans] .brand{font-family:inherit;font-weight:650;letter-spacing:-.04em}
+.brand img{width:auto;height:40px;max-width:40%;object-fit:contain;margin:0}
+header>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+header.photo .brand{background:linear-gradient(var(--paper) 65%,transparent);padding-bottom:64px}
+footer{flex-wrap:wrap;justify-content:center;gap:14px}
+footer span{display:flex;align-items:center;gap:6px}
+footer a{color:var(--ink)}
+:root:not([data-layout=split]) body{display:flex;flex-direction:column;padding:clamp(24px,5vw,56px) 0 22px}
+:root:not([data-layout=split]) header{position:static;height:auto;min-height:0;background:none;padding:0;margin-top:auto}
+:root:not([data-layout=split]) .brand{justify-content:center;text-align:center;background:none;padding:0 24px}
+:root:not([data-layout=split]) main{min-height:0;padding:30px 24px 0;margin-bottom:auto}
+:root:not([data-layout=split]) article{margin:0}
+:root:not([data-layout=split]) h1{font-size:clamp(36px,5vw,46px)}
 "#
 
 priv const HOSTED_JS: str = r#"'use strict'
@@ -230,7 +250,7 @@ async function social(provider,link=false) {
   location.assign(url)
 }
 function login(signup=false) {
-  screen(signup?'Create account':'Welcome back',signup?'Set up your account with '+settings.name+'.':'Sign in to '+settings.name+' to continue.')
+  screen(signup?'Create account':settings.appearance.heading,signup?'Set up your account with '+settings.name+'.':settings.appearance.intro||'Sign in to '+settings.name+' to continue.')
   const fields=signup?[['name','Full name','text','name'],email,password('password')]:[email,['password','Password','password','current-password']]
   form(fields,signup?'Create account':'Sign in',async data=>{
     await finish(await api(signup?'sign-up/email':'sign-in/email',data))
@@ -440,6 +460,72 @@ async function passkeys() {
   button('Back to account',account)
 }
 
+function applyAppearance(a) {
+  const root=document.documentElement
+  root.dataset.theme=settings.theme
+  root.dataset.layout=a.layout
+  root.dataset.font=a.font
+  $('#brand').textContent=settings.name
+  if(a.logo==='original') {
+    $('#keyhole').setAttribute('hidden','')
+    $('#original').removeAttribute('hidden')
+  } else if(a.logo==='none') $('#keyhole').setAttribute('hidden','')
+  else if(a.logo.startsWith('/')) {
+    const logo=new Image()
+    logo.alt=''
+    logo.onload=()=>$('#keyhole').replaceWith(logo)
+    logo.src=a.logo
+  }
+  if(a.favicon) {
+    const icon=document.createElement('link')
+    icon.rel='icon'; icon.href=a.favicon
+    document.head.append(icon)
+  }
+  const split=a.layout==='split'
+  if(split&&a.illustration.startsWith('/')) {
+    const image=new Image()
+    image.alt=''
+    image.onload=()=>{
+      $('header').classList.add('photo')
+      $('header').prepend(image)
+    }
+    image.src=a.illustration
+  }
+  const system=matchMedia('(prefers-color-scheme: dark)')
+  function paint() {
+    const dark=a.mode==='system'?system.matches:a.mode==='dark'
+    root.dataset.mode=dark?'dark':'light'
+    if(split&&a.illustration==='landscape') {
+      const canvas=$('canvas')
+      canvas.hidden=false
+      canvas.width=1440
+      try { landscape() } catch { canvas.hidden=true }
+    }
+  }
+  if(a.primaryColor) {
+    // Pick the higher contrast label for a custom button. Links keep the theme color.
+    const [r,g,b]=a.primaryColor.slice(1).match(/../g).map(hex=>{
+      const v=parseInt(hex,16)/255
+      return v<=.04045?v/12.92:((v+.055)/1.055)**2.4
+    })
+    root.style.setProperty('--button',a.primaryColor)
+    root.style.setProperty('--label',.2126*r+.7152*g+.0722*b>.179?'black':'white')
+  }
+  paint()
+  if(a.mode==='system') system.addEventListener('change',paint)
+  const footer=$('footer')
+  if(!a.showPoweredBy) footer.replaceChildren()
+  for(const key of ['privacy','terms','support']) {
+    if(!a[key]) continue
+    const link=node('a',key[0].toUpperCase()+key.slice(1))
+    link.href=a[key]
+    footer.append(link)
+  }
+  footer.hidden=!footer.childElementCount
+  const order=a.providerOrder
+  settings.providers=[...order.filter(p=>settings.providers.includes(p)),...settings.providers.filter(p=>!order.includes(p))]
+}
+
 async function start() {
   const flags=new URLSearchParams(location.search)
   const proof=new URLSearchParams(location.hash.slice(1))
@@ -447,9 +533,7 @@ async function start() {
   const response=await fetch('/auth/settings',{cache:'no-store',redirect:'error'})
   if(!response.ok) throw Error('Unable to load sign-in options. Reload to retry.')
   settings=await response.json()
-  document.documentElement.dataset.theme=settings.theme
-  $('#brand').textContent=settings.name
-  try { landscape() } catch { $('canvas').hidden=true }
+  applyAppearance(settings.appearance)
   if(settings.issuer&&proof.has('oauth')) {
     sessionStorage.setItem(pendingGrant,JSON.stringify({query:proof.get('oauth'),until:Date.now()+600000}))
   }

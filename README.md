@@ -1,6 +1,6 @@
 <h1><img src="assets/blood-oath.svg" width="320" alt="Blood Oath"></h1>
 
-Add email and password sign-in, social accounts, two-step verification and session management to your application. You can [embed Oath in Blood](#embed-oath-in-a-blood-service) or [run a JSON API](apps/server/README.md) for a backend in another language. Use the optional [hosted account page](docs/hosted-ui.md) or supply your own UI. Your app decides what each user can access.
+Add email and password sign-in, social accounts, two-step verification and session management to your application. You can [embed Oath in Blood](#embed-oath-in-a-blood-service) or [run a JSON API](apps/server/README.md) for a backend in another language. Use the optional [hosted account page](docs/hosted-ui.md), [customize its branding and layout](docs/hosted-ui.md#customize-the-page), or supply your own UI. Your app decides what each user can access.
 
 > **Experimental.** [Blood](https://github.com/anomalyco/blood) is pre-alpha. Its cryptography and TLS are unaudited. Use disposable accounts on a private development machine or test server. Keep Oath out of production.
 

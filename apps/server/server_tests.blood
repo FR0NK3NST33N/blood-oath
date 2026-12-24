@@ -303,3 +303,30 @@ test "OpenID requires clients, hosted consent and a matching signing key" {
         assert (try oath.openid_keys(r#"{"keys":[{"kty":"RSA","kid":"k","alg":"RS256","use":"sig","n":"AA","e":"AQAB","d":"private"}]}"#)) is .Err(_)
     }
 }
+
+test "appearance defaults and overrides validate in both deployment modes" {
+    let settings = configured_limits("{}")?
+    assert settings.appearance.layout == "centered" && settings.appearance.logo == "keyhole"
+    assert settings.appearance.show_powered_by
+    settings.hosted_ui = true
+    settings.appearance = std.json.decode<oath.Appearance>(r#"{"layout":"split","mode":"system","logo":"/brand/logo.svg","illustration":"/bg.png","showPoweredBy":false,"providerOrder":["github","google"]}"#)?
+    settings.appearance.primary_color = "#123aBC"
+    assert validate(settings)? == "localhost:8787"
+    assert !settings.appearance.show_powered_by
+    assert (try std.json.decode<oath.Appearance>(r#"{"layuot":"split"}"#)) is .Err(_)
+    for bad in ["//other.org/a", "/../admin", "https://example.org", "/a%2fb", "/a?query", "/a#hash", "/x\\y"] {
+        settings.appearance.logo = bad.clone()
+        assert (try validate(settings)) is .Err(ConfigError.InvalidConfig)
+    }
+    for bad in [
+        oath.Appearance { layout: "full" }, oath.Appearance { mode: "black" },
+        oath.Appearance { font: "url(x)" }, oath.Appearance { primary_color: "#cccccg" },
+        oath.Appearance { primary_color: "red" }, oath.Appearance { heading: "  " },
+        oath.Appearance { intro: "one\ntwo" }, oath.Appearance { privacy: "//foreign" },
+        oath.Appearance { provider_order: ["apple", "apple"] }, oath.Appearance { provider_order: ["unknown"] }
+    ] {
+        let config = oath.Config { origin: "https://app.example.org", hosted_ui: true, appearance: bad.clone() }
+        let router = http.RouterBuilder.new()
+        assert (try oath.mount(mut router, config)) is .Err(_)
+    }
+}

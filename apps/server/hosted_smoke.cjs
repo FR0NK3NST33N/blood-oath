@@ -76,6 +76,48 @@ async function checkIssuer(page, origin, login, heading, click) {
   console.log('Independent oauth4webapi exchange, refresh, revocation and hosted consent passed')
 }
 
+// Exercise presentation changes with the public settings returned by the real server.
+async function checkAppearance(page,origin) {
+  const url=origin+'/auth/settings'
+  const settings=await (await page.request.get(url)).json()
+  assert.equal(settings.appearance.layout,'centered')
+  assert.equal(settings.appearance.logo,'keyhole')
+  await page.route(origin+'/images/*',route=>route.fulfill({
+    contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="20"/></svg>'
+  }))
+  const appearance={...settings.appearance,layout:'split',mode:'system',logo:'original',heading:'Welcome <b>home</b>',
+    font:'sans',primaryColor:'#ffff00',providerOrder:['github','discord'],privacy:'/privacy',showPoweredBy:false}
+  await page.route(url,route=>route.fulfill({json:{...settings,providers:['google','github'],appearance}}))
+  const open=async()=>{
+    await page.goto(origin+'/auth')
+    await page.getByRole('heading',{name:appearance.heading,exact:true}).waitFor()
+    assert.equal(await page.locator('h1 b').count(),0)
+  }
+  await page.emulateMedia({colorScheme:'dark'})
+  await open()
+  assert.equal(await page.locator('html').getAttribute('data-mode'),'dark')
+  assert.ok(await page.locator('#original').isVisible())
+  assert.ok(await page.locator('canvas').isVisible())
+  assert.deepEqual(await page.getByRole('button',{name:/Continue with/}).allTextContents(),['Continue with GitHub','Continue with Google'])
+  assert.equal(await page.locator('footer').innerText(),'Privacy')
+  assert.equal(await page.locator('footer a').getAttribute('href'),'/privacy')
+  assert.deepEqual(await page.locator('.primary').evaluate(b=>[getComputedStyle(b).backgroundColor,getComputedStyle(b).color]),['rgb(255, 255, 0)','rgb(0, 0, 0)'])
+  await page.emulateMedia({colorScheme:'light'})
+  await page.waitForSelector('html[data-mode=light]')
+  await page.setViewportSize({width:360,height:820})
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  Object.assign(appearance,{logo:'/images/brand.svg',illustration:'/images/panel.svg'})
+  await open()
+  await page.locator('.brand img').waitFor()
+  await page.locator('header>img').waitFor()
+  Object.assign(appearance,{logo:'none',illustration:'none',privacy:''})
+  await open()
+  assert.equal(await page.locator('header :is(img,svg,canvas):visible,footer:visible').count(),0)
+  await page.unroute(url)
+  await page.unroute(origin+'/images/*')
+  console.log('Hosted layouts, images, system colors, provider order and footer passed')
+}
+
 async function test() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(),'oath-hosted-'))
   const mail = []
@@ -134,8 +176,11 @@ async function test() {
       await page.goto(mail.shift())
       await page.waitForURL(origin+'/auth')
     }
+    await checkAppearance(page,origin)
     await page.goto(origin+'/auth')
     await heading('Welcome back')
+    assert.ok(await page.locator('#keyhole').isVisible())
+    assert.ok(!await page.locator('canvas').isVisible())
     assert.equal(await page.locator('#brand').textContent(),config.appName)
     for(const width of [1280,360]) {
       await page.setViewportSize({width,height:820})

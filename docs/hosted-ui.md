@@ -1,6 +1,6 @@
 # Hosted sign-in and account management
 
-Enable `/auth` to give users sign-in and account settings while your application keeps `/`. The page is off by default. The binary includes all assets. Browsers need JavaScript and cookies.
+Enable `/auth` to give users sign-in and account settings while your application keeps `/`. The page is off by default. The binary includes all default assets. Browsers need JavaScript and cookies.
 
 ## Try it locally
 
@@ -32,20 +32,46 @@ Open [localhost:8787/auth](http://localhost:8787/auth). Choose **Create account*
 
 ## Customize the page
 
-`appName` sets the brand and page title. Choose `ruby` (default), `forest` or `ocean` for `uiTheme`. The settings endpoint returns public presentation options and enabled methods. It excludes credentials, database settings and mail configuration.
+The default is a centered form with a keyhole logo. `appName` sets the brand and page title. Choose `ruby` (default), `forest` or `ocean` for `uiTheme`. The optional `appearance` object controls presentation on sign-in, account and consent screens. Everything returned by `/auth/settings` is public. Keep credentials out of these fields.
 
-Restart the server after editing the JSON file. For example, merge these fields into the configuration above to use the blue theme and hide password registration.
+For example, merge these fields into the configuration above. Restart the server and reload `/auth`.
 
 ```json
 {
-  "hostedUi": true,
   "appName": "Harbor",
   "uiTheme": "ocean",
-  "password": { "allowRegistration": false }
+  "appearance": {
+    "layout": "centered",
+    "mode": "system",
+    "font": "sans",
+    "primaryColor": "#225687",
+    "heading": "Sign in to Harbor",
+    "intro": "Use your work account to continue.",
+    "providerOrder": ["github", "google"],
+    "showPoweredBy": false
+  }
 }
 ```
 
-Existing users can still sign in. Configured social providers remain available. The logo, landscape, fonts and layout are built into the page. To replace them, edit [the bundled assets](../packages/oath/hosted_assets.blood) and rebuild, or leave `hostedUi` off and use the same-origin authentication API from your own page.
+To restore the previous illustrated page, use `"appearance": { "layout": "split", "logo": "original" }`. For a solid side panel, also set `"illustration": "none"`. The centered layout skips the artwork entirely.
+
+| Appearance field | Choices and defaults |
+| --- | --- |
+| `layout` | `centered` (default) or `split`. On narrow screens the split panel moves above the form. |
+| `logo` | `keyhole` (default), `original`, `none` or a local image path. A failed image falls back to the keyhole. |
+| `illustration` | `landscape` (default), `none` or a local image path for the split panel. |
+| `favicon` | Optional local image path. |
+| `mode` | `light` (default), `dark` or `system` to follow the device setting. |
+| `font` | `serif` (default) or `sans` for headings and branding. |
+| `primaryColor` | Optional six-digit hex value such as `#225687`. Primary buttons choose black or white text. Links retain the theme color. |
+| `heading`, `intro` | Plain sign-in text up to 96 and 256 bytes respectively. The heading defaults to “Welcome back”. An empty intro uses the app name in the default sentence. |
+| `providerOrder` | List provider IDs once each. Choices are `google`, `github`, `microsoft`, `apple`, `discord` and `oidc`. Disabled providers stay hidden. Other enabled providers follow in their usual order. |
+| `privacy`, `terms`, `support` | Optional paths for footer links. |
+| `showPoweredBy` | Show the Blood Oath footer credit by default. Set to `false` to hide it. |
+
+Serve your own files and links through the app or reverse proxy on the same origin, for example `/assets/harbor.svg` or `/privacy`. The standalone server does not serve an arbitrary directory. Use a single leading slash and path segments containing letters, digits, hyphens, underscores, dots or tildes. External URLs, query strings, fragments and traversal segments are rejected.
+
+For a completely custom interface, leave `hostedUi` off and use the same-origin authentication API. The OAuth issuer requires the hosted consent page.
 
 ## Enable more methods
 
@@ -65,7 +91,7 @@ The page follows the [server configuration](../apps/server/README.md#configurati
 
 ## Embed in Blood
 
-Set `hosted_ui: true` and optionally `ui_theme: "forest"` on `oath.Config`. Set `policy.app_name` for the brand. Call `oath.mount` as usual and reserve IDs 1000–1044. After validating the request host and handling unmatched routes, dispatch the hosted routes before your normal auth handlers.
+Set `hosted_ui: true` and optionally `ui_theme: "forest"` on `oath.Config`. Set `policy.app_name` for the brand. Pass `appearance: oath.Appearance { layout: "split", mode: "system", show_powered_by: false }` for a split page with automatic color mode and no footer credit. Blood uses snake_case for the fields in the table above. Call `oath.mount` as usual and reserve IDs 1000–1044. After validating the request host and handling unmatched routes, dispatch the hosted routes before your normal auth handlers.
 
 ```blood
 if oath.is_hosted_route(req.route_id) {
@@ -83,4 +109,4 @@ With the CLI built and Playwright Chromium installed, run the browser check from
 node apps/server/hosted_smoke.cjs
 ```
 
-The test uses a temporary database, local relay and virtual authenticator. It covers registration, email verification, password changes and recovery, passkeys, MFA, recovery codes and session revocation.
+The test uses a temporary database, local relay and virtual authenticator. It covers centered and split layouts, custom assets, dark mode, provider order, registration, email verification, password changes and recovery, passkeys, MFA, recovery codes and session revocation.

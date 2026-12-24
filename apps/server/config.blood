@@ -18,6 +18,7 @@ priv struct Settings {
     pub openid_provider: bool = false,
     pub oauth_clients: Vec<oath.OAuthClient> = [],
     pub hosted_ui: bool = false,
+    pub appearance: oath.Appearance = oath.Appearance {},
     pub ui_theme: str = "ruby",
     pub mail: bool = false,
     pub audit_retention_days: i64 = 30,
@@ -72,7 +73,7 @@ priv fn auth_policy(settings: Settings) -> oath.Policy {
 priv fn validate(settings: Settings) -> str fails { ConfigError } {
     if settings.openid_provider && settings.oauth_clients.is_empty() { fail .InvalidConfig }
     if !oath.valid_clients(settings.oauth_clients) || (!settings.hosted_ui && !settings.oauth_clients.is_empty()) { fail .InvalidConfig }
-    if !oath.valid_ui_theme(settings.ui_theme) { fail .InvalidConfig }
+    if !oath.valid_ui_theme(settings.ui_theme) || !settings.appearance.valid() { fail .InvalidConfig }
     if settings.audit_retention_days < 1 || settings.audit_retention_days > 3650 { fail .InvalidConfig }
     if settings.password.require_email_verification && !settings.mail { fail .MailerRequired }
     if !auth_policy(settings).valid() { fail .InvalidPolicy }

@@ -115,7 +115,7 @@ pub fn main() fails { oath.Error, ConfigError, sql.Error, std.sys.IoError, std.M
         let host = validate(settings)?
         let mailer = relay_config(settings)?
         let enabled = provide { http.DnsLookup, http.ClientFetch(.{}) } { providers(settings)? }
-        let config = oath.Config { oauth_clients: settings.oauth_clients.clone(), hosted_ui: settings.hosted_ui, ui_theme: settings.ui_theme.clone(), mail: settings.mail, origin: settings.origin.clone(), providers: enabled, policy: auth_policy(settings), rate_limits: settings.rate_limits }
+        let config = oath.Config { oauth_clients: settings.oauth_clients.clone(), hosted_ui: settings.hosted_ui, ui_theme: settings.ui_theme.clone(), appearance: settings.appearance.clone(), mail: settings.mail, origin: settings.origin.clone(), providers: enabled, policy: auth_policy(settings), rate_limits: settings.rate_limits }
         if std.sys.Env.var("OATH_MFA_KEY") is .Some(hex) {
             let .Ok(key) = try oath.mfa_key(hex) else { fail .InvalidMfaKey }
             config.mfa = .Some(key)

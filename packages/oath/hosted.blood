@@ -2,6 +2,73 @@ namespace oath
 
 pub fn valid_ui_theme(theme: str) -> bool { theme == "ruby" || theme == "forest" || theme == "ocean" }
 
+/// Public settings sent to /auth. Asset and footer URLs are paths on the app origin.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields: true)
+pub struct Appearance {
+    pub layout: str = "centered",
+    pub illustration: str = "landscape",
+    pub logo: str = "keyhole",
+    pub favicon: str = "",
+    pub mode: str = "light",
+    pub font: str = "serif",
+    pub primary_color: str = "",
+    pub heading: str = "Welcome back",
+    pub intro: str = "",
+    pub show_powered_by: bool = true,
+    pub privacy: str = "",
+    pub terms: str = "",
+    pub support: str = "",
+    pub provider_order: Vec<str> = [],
+}
+
+priv fn ui_path(path: str) -> bool {
+    if path.len() > 512 || !path.starts_with("/") || path == "/" || path.contains("//") { return false }
+    for part in path.split("/") {
+        if !part.is_empty() && (part == "." || part == ".." || !unreserved(part, 255)) { return false }
+    }
+    true
+}
+
+priv fn ui_text(value: str, limit: u64) -> bool {
+    if value.trim().is_empty() || value.len() > limit { return false }
+    for b in std.bytes.of_str(value) {
+        if b < 32 || b == 127 { return false }
+    }
+    true
+}
+
+pub fn Appearance.valid(a: Appearance) -> bool {
+    if a.layout != "centered" && a.layout != "split" { return false }
+    if a.mode != "light" && a.mode != "dark" && a.mode != "system" { return false }
+    if a.font != "serif" && a.font != "sans" { return false }
+    if a.logo != "keyhole" && a.logo != "original" && a.logo != "none" && !ui_path(a.logo) { return false }
+    if a.illustration != "landscape" && a.illustration != "none" && !ui_path(a.illustration) { return false }
+    for path in [a.favicon.clone(), a.privacy.clone(), a.terms.clone(), a.support.clone()] {
+        if !path.is_empty() && !ui_path(path) { return false }
+    }
+    if !ui_text(a.heading, 96) || (!a.intro.is_empty() && !ui_text(a.intro, 256)) { return false }
+    if !a.primary_color.is_empty() {
+        let parts = a.primary_color.split("#")
+        if parts.len() != 2 || !parts[0].is_empty() || parts[1].len() != 6 { return false }
+        for b in std.bytes.of_str(parts[1]) {
+            if (b < '0' || b > '9') && (b < 'a' || b > 'f') && (b < 'A' || b > 'F') { return false }
+        }
+    }
+    if a.provider_order.len() > 6 { return false }
+    for id in a.provider_order {
+        if id != "google" && id != "github" && id != "microsoft" && id != "apple" && id != "discord" && id != "oidc" { return false }
+        let seen = false
+        for other in a.provider_order {
+            if id == other {
+                if seen { return false }
+                seen = true
+            }
+        }
+    }
+    true
+}
+
 pub fn is_hosted_route(id: u32) -> bool { id >= 1032 && id <= 1035 }
 
 /// Preserve all provider cookies and redirect only the three known local destinations.
@@ -18,6 +85,7 @@ pub fn hosted_redirect(move response: http.Response) -> http.Response {
 priv struct HostedSettings {
     pub name: str,
     pub theme: str,
+    pub appearance: Appearance,
     pub issuer: bool,
     pub registration: bool,
     pub minimum: u64,
@@ -36,6 +104,7 @@ priv fn hosted_settings(config: Config) -> HostedSettings {
     if config.providers.discord.is_some() { providers.push("discord") }
     if config.providers.oidc.is_some() { providers.push("oidc") }
     HostedSettings {
+        appearance: config.appearance.clone(),
         name: config.policy.app_name.clone(), theme: config.ui_theme.clone(),
         issuer: !config.oauth_clients.is_empty(), registration: config.policy.password.allow_registration, minimum: config.policy.password.min_length,
         mail: config.mail, mfa: config.mfa.is_some(), passkeys: config.policy.passkeys, providers,
