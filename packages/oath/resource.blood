@@ -1,0 +1,49 @@
+namespace oath
+
+priv fn valid_resource_client(client: OAuthClient) -> bool {
+    let uri = client.resource
+    if uri.is_empty() { return client.resource_scopes.is_empty() }
+    if client.access_tokens.strategy != "opaque" || !client.subject_fields.is_empty() ||
+        client.resource_scopes.is_empty() || client.resource_scopes.len() > 32 { return false }
+    let .Ok(url) = try std.url.parse(uri) else { return false }
+    let origin = url.origin()
+    if !valid_origin(origin) || url.host.is_empty() || !url.userinfo.is_empty() ||
+        url.port is .Some(0) || uri.len() > 1024 || !uri.starts_with("$origin/") { return false }
+    for part in uri[origin.len()..uri.len()].clone().split("/") {
+        if part == "." || part == ".." || (!part.is_empty() && !unreserved(part, 128)) { return false }
+    }
+    let seen: Set<str> = Set.new()
+    for scope in client.resource_scopes {
+        if !scope.starts_with("mcp:") || !unreserved(scope[4..scope.len()], 64) || !seen.insert(scope.clone()) { return false }
+    }
+    true
+}
+
+pub struct ResourceGrant {
+    pub user_id: str,
+    pub client_id: str,
+    pub scopes: Vec<str>,
+}
+
+// The expected resource comes from the application, never from request headers.
+pub fn resource_grant(config: Config, resource: str, token: str) -> Option<ResourceGrant>
+    needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if resource.is_empty() || !token.starts_with("oath_at_") || token.len() != 72 { return .None }
+    let hash = digest(token)
+    let time = now()
+    let .Some(row) = sql"SELECT u.id,u.name,g.binding,o.scope FROM oath_grants g JOIN oath_openid o ON o.grant_id=g.code_digest JOIN oath_sessions s ON s.digest=g.session_digest JOIN oath_users u ON u.id=s.user_id WHERE g.access_digest=$hash AND g.access_until>$time AND s.expires_at>$time".query_opt<GrantProfile>()? else { return .None }
+    for client in config.oauth_clients {
+        if client.resource == resource && client_binding(config.origin, client) == row.binding &&
+            grant_scope(row.scope, client).is_some() {
+            return .Some(ResourceGrant { user_id: row.id.clone(), client_id: client.id.clone(), scopes: row.scope.split(" ") })
+        }
+    }
+    .None
+}
+
+pub fn authenticate_resource(req: http.Request, config: Config, resource: str) -> Option<ResourceGrant>
+    needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !(has_bearer_header(req) ?? false) { return .None }
+    let .Some(token) = req.bearer() else { return .None }
+    resource_grant(config, resource, token)?
+}

@@ -25,6 +25,14 @@ pub fn valid_subject_fields(plugins: Plugins, clients: Vec<OAuthClient>) -> bool
 }
 
 priv fn grant_scope(requested: str, client: OAuthClient) -> Option<str> {
+    if !client.resource.is_empty() {
+        let seen: Set<str> = Set.new()
+        for word in requested.split(" ") {
+            if !client.resource_scopes.contains(word) || !seen.insert(word.clone()) { return .None }
+        }
+        if seen.len() == 0 { return .None }
+        return .Some(requested.clone())
+    }
     let profile = false
     let openid = false
     let attributes = false

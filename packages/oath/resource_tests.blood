@@ -1,0 +1,42 @@
+namespace oath
+
+test "resource registrations require a dedicated scope set and exact indicator" {
+    let client = OAuthClient { id: "local", name: "Local", redirect_uri: "http://localhost:8888/cb",
+        resource: "https://tools.example.org/mcp", resource_scopes: ["mcp:list", "mcp:read"] }
+    assert valid_clients([client.clone()])
+    let config = Config { origin: ORIGIN, oauth_clients: [client.clone()] }
+    let query = "client_id=local&state=test&response_type=code&redirect_uri=http://localhost:8888/cb&code_challenge_method=S256&code_challenge=${pkce("verifier")}&scope=mcp:list"
+    assert authorization(config, query).is_none()
+    assert authorization(config, "$query&resource=https://tools.example.org").is_none()
+    assert authorization(config, "$query&resource=${client.resource}").is_some()
+    for scope in ["", "profile", "openid", "mcp:readall", "mcp:list mcp:list"] {
+        assert grant_scope(scope, client).is_none()
+    }
+    for uri in ["https://example.org/../mcp", "http://example.org/mcp", "https://example.org/mcp#x", "https://user@example.org/mcp"] {
+        client.resource = uri.clone()
+        assert !valid_clients([client.clone()])
+    }
+}
+
+test "resource lookups bind issuer, audience, scopes and lifetime" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, NoIdTokenSigner } {
+        install()?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let client = OAuthClient { id: "local", name: "Local", redirect_uri: "http://localhost:8888/cb",
+            resource: "https://tools.example.org/mcp", resource_scopes: ["mcp:list", "mcp:read"] }
+        let config = Config { origin: ORIGIN, oauth_clients: [client.clone()] }
+        let binding = client_binding(ORIGIN, client)
+        let verifier = random_hex(32)?
+        let code = authorize_session(login.token, Approval { binding: binding.clone(), challenge: pkce(verifier), user: login.session.user.id.clone(), scope: "mcp:list" })?
+        let .Some(pair) = redeem(binding, code, verifier, false)? else { assert false; return }
+        let token = pair.tokens.access_token
+        let .Some(grant) = resource_grant(config, client.resource, token)? else { assert false; return }
+        assert grant.scopes.contains("mcp:list") && !grant.scopes.contains("mcp:read")
+        assert resource_grant(config, "https://tools.example.org/other", token)?.is_none()
+        config.origin = "https://other.example.org"
+        assert resource_grant(config, client.resource, token)?.is_none()
+        config.origin = ORIGIN
+        std.sys.Clock.Test.advance(std.time.seconds(300))
+        assert resource_grant(config, client.resource, token)?.is_none()
+    }
+}

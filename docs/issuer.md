@@ -214,3 +214,11 @@ Run `mise run verify-oauth` to exercise all four clients against disposable opaq
 ## Protect a bearer route
 
 The [Node.js](../clients/typescript/README.md#protect-a-bearer-route), [Go](../clients/go/README.md#protect-a-bearer-route), [ASP.NET Core](../clients/dotnet/README.md#protect-a-bearer-route) and [Axum](../clients/rust/README.md#protect-a-bearer-route) adapters use an offline verifier built from a trusted public key snapshot. Replace that snapshot when signing keys rotate. The OAuth client's automatic cache is separate. Require one Bearer credential per request. These routes never fall back to cookies. They return 401 and a Bearer challenge for invalid authentication. Check scopes and resource ownership in the application.
+
+## Bind opaque grants to one resource
+
+For a dedicated public client, set both `resource` (for example `https://tools.example.org/mcp`) and `resourceScopes` (for example `["mcp:list","mcp:read"]`). In Blood use `OAuthClient.resource` and `resource_scopes`. Use a simple path with unreserved segments and an exact URL. Each scope starts with `mcp:` followed by 1–64 unreserved characters. Omit both fields for the original profile and OpenID flows.
+
+Supply the same single `resource` on authorization, code exchange and refresh. Request a nonempty subset of registered permissions. Approval must echo the preview audience. Refresh preserves the approved scope string. Registration changes invalidate online access under the changed configuration. These clients cannot request identity scopes, JWTs or subject fields. The profile and UserInfo endpoints reject their tokens.
+
+An embedded API sharing the issuer database calls `oath.authenticate_resource(req, config, expected_uri)` on every request. Treat an absent grant as unauthorized and database failure as service unavailable. Check the returned scope words and enforce ownership using the grant's user ID. The issuer alone does not mount protected resource metadata or implement a tool server.

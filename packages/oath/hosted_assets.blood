@@ -333,7 +333,10 @@ async function consent(user,request) {
   }
   const info=await decide('preview')
   const details=info.scope==='openid'||info.compatibility==='openauth'?'account ID':'display name and account ID'
-  screen('Allow access?',info.name+' wants to read your '+details+'.')
+  if(info.scope.startsWith('mcp:')) {
+    screen('Allow access?',info.name+' requests these permissions for your account.')
+    row('Permissions',info.scope)
+  } else screen('Allow access?',info.name+' wants to read your '+details+'.')
   row('Signed in as',user.email)
   audience=info.audience||''
   if(audience)row(info.compatibility==='openauth'?'Client ID':'API audience',audience)

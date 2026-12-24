@@ -44,6 +44,7 @@ priv struct GrantRequest {
 priv fn authorization(config: Config, query: str) -> Option<GrantRequest> {
     let .Some(fields) = parameters(query) else { return .None }
     let .Some(client) = registered(config, field_value(fields, "client_id")) else { return .None }
+    if !client.resource.is_empty() && field_value(fields, "resource") != client.resource { return .None }
     let challenge = field_value(fields, "code_challenge")
     let state = field_value(fields, "state")
     let requested = field_value(fields, "scope")
@@ -91,7 +92,7 @@ priv fn consent(req: http.Request, config: Config) -> http.Response
     let token = session_cookie(req)
     let .Some(session) = get_session(token)? else { return http.Response.status_json(401) }
     if session.user.id != input.user { return http.Response.status_json(403) }
-    let audience = auth.client.access_tokens.audience
+    let audience = if auth.client.resource.is_empty() { auth.client.access_tokens.audience.clone() } else { auth.client.resource.clone() }
     let snapshot = auth.client.jwt_attributes && auth.scope.ends_with(" oath:attributes")
     if input.decision == "preview" {
         if !audience.is_empty() || auth.scope.ends_with(" oath:attributes") {
@@ -235,6 +236,7 @@ priv fn issuer_dispatch(req: http.Request, config: Config) -> http.Response
         revoke_grant(binding, token)?
         return http.Response.empty(200)
     }
+    if !client.resource.is_empty() && field_value(fields, "resource") != client.resource { return oauth_error("invalid_target") }
     let grant = field_value(fields, "grant_type")
     let verifier = field_value(fields, "code_verifier")
     let proof = if grant == "authorization_code" {
