@@ -47,7 +47,7 @@ Keep the embedded library and opaque session service usable independently of the
 14. **OAuth authorization server.** The [opt-in issuer](docs/issuer.md) supports registered public clients, exact redirects, consent, authorization code with S256 PKCE, opaque tokens, rotation and revocation. See the [OpenAuth comparison](docs/openauth.md).
 15. **OpenID Connect.** The [OpenID provider](docs/openid-provider.md) supports discovery, RS256 ID tokens, JWKS rotation and UserInfo. Independent clients exercise the public code flow. Full conformance testing remains open.
 16. **Distribution.** [Local release candidates](docs/releases.md#build-a-local-release-candidate) verify four SDK packages, native archives and a Docker image against a committed snapshot. Public distribution and verification of published packages remain open.
-17. **Production readiness.** Review runtime, cryptography, TLS and application boundaries independently. Exercise live integrations, load, failover and upgrades. Review security at every milestone, especially before enabling issuer functionality.
+17. **Production readiness.** The [SQLite resilience suite](README.md#verification) checks upgrades, concurrent session reads, revocation, rollback and crash recovery. Independent runtime, cryptography, TLS and application reviews, live integrations, sustained load and failover testing remain open. Review security at every milestone, especially before enabling issuer functionality.
 
 ## Verification throughout
 

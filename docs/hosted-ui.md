@@ -27,7 +27,22 @@ bin/oath serve --config hosted.json
 
 Open [localhost:8787/auth](http://localhost:8787/auth). Choose **Create account**, then review your sessions, change your password or sign out. Use disposable accounts while Blood Oath is experimental.
 
+## Customize the page
+
 `appName` sets the brand and page title. Choose `ruby` (default), `forest` or `ocean` for `uiTheme`. The settings endpoint returns public presentation options and enabled methods. It excludes credentials, database settings and mail configuration.
+
+Restart the server after editing the JSON file. For example, merge these fields into the configuration above to use the blue theme and hide password registration.
+
+```json
+{
+  "hostedUi": true,
+  "appName": "Harbor",
+  "uiTheme": "ocean",
+  "password": { "allowRegistration": false }
+}
+```
+
+Existing users can still sign in. Configured social providers remain available. The logo, landscape, fonts and layout are built into the page. To replace them, edit [the bundled assets](../packages/oath/hosted_assets.blood) and rebuild, or leave `hostedUi` off and use the same-origin authentication API from your own page.
 
 ## Enable more methods
 

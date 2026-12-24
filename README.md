@@ -1,6 +1,4 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
-
-# Blood Oath
+<h1><img src="assets/blood-oath.svg" width="320" alt="Blood Oath"></h1>
 
 Add email and password sign-in, social accounts, two-step verification and session management to your application. You can [embed Oath in Blood](#embed-oath-in-a-blood-service) or [run a JSON API](apps/server/README.md) for a backend in another language. Use the optional [hosted account page](docs/hosted-ui.md) or supply your own UI. Your app decides what each user can access.
 
@@ -346,7 +344,21 @@ blood test --engine native packages/oath/replay_tests.blood
 
 Run `blood test --engine native --release packages/oath/concurrency_tests.blood` for [native SQLite races](packages/oath/concurrency_tests.blood). The [server smoke suite](CONTRIBUTING.md#standalone-server) adds synchronized HTTP requests. Blood pool tasks compete for the same SQLite writer. A file-backed MFA test reopens the database to check the committed sessions, proof usage and audit events. Other tests use isolated in-memory databases. A forced password change between credential lookup and issuance checks the stale-snapshot path deterministically.
 
-The HTTP checks release multiple clients together against one server with a temporary database. They cover duplicate registration, rate limits, verification, password reset, two challenges sharing one recovery proof and two proofs sharing one challenge. They check the winning password and that losing MFA requests preserve unused credentials. Concurrent clients can still be serialized by the server. These tests do not cover multiple server processes sharing a database.
+The HTTP checks release multiple clients together against one server with a temporary database. They cover duplicate registration, rate limits, verification, password reset, two challenges sharing one recovery proof and two proofs sharing one challenge. They check the winning password and that losing MFA requests preserve unused credentials. Concurrent clients can still be serialized by the server. The separate SQLite upgrade suite below exercises two server processes.
+
+### SQLite upgrades and recovery
+
+Run `mise run resilience` from a checkout with Python 3.12+ and Git history that includes `2fc3728`. The test builds that earlier server and creates disposable accounts in a temporary SQLite database. The current server opens the same file and checks that existing passwords and sessions still work and signed-out sessions stay invalid.
+
+The test injects a failed session deletion and a missing user table, checks rollback and readiness, then restores access. Two server processes race to revoke one account’s sessions. Only one may succeed. The test also kills the sole server after acknowledged writes, restarts it and checks the sessions and database integrity.
+
+For a larger local run, use `mise run resilience -- --workers 24 --reads 12000`. Each phase checks 12,000 session responses over reusable loopback connections, first before revocation and then after. The reported throughput and p95 latency include the Python client. They cover session reads on this machine and exclude password hashing, TLS and network latency.
+
+### Local release candidates
+
+Run `mise run release` to package the committed server, Docker image and four SDKs. See [release checks and installation](docs/releases.md#build-a-local-release-candidate) for prerequisites and the Docker-free option.
+
+### Replay models
 
 The replay test explores all states in the finite [authentication models](packages/oath/replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). Each case checks its invariants and reachable state count.
 

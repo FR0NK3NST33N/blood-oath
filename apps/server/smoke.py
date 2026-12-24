@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 import secrets
+import signal
 import socket
 import subprocess
 import tempfile
@@ -25,8 +26,8 @@ from passkey_smoke import check_passkeys
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def request(port, path, expected, cookie="", data=None, *, window=60, bearer=None):
-    conn = HTTPConnection("127.0.0.1", port, timeout=3)
+def request(port, path, expected, cookie="", data=None, *, window=60, bearer=None, connection=None):
+    conn = connection or HTTPConnection("127.0.0.1", port, timeout=3)
     headers = {"Host": f"localhost:{port}", "Origin": f"http://localhost:{port}",
                "Content-Type": "application/json", "Cookie": cookie}
     if bearer is not None:
@@ -50,7 +51,8 @@ def request(port, path, expected, cookie="", data=None, *, window=60, bearer=Non
         assert response.status == expected, (path, response.status)
         return response.getheader("Set-Cookie", "").split(";")[0], response.read()
     finally:
-        conn.close()
+        if connection is None:
+            conn.close()
 
 
 def compete(port, path, attempts):
@@ -67,8 +69,8 @@ def compete(port, path, attempts):
 
 
 @contextmanager
-def running(directory, port, env):
-    proc = subprocess.Popen([ROOT / "bin/oath", "serve", "--config", "test.json"], cwd=directory, env=env)
+def running(directory, port, env, *, binary=ROOT / "bin/oath", crash=False):
+    proc = subprocess.Popen([binary, "serve", "--config", "test.json"], cwd=directory, env=env)
     try:
         for _ in range(100):
             if proc.poll() is not None:
@@ -82,14 +84,17 @@ def running(directory, port, env):
             raise TimeoutError("server not ready")
         yield
     finally:
-        proc.terminate()
+        if crash:
+            proc.kill()
+        else:
+            proc.terminate()
         try:
             code = proc.wait(timeout=8)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
             raise
-        assert code == 0, code
+        assert code == (-signal.SIGKILL if crash else 0), code
 
 
 def totp(secret, offset=0):
