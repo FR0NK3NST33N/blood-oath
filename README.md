@@ -576,7 +576,7 @@ Run `python3 -B scripts/release.py` to package the committed server, Docker imag
 
 ### Replay models
 
-Six tests cover seven cases because email confirmation and reset use the same model with different actions. The replay suite explores all states in the finite [authentication models](packages/oath/replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). Each case checks its invariants and reachable state count.
+Eight tests cover nine cases because email confirmation and reset use the same model with different actions. The replay suite explores all states in the finite [authentication models](packages/oath/replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). Each case checks its invariants and reachable state count.
 
 | Case | States | Property |
 | --- | ---: | --- |
@@ -586,14 +586,16 @@ Six tests cover seven cases because email confirmation and reset use the same mo
 | MFA proof | 6 | Two challenges sharing a code cannot both issue sessions. |
 | Password rotation | 7 | An old password check cannot create a session or challenge after a change or reset. |
 | OAuth grant and refresh | 8 | One code exchange and up to two refresh rotations. Replaying a spent code or refresh token revokes the modeled grant. |
+| Subject field consent | 12 | One preview names field A. Changing the client list to B before approval or lookup cannot release B. Clearing the stored field prevents further disclosure. |
+| API key lifecycle | 9 | Toggling the plugin preserves revocation. Neither a disabled owner nor a revoked key can authenticate. |
 | Recovery transaction | 26 | Proof consumption, session issuance and audit records commit together. Rollback permits a retry. Revocation closes the challenges and any session they issued. |
 
 <details>
 <summary>Negative controls and model assumptions</summary>
 
-Five negative controls require the checker to find counterexamples when a model omits the password recheck, consumes a proof on rollback, records an aborted transaction, accepts a reused proof or retains a revoked session. These changes exist only in the test models.
+Nine negative controls require the checker to find counterexamples when a model omits the password recheck, consumes a proof on rollback, records an aborted transaction, accepts a reused proof or retains a revoked session. The remaining four faults skip consent preview matching, ignore the grant binding, serve a cleared value or reset a revoked key on plugin activation. These changes exist only in the test models.
 
-The models assume atomic database claims. The recovery model gives one writer exclusive access from reservation to commit or rollback. Exhaustive coverage applies to these bounded state machines. Database behavior is exercised separately by the native tests. Cryptography, network behavior and the full implementation remain outside the proof.
+The models assume atomic database claims. The consent model switches between two field lists for one client and one pending preview. The key lifecycle model follows one issued key and its owner across configuration changes. The recovery model gives one writer exclusive access from reservation to commit or rollback. Exhaustive coverage applies to these bounded state machines. Database behavior is exercised separately by the native tests. Cryptography, network behavior and the full implementation remain outside the proof.
 
 </details>
 

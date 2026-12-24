@@ -48,16 +48,20 @@ def check_plugins(directory, env, postgres=False):
 
     select(apiKeys=True)
     status(folder, env, 2, "pending")
+    revoked_id, revoked = admin("key", "create", owner, "reports:read").split()
+    admin("key", "revoke", revoked_id)
     _, token = admin("key", "create", owner, "reports:read").split()
     status(folder, env, 2, "current")
     with running(folder, port, env):
         assert json.loads(request(port, "/api/auth/get-api-key", 200, bearer=token)[1])
+        assert json.loads(request(port, "/api/auth/get-api-key", 200, bearer=revoked)[1]) is None
     select()
     with running(folder, port, env):
         request(port, "/api/auth/get-api-key", 404, bearer=token)
     select(apiKeys=True)
     with running(folder, port, env):
         assert json.loads(request(port, "/api/auth/get-api-key", 200, bearer=token)[1])
+        assert json.loads(request(port, "/api/auth/get-api-key", 200, bearer=revoked)[1]) is None
     select(services=True)
     admin("service", "disable", owner)
     select(apiKeys=True)

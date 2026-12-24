@@ -425,3 +425,124 @@ test "model checks code and refresh replay across two rotations" {
     assert space.is_exhausted()
     assert space.states_len() == 8
 }
+
+// One preview shows field A. Configuration can switch to B and back.
+// Approval and lookup are distinct steps, as are provisioning and clearing.
+@derive(Copy, Eq, Hash)
+priv struct ConsentState {
+    pub policy_b: bool = false,
+    pub present: bool = true,
+    pub granted: bool = false,
+    pub bound_b: bool = false,
+    pub revoked: bool = false,
+    pub leaked: bool = false,
+}
+
+@derive(Copy, Eq)
+priv enum ConsentAction { Switch, Approve, Provision, Clear, Revoke, Read }
+
+@derive(Copy)
+priv struct ConsentModel {
+    pub check_preview: bool = true,
+    pub check_binding: bool = true,
+    pub live_lookup: bool = true,
+}
+
+impl verify.Model<ConsentState, ConsentAction> for ConsentModel {
+    fn init(_m: Self, mut out: Vec<ConsentState>) { out.push(ConsentState {}) }
+    fn actions(_m: Self, _s: ConsentState, mut out: Vec<ConsentAction>) {
+        out.push(.Switch)
+        out.push(.Approve)
+        out.push(.Provision)
+        out.push(.Clear)
+        out.push(.Revoke)
+        out.push(.Read)
+    }
+    fn step(m: Self, s: ConsentState, action: ConsentAction) -> Option<ConsentState> {
+        let next = s
+        if action == .Switch { next.policy_b = !s.policy_b }
+        if action == .Approve && !s.granted && (!m.check_preview || !s.policy_b) {
+            next.granted = true
+            next.bound_b = s.policy_b
+        }
+        if action == .Revoke && s.granted { next.revoked = true }
+        if action == .Provision { next.present = true }
+        if action == .Clear { next.present = false }
+        if action == .Read && s.granted && !s.revoked &&
+            (!m.check_binding || s.bound_b == s.policy_b) && (!m.live_lookup || s.present) {
+            next.leaked = s.policy_b || !s.present
+        }
+        .Some(next)
+    }
+    fn check(_m: Self, s: ConsentState, mut broken: Vec<verify.FailureId>) {
+        if s.leaked {
+            broken.push(verify.FailureId.invariant("field consent", .Custom("unapproved or absent field")))
+        }
+    }
+}
+
+test "model checks field release across policy and provisioning changes" {
+    let safe = verify.spec<ConsentModel, ConsentState, ConsentAction>(ConsentModel {})
+    let space = safe.explore(verify.ExploreOptions {})
+    assert space.is_exhausted() && space.states_len() == 12
+    for fault in [ConsentModel { check_preview: false }, ConsentModel { check_binding: false }, ConsentModel { live_lookup: false }] {
+        let result = verify.spec<ConsentModel, ConsentState, ConsentAction>(fault).try_explore(verify.ExploreOptions {})
+        assert result.verdict is verify.Proof.Violated { id, .. } && id.op == "field consent"
+    }
+}
+
+// A deployment toggle controls access to a retained key. The durable database
+// flags survive every configuration change, including re-enabling the plugin.
+@derive(Copy, Eq, Hash)
+priv struct KeyState {
+    pub enabled: bool = true,
+    pub disabled_owner: bool = false,
+    pub revoked: bool = false,
+    pub ever_revoked: bool = false,
+    pub accepted: bool = false,
+}
+
+@derive(Copy, Eq)
+priv enum KeyStep { Toggle, DisableOwner, Revoke, Authenticate }
+
+@derive(Copy)
+priv struct KeyModel { pub preserve: bool = true }
+
+impl verify.Model<KeyState, KeyStep> for KeyModel {
+    fn init(_m: Self, mut out: Vec<KeyState>) { out.push(KeyState {}) }
+    fn actions(_m: Self, _s: KeyState, mut out: Vec<KeyStep>) {
+        out.push(.Toggle)
+        out.push(.DisableOwner)
+        out.push(.Revoke)
+        out.push(.Authenticate)
+    }
+    fn step(m: Self, s: KeyState, action: KeyStep) -> Option<KeyState> {
+        let next = s
+        next.accepted = false
+        if action == .Toggle {
+            next.enabled = !s.enabled
+            if next.enabled && !m.preserve { next.revoked = false }
+        }
+        if action == .DisableOwner { next.disabled_owner = true }
+        if action == .Revoke && s.enabled {
+            next.revoked = true
+            next.ever_revoked = true
+        }
+        if action == .Authenticate { next.accepted = s.enabled && !s.disabled_owner && !s.revoked }
+        .Some(next)
+    }
+    fn check(_m: Self, s: KeyState, mut broken: Vec<verify.FailureId>) {
+        if s.accepted && (s.ever_revoked || !s.enabled || s.disabled_owner) {
+            broken.push(verify.FailureId.invariant("key lifecycle", .Custom("inactive credential accepted")))
+        }
+    }
+}
+
+test "model checks that toggling the key plugin preserves revocation" {
+    let safe = verify.spec<KeyModel, KeyState, KeyStep>(KeyModel {})
+    let space = safe.explore(verify.ExploreOptions {})
+    assert space.is_exhausted() && space.states_len() == 9
+    let reset = verify.spec<KeyModel, KeyState, KeyStep>(KeyModel { preserve: false })
+    let result = reset.try_explore(verify.ExploreOptions {})
+    assert result.verdict is verify.Proof.Violated { id, .. } && id.op == "key lifecycle"
+}
