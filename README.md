@@ -187,7 +187,7 @@ The [simulation layer](apps/playground/inbox.blood) runs the worker inline and s
 
 ## Social sign-in
 
-Use `oath.handle_with_providers(req, origin, providers)` to mount the built-in adapters alongside the email routes. Each configuration is optional. The request body selects `google`, `github`, `discord` or `microsoft` and the callback path selects the same adapter.
+Use `oath.handle_with_providers(req, origin, providers)` to mount the built-in adapters alongside the email routes. Each configuration is optional. The request body selects `google`, `github`, `discord`, `microsoft` or `oidc` and the callback path selects the same adapter.
 
 ```blood
 let providers = oath.Providers {
@@ -244,6 +244,10 @@ The [Discord adapter](packages/oath/discord.blood) requests `identify email` and
 The [Microsoft adapter](packages/oath/microsoft.blood) uses the common v2.0 authority with the `openid` scope. It reads only the subject from [Microsoft UserInfo](https://learn.microsoft.com/en-us/entra/identity-platform/userinfo). Microsoft [does not guarantee the email claim](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference). Oath ignores it, along with any ID token.
 
 Register `/api/auth/callback/microsoft` as a web redirect URI. First sign in to a verified Oath account and send `{"provider":"microsoft"}` to `POST /api/auth/link-social`. After linking, the same body works with `POST /api/auth/sign-in/social`. An unknown or unlinked Microsoft subject gets 401 at callback. Keep the same app registration because the subject is app-specific. This adapter does not enforce tenant membership.
+
+### OpenID Connect
+
+Configure one external issuer through [OpenID Connect discovery](docs/oidc.md). Register `/api/auth/callback/oidc` and use `{"provider":"oidc"}` for sign-in and explicit linking. An issuer without verified email requires linking first. Oath validates signed ID tokens and retains its own session model.
 
 ### Linking and unlinking
 

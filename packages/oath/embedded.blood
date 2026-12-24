@@ -39,7 +39,7 @@ pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConfli
     b.add(.Post, "/api/auth/revoke-session", 1007)?
     b.add(.Get, "/api/auth/list-accounts", 1008)?
     b.add(.Post, "/api/auth/unlink-account", 1009)?
-    if config.providers.google.is_some() || config.providers.microsoft.is_some() || config.providers.discord.is_some() || config.providers.github.is_some() {
+    if config.providers.google.is_some() || config.providers.microsoft.is_some() || config.providers.discord.is_some() || config.providers.github.is_some() || config.providers.oidc.is_some() {
         b.add(.Post, "/api/auth/link-social", 1010)?
         b.add(.Post, "/api/auth/sign-in/social", 1011)?
         b.add(.Get, "/api/auth/callback/{provider}", CALLBACK_ROUTE)?

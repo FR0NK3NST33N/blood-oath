@@ -61,18 +61,23 @@ pub fn unlink_account(token: str, provider: str) needs { sql.Db, std.sys.Clock }
     unlink_with_providers(token, provider, .None)?
 }
 
-@derive(Copy)
 priv struct EnabledProviders {
+    pub oidc_issuer: str = "",
     pub google: bool = false,
     pub github: bool = false,
     pub discord: bool = false,
     pub microsoft: bool = false,
 }
 
-priv fn usable_method(methods: SignInMethods, configured: Option<EnabledProviders>) -> bool {
+priv fn usable_method(user_id: str, methods: SignInMethods, configured: Option<EnabledProviders>) -> bool needs { sql.Db } fails { sql.Error } {
     if methods.password { return true }
     let .Some(enabled) = configured else { return !methods.accounts.is_empty() }
     for account in methods.accounts {
+        if account.provider == "oidc" && !enabled.oidc_issuer.is_empty() {
+            let prefix = "${digest(enabled.oidc_issuer)}:%"
+            let linked = sql"SELECT provider FROM oath_accounts WHERE user_id=$user_id AND provider='oidc' AND subject LIKE $prefix".query_opt<LinkedAccount>()?
+            if linked.is_some() { return true }
+        }
         if account.provider == "google" && enabled.google { return true }
         if account.provider == "microsoft" && enabled.microsoft { return true }
         if account.provider == "discord" && enabled.discord { return true }
@@ -91,7 +96,7 @@ priv fn unlink_with_providers(token: str, provider: str, configured: Option<Enab
             if n != 1 { fail .NotLinked }
             record_event("account.unlinked", user.id)?
             let remaining = list_accounts(token)?
-            if !usable_method(remaining, configured) { fail .LastMethod }
+            if !usable_method(user.id, remaining, configured)? { fail .LastMethod }
             let keep = digest(token)
             let _ = sql"DELETE FROM oath_challenges WHERE user_id=${user.id}".exec()?
             let _ = sql"DELETE FROM oath_sessions WHERE user_id=${user.id} AND digest<>$keep".exec()?

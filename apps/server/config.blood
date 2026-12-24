@@ -11,6 +11,7 @@ priv struct Settings {
     pub google: bool,
     pub github: bool,
     pub discord: bool = false,
+    pub oidc_issuer: str = "",
     pub microsoft: bool = false,
     pub mail: bool = false,
     pub audit_retention_days: i64 = 30,
@@ -37,6 +38,8 @@ pub enum ConfigError {
     MissingGoogleCredentials,
     MissingGitHubCredentials,
     MissingDiscordCredentials,
+    MissingOidcCredentials,
+    InvalidOidcDiscovery,
     MissingMicrosoftCredentials,
 }
 
@@ -83,7 +86,7 @@ priv fn validate(settings: Settings) -> str fails { ConfigError } {
     url.host
 }
 
-priv fn providers(settings: Settings) -> oath.Providers needs { std.sys.Env } fails { ConfigError } {
+priv fn providers(settings: Settings) -> oath.Providers needs { std.sys.Env, http.Client } fails { ConfigError } {
     let enabled = oath.Providers {}
     if settings.google {
         let id = std.sys.Env.var("GOOGLE_CLIENT_ID") ?? ""
@@ -108,6 +111,13 @@ priv fn providers(settings: Settings) -> oath.Providers needs { std.sys.Env } fa
         let secret = std.sys.Env.var("DISCORD_CLIENT_SECRET") ?? ""
         if id.trim().is_empty() || secret.trim().is_empty() { fail .MissingDiscordCredentials }
         enabled.discord = .Some(oath.DiscordConfig { client_id: id, client_secret: secret })
+    }
+    if !settings.oidc_issuer.is_empty() {
+        let id = std.sys.Env.var("OIDC_CLIENT_ID") ?? ""
+        let secret = std.sys.Env.var("OIDC_CLIENT_SECRET") ?? ""
+        if id.trim().is_empty() || secret.trim().is_empty() { fail .MissingOidcCredentials }
+        let .Ok(oidc) = try oath.discover_oidc(settings.oidc_issuer, id, secret) else { fail .InvalidOidcDiscovery }
+        enabled.oidc = .Some(oidc)
     }
     enabled
 }

@@ -1,0 +1,111 @@
+namespace oath
+
+/// Construct once with discover_oidc. Endpoint URLs never come from the browser or JWT.
+pub struct OidcConfig {
+    priv issuer: str,
+    priv client_id: str,
+    priv secret: str,
+    priv authorize_url: str,
+    priv token_url: str,
+    priv keys_url: str,
+    priv userinfo_url: Option<str>,
+    priv basic: bool,
+    priv require_iss: bool,
+}
+
+@derive(std.Json)
+priv struct OidcMetadata {
+    pub issuer: str,
+    pub authorization_endpoint: str,
+    pub token_endpoint: str,
+    pub jwks_uri: str,
+    pub userinfo_endpoint: Option<str>,
+    pub id_token_signing_alg_values_supported: Vec<str>,
+    pub authorization_response_iss_parameter_supported: bool = false,
+    pub token_endpoint_auth_methods_supported: Option<Vec<str>>,
+}
+
+priv fn oidc_origin(value: str) -> str fails { Error } {
+    let .Ok(url) = try std.url.parse(value) else { fail .ProviderRejected }
+    if url.scheme != "https" || url.host.is_empty() || value.contains("?") || value.contains("#") ||
+        value.contains("@") || value.contains("\\") || value.contains("/../") || value.contains("/./") ||
+        !(value == url.origin() || value.starts_with("${url.origin()}/")) { fail .ProviderRejected }
+    url.origin()
+}
+
+priv fn oidc_has(values: Vec<str>, expected: str) -> bool {
+    for value in values {
+        if value == expected { return true }
+    }
+    false
+}
+
+/// A single, operator-configured HTTPS issuer. Discovery is done at startup.
+pub fn discover_oidc(issuer: str, client_id: str, secret: str) -> OidcConfig
+    needs { http.Client } fails { Error } {
+    if client_id.trim().is_empty() || secret.trim().is_empty() { fail .ProviderRejected }
+    let origin = oidc_origin(issuer)?
+    let slash = if issuer.ends_with("/") { "" } else { "/" }
+    let req = http.ClientRequest.get("$issuer${slash}.well-known/openid-configuration")
+    let doc = provider_json<OidcMetadata>(move req)?
+    if doc.issuer != issuer || !oidc_has(doc.id_token_signing_alg_values_supported, "RS256") ||
+        oidc_origin(doc.authorization_endpoint)? != origin || oidc_origin(doc.token_endpoint)? != origin ||
+        oidc_origin(doc.jwks_uri)? != origin { fail .ProviderRejected }
+    if doc.userinfo_endpoint is .Some(endpoint) {
+        if oidc_origin(endpoint)? != origin { fail .ProviderRejected }
+    }
+    let basic = true
+    if doc.token_endpoint_auth_methods_supported is .Some(methods) {
+        basic = oidc_has(methods, "client_secret_basic")
+        if !basic && !oidc_has(methods, "client_secret_post") { fail .ProviderRejected }
+    }
+    OidcConfig { issuer: issuer.clone(), client_id: client_id.clone(), secret: secret.clone(),
+        authorize_url: doc.authorization_endpoint.clone(), token_url: doc.token_endpoint.clone(),
+        keys_url: doc.jwks_uri.clone(), userinfo_url: doc.userinfo_endpoint.clone(), basic,
+        require_iss: doc.authorization_response_iss_parameter_supported }
+}
+
+@derive(std.Json)
+priv struct OidcTokens {
+    pub id_token: str,
+    pub access_token: Option<str>,
+    pub token_type: Option<str>,
+}
+
+priv fn oidc_exchange(p: OidcConfig, callback: str, code: str, verifier: str) -> OidcTokens
+    needs { http.Client } fails { Error } {
+    let form = "grant_type=authorization_code&code=${component(code)}&redirect_uri=${component(callback)}&code_verifier=${component(verifier)}"
+    if !p.basic { form.push("&client_id=${component(p.client_id)}&client_secret=${component(p.secret)}") }
+    let post = http.ClientRequest.post(p.token_url).with_bytes_body(std.bytes.of_str(form))
+    let .Ok(req) = try post.with_header("Content-Type", "application/x-www-form-urlencoded") else { fail .ProviderRejected }
+    if p.basic {
+        let raw = "${component(p.client_id)}:${component(p.secret)}"
+        let auth = std.enc.base64_str(std.bytes.of_str(raw), .Standard)
+        let .Ok(signed) = try req.with_header("Authorization", "Basic $auth") else { fail .ProviderRejected }
+        return provider_json<OidcTokens>(move signed)?
+    }
+    provider_json<OidcTokens>(move req)?
+}
+
+priv fn oidc_nonce(p: OidcConfig, challenge: str) -> str {
+    digest("oidc:${digest(p.issuer)}:${digest(p.client_id)}:$challenge")
+}
+
+pub layer Oidc(p: OidcConfig): Provider needs { http.Client, std.sys.Clock } {
+    fn id() -> str { "oidc" }
+
+    fn authorize(callback: str, state: str, challenge: str) -> str fails { Error } {
+        let url = "${p.authorize_url}?client_id=${component(p.client_id)}"
+        url.push("&redirect_uri=${component(callback)}&response_type=code&scope=openid%20email%20profile")
+        url.push("&state=$state&code_challenge=$challenge&code_challenge_method=S256&nonce=${oidc_nonce(p, challenge)}")
+        url
+    }
+
+    fn fetch_user(callback: str, code: str, verifier: str) -> Identity fails { Error } {
+        let token = oidc_exchange(p, callback, code, verifier)?
+        let claims = oidc_validate(p, token.id_token, oidc_nonce(p, pkce(verifier)), now())?
+        let identity = oidc_identity(p, claims, token)?
+        if claims.exp <= now() { fail .ProviderRejected }
+        identity
+    }
+}

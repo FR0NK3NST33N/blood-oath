@@ -10,9 +10,10 @@ priv struct Settings {
     pub github: bool,
     pub discord: bool,
     pub microsoft: bool,
+    pub oidc: bool,
 }
 
-priv fn providers(simulated: bool) -> oath.Providers needs { std.sys.Env } {
+priv fn providers(simulated: bool) -> oath.Providers needs { std.sys.Env, http.Client } fails { oath.Error } {
     if simulated {
         return oath.Providers {
             google: .Some(oath.GoogleConfig { client_id: "demo", client_secret: "demo" }),
@@ -42,6 +43,12 @@ priv fn providers(simulated: bool) -> oath.Providers needs { std.sys.Env } {
     if !discord.is_empty() && !discord_secret.is_empty() {
         config.discord = .Some(oath.DiscordConfig { client_id: discord, client_secret: discord_secret })
     }
+    let issuer = std.sys.Env.var("OIDC_ISSUER") ?? ""
+    if !issuer.is_empty() {
+        let id = std.sys.Env.var("OIDC_CLIENT_ID") ?? ""
+        let secret = std.sys.Env.var("OIDC_CLIENT_SECRET") ?? ""
+        config.oidc = .Some(oath.discover_oidc(issuer, id, secret)?)
+    }
     config
 }
 
@@ -68,7 +75,7 @@ priv layer Site(page: str, config: oath.Config, simulated: bool): http.App
                 .with_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
         }
         if req.route_id == 2 {
-            let flags = Settings { simulated, mfa: config.mfa.is_some(), google: config.providers.google.is_some(), github: config.providers.github.is_some(), discord: config.providers.discord.is_some(), microsoft: config.providers.microsoft.is_some() }
+            let flags = Settings { simulated, mfa: config.mfa.is_some(), google: config.providers.google.is_some(), github: config.providers.github.is_some(), discord: config.providers.discord.is_some(), microsoft: config.providers.microsoft.is_some(), oidc: config.providers.oidc.is_some() }
             return http.Response.json(200, flags).with_header("Cache-Control", "no-store")
         }
         if simulated && (oath.is_mail_route(req.route_id) || req.route_id == 3) {
@@ -101,7 +108,7 @@ priv fn serve(simulated: bool) needs { sql.Db, std.sys.Clock, std.sys.Random, st
     }
     let _ = oath.purge_expired()?
     let page = std.sys.Fs.read_text("apps/playground/index.html")?
-    let config = oath.Config { origin: ORIGIN, providers: providers(simulated), mail: simulated }
+    let config = oath.Config { origin: ORIGIN, providers: providers(simulated)?, mail: simulated }
     if simulated {
         config.policy.password.require_email_verification = (std.sys.Env.var("OATH_DEMO_REQUIRE_VERIFICATION") ?? "") == "1"
         let .Ok(bytes) = try std.sys.Random.bytes(32) else { fail oath.Error.Unavailable }

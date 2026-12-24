@@ -1,0 +1,177 @@
+namespace oath
+
+// Static RS256 fixture for Blood's fixed clock and second Random.Fixed draw.
+// Only the public JWK and signed token are retained.
+priv const TEST_ISSUER: str = "https://login.example.org/realms/demo"
+priv const TEST_JWKS: str = r#"{"keys":[{"kty":"RSA","n":"pkiLTh9_N4zPYJJL28Alqt3GUtC1P-DA6lHjBxgfgZYWYh5oCXeKdZ1Ce_DDk-k9Qn8hXZXtD8VkIcSpxhFDhPJPSM_Ei3UHHZrCxaBS1e3gCTcdIovJocqForOg3UWHY8Pk6hCUQrN_nl_gzhekKATstxugtmFP2kwHb-uS1VgzWER_2dvKAP2Gta0a80UUoHWBilLydNopX2BBn03HGmn37utSqLcS2zNiraPjaMTgbUNO055j346XUS3yXNQPAXzBYyb6VLvMGrjk_05oVX1W7Rdgbv2hsRVYAycLra6JKRxBTY-jFaRalV7EQB65zEGI2oz9makpuPe46i_A3w","e":"AQAB","kid":"fixture","use":"sig","alg":"RS256"}]}"#
+priv const TEST_TOKEN: str = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImZpeHR1cmUifQ.eyJpc3MiOiJodHRwczovL2xvZ2luLmV4YW1wbGUub3JnL3JlYWxtcy9kZW1vIiwic3ViIjoidXNlci0xMjMiLCJhdWQiOiJhcHAiLCJhenAiOiJhcHAiLCJpYXQiOjAsImV4cCI6MzAwLCJub25jZSI6ImE3NDRiMGQxNDNiYjJkNjNmOWYzZGU2NjU0OWEzZGI0YzRiZWIxODA2NDA3MGQ1YWExNmNkZDkyYzI5MTQ4ODQiLCJlbWFpbCI6ImFkYUBleGFtcGxlLm9yZyIsImVtYWlsX3ZlcmlmaWVkIjp0cnVlLCJuYW1lIjoiQWRhIn0.obmTtpJZYalkifpfqpoI7CK0Y7bPMGPUSJ4jiVxe75eTB1tZVER-WKaany3zILTindZH5TRyTuHTuPyWDE-AmllwZ4fAGZgkegvUKuDNyAMBFlAul1ojSW1p0ArvoxbFw1yl-ND3mRkbwlziRXnoxUDHHPPUH6PHB77oiTsDKi0scUw5E0Qoopp3NIAZeOpelRsEQ5Odrcrtlbae7oUMdIV4lYMcvkaVgJfuHbq_-EJpj1tQ18rFsckk2NzNJ9DtuoPzNE5XC6g1f5QKuEAYTJUpVtdBXyCPPN9jB3BJXcgObePmLc-QuhjDejHDgijdgfmQ6cm4QaRP1ldY9gowzA"
+priv const TEST_NONCE: str = "a744b0d143bb2d63f9f3de66549a3db4c4beb18064070d5aa16cdd92c2914884"
+
+priv fn oidc_stub() needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_get("/realms/demo/.well-known/openid-configuration", 200, r#"{"issuer":"https://login.example.org/realms/demo","authorization_endpoint":"https://login.example.org/auth","token_endpoint":"https://login.example.org/token","jwks_uri":"https://login.example.org/keys","id_token_signing_alg_values_supported":["RS256","ES256"]}"#)
+    http.ClientStubCtrl.on_post("/token", 200, "{\"id_token\":\"$TEST_TOKEN\"}")
+    http.ClientStubCtrl.on_get("/keys", 200, TEST_JWKS)
+}
+
+test "OIDC discovers a realm, validates a signed code response and consumes state once" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        install()?
+        oidc_stub()
+        let config = discover_oidc(TEST_ISSUER, "app", "private")?
+        provide { Oidc(config) } {
+            let start = begin_social(ORIGIN)?
+            let query = start.url.split("?")[1].clone()
+            assert start.url.starts_with("https://login.example.org/auth?")
+            assert std.url.query_param(query, "redirect_uri")? == "$ORIGIN/api/auth/callback/oidc"
+            assert std.url.query_param(query, "code_challenge_method")? == "S256"
+            assert std.url.query_param(query, "code_challenge")? == pkce(start.verifier)
+            assert std.url.query_param(query, "nonce")? == TEST_NONCE
+            assert !start.url.contains("private")
+            let login = complete_social(ORIGIN, callback_for(start))?
+            assert login.session.user.email == "ada@example.org"
+            let methods = list_accounts(login.token)?
+            assert methods.verified && methods.accounts[0].provider == "oidc"
+            assert (try complete_social(ORIGIN, callback_for(start))) is .Err(Error.InvalidState)
+            let sent = http.ClientStubCtrl.requests()
+            assert sent.len() == 3
+            assert sent[0].url == "$TEST_ISSUER/.well-known/openid-configuration"
+            assert sent[1].url == "https://login.example.org/token"
+            assert (sent[1].headers.get("Authorization") ?? "") == "Basic YXBwOnByaXZhdGU="
+            let .Bytes { data } = sent[1].body else { assert false; return }
+            let form = std.text.from_utf8_slice(data)?
+            assert std.url.query_param(form, "code_verifier")? == start.verifier
+            assert !form.contains("private")
+            assert sent[2].url == "https://login.example.org/keys"
+        }
+    }
+}
+
+test "OIDC checks issuer, audience, nonce, time and signature before returning identity" {
+    provide { http.Client.Stub(.empty()) } {
+        oidc_stub()
+        let p = discover_oidc(TEST_ISSUER, "app", "private")?
+        assert (try oidc_validate(p, TEST_TOKEN, "another", 0)) is .Err(Error.ProviderRejected)
+        assert (try oidc_validate(p, TEST_TOKEN, TEST_NONCE, 300)) is .Err(Error.ProviderRejected)
+        let parts = TEST_TOKEN.split(".")
+        let modified = "${parts[0]}.${parts[1]}.${std.enc.base64_str(std.crypto.sha256("invalid"), .UrlNoPad)}"
+        assert (try oidc_validate(p, modified, TEST_NONCE, 0)) is .Err(Error.ProviderRejected)
+        p.client_id = "other"
+        assert (try oidc_validate(p, TEST_TOKEN, TEST_NONCE, 0)) is .Err(Error.ProviderRejected)
+        p.client_id = "app"
+        p.issuer = "https://login.example.org/other"
+        assert (try oidc_validate(p, TEST_TOKEN, TEST_NONCE, 0)) is .Err(Error.ProviderRejected)
+    }
+}
+
+test "OIDC discovery rejects unsafe endpoints and issuer mismatches before client authentication" {
+    provide { http.Client.Stub(.empty()) } {
+        for issuer in ["http://login.example.org", "https://login.example.org?x", "https://user@login.example.org", "https://login.example.org/#fragment"] {
+            assert (try discover_oidc(issuer, "app", "private")) is .Err(Error.ProviderRejected)
+        }
+        assert http.ClientStubCtrl.requests().is_empty()
+        http.ClientStubCtrl.on_get("/realms/demo/.well-known/openid-configuration", 200, r#"{"issuer":"https://login.example.org/realms/demo","authorization_endpoint":"https://login.example.org/auth","token_endpoint":"https://other.example.org/token","jwks_uri":"https://login.example.org/keys","id_token_signing_alg_values_supported":["RS256"]}"#)
+        assert (try discover_oidc(TEST_ISSUER, "app", "private")) is .Err(Error.ProviderRejected)
+        http.ClientStubCtrl.on_get("/.well-known/openid-configuration", 200, r#"{"issuer":"https://wrong.example.org","authorization_endpoint":"https://login.example.org/auth","token_endpoint":"https://login.example.org/token","jwks_uri":"https://login.example.org/keys","id_token_signing_alg_values_supported":["RS256"]}"#)
+        assert (try discover_oidc("https://login.example.org", "app", "private")) is .Err(Error.ProviderRejected)
+        assert http.ClientStubCtrl.requests().len() == 2
+    }
+}
+
+test "OIDC UserInfo can supply a verified address only for the signed subject" {
+    provide { http.Client.Stub(.empty()) } {
+        oidc_stub()
+        let p = discover_oidc(TEST_ISSUER, "app", "private")?
+        let claims = oidc_validate(p, TEST_TOKEN, TEST_NONCE, 0)?
+        claims.email = .None
+        claims.email_verified = .None
+        let tokens = OidcTokens { id_token: TEST_TOKEN, access_token: .Some("access"), token_type: .Some("Bearer") }
+        assert oidc_identity(p, claims, tokens)?.linked_only
+        p.userinfo_url = .Some("https://login.example.org/profile")
+        http.ClientStubCtrl.on_get("/profile", 200, r#"{"sub":"user-123","email":"test@example.org","email_verified":true}"#)
+        let identity = oidc_identity(p, claims, tokens)?
+        assert identity.verified && !identity.linked_only && identity.email == "test@example.org"
+        let sent = http.ClientStubCtrl.requests()
+        assert (sent[2].headers.get("Authorization") ?? "") == "Bearer access"
+        claims.sub = "different"
+        assert (try oidc_identity(p, claims, tokens)) is .Err(Error.ProviderRejected)
+        claims.at_hash = .Some("wrong")
+        assert (try oidc_identity(p, claims, tokens)) is .Err(Error.ProviderRejected)
+        assert http.ClientStubCtrl.requests().len() == 4
+    }
+}
+
+test "OIDC accepts only the configured audience and rejects unsuitable signing keys" {
+    assert oidc_audience(std.json.decode<std.json.Value>(r#"["app"]"#)?, "app")
+    assert !oidc_audience(std.json.decode<std.json.Value>(r#"["app","other"]"#)?, "app")
+    let keys = std.json.decode<OidcKeys>(TEST_JWKS)?
+    let parts = TEST_TOKEN.split(".")
+    let message = "${parts[0]}.${parts[1]}"
+    assert (try oidc_verify(keys, "unknown", message, parts[2])) is .Err(Error.ProviderRejected)
+    keys.keys[0].purpose = .Some("enc")
+    assert (try oidc_verify(keys, "fixture", message, parts[2])) is .Err(Error.ProviderRejected)
+    keys.keys[0].purpose = .Some("sig")
+    let other = keys.keys[0].clone()
+    keys.keys.push(other)
+    assert (try oidc_verify(keys, "fixture", message, parts[2])) is .Err(Error.ProviderRejected)
+}
+
+test "OIDC HTTP callback checks the response issuer before exchanging with client secret post" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        install()?
+        oidc_stub()
+        let p = discover_oidc(TEST_ISSUER, "app", "secret&private")?
+        p.basic = false
+        p.require_iss = true
+        let providers = Providers { oidc: .Some(p) }
+        let headers = "Origin: $ORIGIN\r\nContent-Type: application/json\r\n"
+        let req = wire_request("POST", "sign-in/social", headers, r#"{"provider":"oidc"}"#)?
+        let start = handle_with_providers(req, ORIGIN, providers)
+        let set = start.header("Set-Cookie") ?? ""
+        let cookies = "Cookie: ${set.split(";")[0]}\r\n"
+        let redirect = std.json.decode<Redirect>(std.text.from_utf8_slice(start.body.as_bytes())?)?
+        let state = std.url.query_param(redirect.url.split("?")[1], "state")?
+        let path = "callback/oidc?code=test&state=$state"
+        let issuer = component(TEST_ISSUER)
+        for suffix in ["", "&iss=wrong", "&iss=$issuer&iss=$issuer"] {
+            let invalid = wire_request("GET", "$path$suffix", cookies, "")?
+            assert handle_with_providers(invalid, ORIGIN, providers).status == 400
+        }
+        assert http.ClientStubCtrl.requests().len() == 1
+        let callback = wire_request("GET", "$path&iss=$issuer", cookies, "")?
+        let result = handle_with_providers(callback, ORIGIN, providers)
+        assert result.status == 303 && result.headers.contains("__Host-oath=")
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3 && sent[1].headers.get("Authorization").is_none()
+        let .Bytes { data } = sent[1].body else { assert false; return }
+        let form = std.text.from_utf8_slice(data)?
+        assert std.url.query_param(form, "client_id")? == "app"
+        assert std.url.query_param(form, "client_secret")? == "secret&private"
+        assert handle_with_providers(callback, ORIGIN, providers).status == 400
+    }
+}
+
+test "OIDC subject-only registration is denied and last-method checks require the original issuer" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()) } {
+        install()?
+        oidc_stub()
+        let p = discover_oidc(TEST_ISSUER, "app", "private")?
+        let claims = oidc_validate(p, TEST_TOKEN, TEST_NONCE, 0)?
+        claims.email_verified = .Some(false)
+        let tokens = OidcTokens { id_token: TEST_TOKEN, access_token: .None, token_type: .None }
+        let subject = oidc_identity(p, claims, tokens)?
+        assert subject.linked_only
+        assert (try social_login("oidc", subject, Policy {})) is .Err(Error.ProviderRejected)
+        provide { Discord(discord_app()) } {
+            http.ClientStubCtrl.on_post("/api/oauth2/token", 200, r#"{"access_token":"discord"}"#)
+            http.ClientStubCtrl.on_get("/api/v10/users/@me", 200, r#"{"id":"123","username":"Ada","email":"ada@example.org","verified":true}"#)
+            let login = complete_social(ORIGIN, callback_for(begin_social(ORIGIN)?))?
+            let _ = sql"INSERT INTO oath_accounts(provider,subject,user_id) VALUES('oidc',${subject.subject},${login.session.user.id})".exec()?
+            let other = EnabledProviders { oidc_issuer: "https://other.example.org" }
+            assert (try unlink_with_providers(login.token, "discord", .Some(other))) is .Err(Error.LastMethod)
+            let enabled = EnabledProviders { oidc_issuer: TEST_ISSUER }
+            unlink_with_providers(login.token, "discord", .Some(enabled))?
+            let .SignedIn(again) = social_login("oidc", subject, Policy {})? else { assert false; return }
+            assert again.session.user.id == login.session.user.id
+        }
+    }
+}

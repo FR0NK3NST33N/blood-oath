@@ -62,7 +62,7 @@ priv fn social_start(req: http.Request, origin: str, id: str) -> http.Response
         .with_header("Set-Cookie", flow_cookie(flow.verifier, FLOW_SECONDS))
 }
 
-priv fn social_callback(req: http.Request, origin: str, policy: Policy) -> http.Response
+priv fn social_callback(req: http.Request, origin: str, policy: Policy, issuer: str = "", require_iss: bool = false) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, Provider } {
     if req.method() != .Get { return http.Response.wrong_method_json("GET") }
     if req.query().len() > 8192 { return http.Response.status_json(400) }
@@ -71,6 +71,7 @@ priv fn social_callback(req: http.Request, origin: str, policy: Policy) -> http.
     let state = ""
     let code = ""
     let denied = false
+    let saw_issuer = false
     let at: u64 = 0
     while at < query.len() {
         let next: Option<std.url.Param> = try std.url.next_param(query, mut at)
@@ -81,10 +82,14 @@ priv fn social_callback(req: http.Request, origin: str, policy: Policy) -> http.
         } else if param.key == "code" {
             if !code.is_empty() || param.value.is_empty() { return http.Response.status_json(400) }
             code = param.value.clone()
+        } else if param.key == "iss" && !issuer.is_empty() {
+            if saw_issuer || param.value != issuer { return http.Response.status_json(400) }
+            saw_issuer = true
         } else if param.key == "error" {
             denied = true
         }
     }
+    if require_iss && !saw_issuer { return http.Response.status_json(400) }
     if denied { code = "" }
     if state.starts_with("link.") {
         let reply = match (try complete_link(origin, session_cookie(req), Callback { state, verifier, code })) {
@@ -117,13 +122,18 @@ pub struct Providers {
     pub github: Option<GitHubConfig> = .None,
     pub discord: Option<DiscordConfig> = .None,
     pub microsoft: Option<MicrosoftConfig> = .None,
+    pub oidc: Option<OidcConfig> = .None,
 }
 
 pub fn handle_with_providers(req: http.Request, origin: str, providers: Providers, limits: RateLimits = RateLimits {}, policy: Policy = Policy {}) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, http.Client } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if path == "/api/auth/list-accounts" || path == "/api/auth/unlink-account" {
-        let enabled = EnabledProviders { google: providers.google.is_some(), github: providers.github.is_some(), discord: providers.discord.is_some(), microsoft: providers.microsoft.is_some() }
+        let enabled = EnabledProviders {
+            google: providers.google.is_some(), github: providers.github.is_some(),
+            discord: providers.discord.is_some(), microsoft: providers.microsoft.is_some(),
+        }
+        if providers.oidc is .Some(config) { enabled.oidc_issuer = config.issuer.clone() }
         return social_headers(account_request(req, origin, path, .Some(enabled)))
     }
     let starting = path == "/api/auth/sign-in/social" || path == "/api/auth/link-social"
@@ -132,6 +142,8 @@ pub fn handle_with_providers(req: http.Request, origin: str, providers: Provider
             .Ok(name) => name
             .Err(reply) => { return social_headers(move reply) }
         }
+    } else if path == "/api/auth/callback/oidc" {
+        "oidc"
     } else if path == "/api/auth/callback/google" {
         "google"
     } else if path == "/api/auth/callback/microsoft" {
@@ -142,6 +154,14 @@ pub fn handle_with_providers(req: http.Request, origin: str, providers: Provider
         "github"
     } else {
         return handle(req, origin, limits, policy)
+    }
+    if id == "oidc" {
+        if providers.oidc is .Some(config) {
+            provide { Oidc(config) } {
+                if starting { return social_headers(social_start(req, origin, id)) }
+                return social_headers(social_callback(req, origin, policy, config.issuer, config.require_iss))
+            }
+        }
     }
     if id == "google" {
         if providers.google is .Some(config) {

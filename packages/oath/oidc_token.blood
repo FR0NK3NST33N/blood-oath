@@ -1,0 +1,128 @@
+namespace oath
+
+@derive(std.Json)
+priv struct OidcHeader {
+    pub alg: str,
+    pub kid: str,
+    pub crit: Option<Vec<str>>,
+}
+
+@derive(std.Json)
+priv struct OidcKey {
+    pub kty: str,
+    pub kid: Option<str>,
+    pub alg: Option<str>,
+    @std.Json(rename: "use") pub purpose: Option<str>,
+    pub key_ops: Option<Vec<str>>,
+    pub n: Option<str>,
+    pub e: Option<str>,
+}
+
+@derive(std.Json)
+priv struct OidcKeys { pub keys: Vec<OidcKey> }
+
+@derive(std.Json)
+priv struct OidcClaims {
+    pub iss: str,
+    pub sub: str,
+    pub aud: std.json.Value,
+    pub at_hash: Option<str>,
+    pub azp: Option<str>,
+    pub exp: i64,
+    pub iat: i64,
+    pub nbf: Option<i64>,
+    pub nonce: str,
+    pub email: Option<str>,
+    pub email_verified: Option<bool>,
+    pub name: Option<str>,
+}
+
+priv fn oidc_bytes(value: str) -> Vec<u8> fails { Error } {
+    if value.is_empty() { fail .ProviderRejected }
+    let .Ok(bytes) = try std.enc.base64_decode_vec(std.bytes.of_str(value), .UrlNoPad) else { fail .ProviderRejected }
+    if std.enc.base64_str(bytes.view_of(), .UrlNoPad) != value { fail .ProviderRejected }
+    bytes
+}
+
+priv fn oidc_json<T: std.Json>(value: str) -> T fails { Error } {
+    let bytes = oidc_bytes(value)?
+    let .Ok(text) = try std.text.from_utf8_slice(bytes.view_of()) else { fail .ProviderRejected }
+    let .Ok(result) = try std.json.decode<T>(text) else { fail .ProviderRejected }
+    result
+}
+
+priv fn oidc_verify(keys: OidcKeys, kid: str, message: str, signature: str) fails { Error } {
+    let found = false
+    for key in keys.keys {
+        if (key.kid ?? "") != kid { continue }
+        if found || key.kty != "RSA" || (key.alg ?? "RS256") != "RS256" || (key.purpose ?? "sig") != "sig" { fail .ProviderRejected }
+        if key.key_ops is .Some(ops) {
+            if !oidc_has(ops, "verify") { fail .ProviderRejected }
+        }
+        let n = oidc_bytes(key.n ?? "")?
+        let e = oidc_bytes(key.e ?? "")?
+        let sig = oidc_bytes(signature)?
+        let hash = std.crypto.sha256(message)
+        let .Ok(_) = try tls.rsa_pkcs1_verify(n.view_of(), e.view_of(), .Sha256, hash, sig.view_of()) else { fail .ProviderRejected }
+        found = true
+    }
+    if !found { fail .ProviderRejected }
+}
+
+priv fn oidc_audience(aud: std.json.Value, client_id: str) -> bool {
+    if aud is .Str { value } { return value == client_id }
+    let .Ok(ids) = try std.json.decode<Vec<str>>(std.json.encode(aud)) else { return false }
+    ids.len() == 1 && ids[0] == client_id
+}
+
+priv fn oidc_validate(p: OidcConfig, token: str, nonce: str, time: i64) -> OidcClaims
+    needs { http.Client } fails { Error } {
+    if token.len() > 32768 { fail .ProviderRejected }
+    let parts = token.split(".")
+    if parts.len() != 3 { fail .ProviderRejected }
+    let header = oidc_json<OidcHeader>(parts[0])?
+    if header.alg != "RS256" || header.kid.is_empty() || header.crit.is_some() { fail .ProviderRejected }
+    let keys = provider_json<OidcKeys>(http.ClientRequest.get(p.keys_url))?
+    oidc_verify(keys, header.kid, "${parts[0]}.${parts[1]}", parts[2])?
+    let claims = oidc_json<OidcClaims>(parts[1])?
+    if claims.iss != p.issuer || !oidc_audience(claims.aud, p.client_id) || (claims.azp ?? p.client_id) != p.client_id ||
+        claims.nonce != nonce || claims.exp <= time || claims.iat > time + 60 || claims.iat < time - 660 ||
+        claims.exp <= claims.iat || (claims.nbf ?? 0) > time || claims.sub.is_empty() || claims.sub.len() > 255 {
+        fail .ProviderRejected
+    }
+    claims
+}
+
+@derive(std.Json)
+priv struct OidcProfile {
+    pub sub: str,
+    pub email: Option<str>,
+    pub email_verified: Option<bool>,
+    pub name: Option<str>,
+}
+
+priv fn oidc_identity(p: OidcConfig, claims: OidcClaims, tokens: OidcTokens) -> Identity
+    needs { http.Client } fails { Error } {
+    let subject = "${digest(p.issuer)}:${digest(claims.sub)}"
+    let email = (claims.email ?? "").clone()
+    let verified = claims.email_verified ?? false
+    let name = (claims.name ?? "").clone()
+    if claims.at_hash is .Some(expected) {
+        let .Some(access) = tokens.access_token else { fail .ProviderRejected }
+        let hash = std.crypto.sha256(access)
+        if std.enc.base64_str(hash[0..16], .UrlNoPad) != expected { fail .ProviderRejected }
+    }
+    if email.is_empty() && p.userinfo_url.is_some() {
+        let .Some(access) = tokens.access_token else { fail .ProviderRejected }
+        if access.is_empty() || std.text.ascii_lower_str(tokens.token_type ?? "") != "bearer" { fail .ProviderRejected }
+        let .Ok(req) = try http.ClientRequest.get(p.userinfo_url ?? "").with_bearer(access) else { fail .ProviderRejected }
+        let profile = provider_json<OidcProfile>(move req)?
+        if profile.sub != claims.sub { fail .ProviderRejected }
+        email = (profile.email ?? "").clone()
+        verified = profile.email_verified ?? false
+        if name.is_empty() { name = (profile.name ?? "").clone() }
+    }
+    verified = verified && !email.trim().is_empty()
+    if verified && name.trim().is_empty() { name = email.split("@")[0].clone() }
+    Identity { subject, email, name, verified, linked_only: !verified }
+}

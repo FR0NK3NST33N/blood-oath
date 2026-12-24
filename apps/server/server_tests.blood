@@ -23,7 +23,7 @@ test "configuration rejects unsafe origins, listeners and ephemeral databases" {
 }
 
 test "providers require explicit enablement and both credentials" {
-    provide { std.sys.MemFs, std.sys.Env.Test } {
+    provide { std.sys.MemFs, std.sys.Env.Test, http.Client.Stub(.empty()) } {
         let settings = load(["serve"])?
         std.sys.Env.Test.set("GOOGLE_CLIENT_ID", "test")
         std.sys.Env.Test.set("GOOGLE_CLIENT_SECRET", "test")
@@ -194,5 +194,28 @@ test "database drivers are explicit and server credentials stay out of JSON" {
         }
         settings.database_driver = "unknown"
         assert (try validate(settings)) is .Err(ConfigError.InvalidDatabase)
+    }
+}
+
+test "OIDC is opt-in and mounts from trusted discovery with secret post" {
+    provide { std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), DisabledDelivery } {
+        let settings = std.json.decode<Settings>(r#"{"origin":"https://app.example.org","port":8787,"bind":"127.0.0.1","database":"test.db","github":false,"google":false,"oidcIssuer":"https://login.example.org"}"#)?
+        assert (try providers(settings)) is .Err(ConfigError.MissingOidcCredentials)
+        std.sys.Env.Test.set("OIDC_CLIENT_ID", "app")
+        std.sys.Env.Test.set("OIDC_CLIENT_SECRET", "secret&private")
+        assert http.ClientStubCtrl.requests().is_empty()
+        http.ClientStubCtrl.on_get("/.well-known/openid-configuration", 200, r#"{"issuer":"https://login.example.org","authorization_endpoint":"https://login.example.org/auth","token_endpoint":"https://login.example.org/token","jwks_uri":"https://login.example.org/keys","id_token_signing_alg_values_supported":["RS256"],"token_endpoint_auth_methods_supported":["client_secret_post"]}"#)
+        let config = oath.Config { origin: settings.origin.clone(), providers: providers(settings)? }
+        oath.install()?
+        provide { Server(config, "app.example.org") } {
+            let headers = "Host: app.example.org\r\nOrigin: https://app.example.org\r\nContent-Type: application/json\r\n"
+            let start = http.call(.Post, "/api/auth/sign-in/social", headers, r#"{"provider":"oidc"}"#)
+            assert start.status == 200
+            let body = std.text.from_utf8_slice(start.body.as_bytes())?
+            assert body.contains("login.example.org") && !body.contains("private")
+            assert http.call(.Get, "/api/auth/callback/oidc?state=unknown", headers).status == 400
+        }
+        settings.oidc_issuer = "http://example.org"
+        assert (try providers(settings)) is .Err(ConfigError.InvalidOidcDiscovery)
     }
 }

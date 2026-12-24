@@ -39,7 +39,7 @@ Live OAuth clients, external mail delivery and independent security review remai
 
 Keep the embedded library and opaque session service usable independently of any future issuer. Treat OAuth clients that sign in through an external provider separately from applications that receive tokens from Oath. Use [OpenAuth](https://github.com/anomalyco/openauth) as a reference for subjects and protocol interoperability.
 
-9. **Provider expansion.** Microsoft linking and Discord sign-in have simulated coverage. Add Apple and a generic OpenID Connect provider. Document the identity key and email assurance for each. Require explicit linking when a provider cannot establish mailbox ownership.
+9. **Provider expansion.** Microsoft linking, Discord sign-in and [generic OpenID Connect](docs/oidc.md) have simulated coverage. Add Apple next. Document the identity key and email assurance for each. Require explicit linking when a provider cannot establish mailbox ownership.
 10. **Passkeys.** Support WebAuthn registration, sign-in, credential management and recovery. Validate relying party, origin and challenge binding with interoperability tests.
 11. **Identity subjects.** Model users and services as typed identities. Preserve the trusted construction boundary for request capabilities and leave application permissions to the consumer.
 12. **API keys.** Add scoped credentials, rotation, revocation and audit events for machine access.
