@@ -142,12 +142,15 @@ priv fn dispatch(req: http.Request, origin: str) -> http.Response
     }
     if path == "/api/auth/sign-up/email" {
         let .Ok(data) = try req.json<Registration>() else { return http.Response.status_json(400) }
+        if limit_request(path, data.email, 5) is .Some(reply) { return reply }
         return login_response(req, try sign_up(data.name, data.email, data.password))
     }
     if path == "/api/auth/change-password" {
         let .Ok(data) = try req.json<PasswordChange>() else { return http.Response.status_json(400) }
+        if limit_session_request(path, token, 5) is .Some(reply) { return reply }
         return login_response(req, try change_password(token, data.currentPassword, data.newPassword))
     }
     let .Ok(data) = try req.json<Credentials>() else { return http.Response.status_json(400) }
+    if limit_request(path, data.email, 10) is .Some(reply) { return reply }
     password_response(req, data)
 }

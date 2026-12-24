@@ -241,6 +241,10 @@ async function api(path, data) {
   if(box) options.headers={...options.headers,'X-Demo-Inbox':box}
   const response=await fetch('/api/auth/'+path,options)
   if(!response.ok) {
+    if(response.status===429) {
+      const seconds=Number(response.headers.get('Retry-After'))
+      throw new Error(seconds>0 ? 'Too many requests. Try again in '+seconds+(seconds===1?' second.':' seconds.') : 'Too many requests. Try again later.')
+    }
     if(response.status===400 && ['verify-email','reset-password'].includes(path)) {
       const error=await response.json()
       throw new Error(error.code==='INVALID_PASSWORD'?'Choose a different password.':'This message is invalid or expired. Request a new one.')

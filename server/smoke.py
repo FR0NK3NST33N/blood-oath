@@ -9,6 +9,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.client import HTTPConnection
 from pathlib import Path
@@ -24,6 +25,12 @@ def request(port, path, expected, cookie="", data=None):
         body = json.dumps(data) if data is not None else None
         conn.request("POST" if body else "GET", path, body, headers)
         response = conn.getresponse()
+        if response.status == 429:
+            assert 1 <= int(response.getheader("Retry-After")) <= 60
+            assert response.getheader("Cache-Control") == "no-store"
+            assert response.getheader("Set-Cookie") is None
+        if expected is None:
+            return response.status
         assert response.status == expected, (path, response.status)
         return response.getheader("Set-Cookie", "").split(";")[0], response.read()
     finally:
@@ -125,9 +132,17 @@ def smoke(scan_qr=False):
             _, body = request(port, "/api/auth/get-session", 200, cookie)
             assert json.loads(body)["user"] == user
             request(port, "/api/auth/revoke-sessions", 204, cookie, {})
+            registration = {"name": "Grace", "email": "grace@example.org", "password": "short"}
+
+            def attempt(_):
+                return request(port, "/api/auth/sign-up/email", None, data=registration)
+
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                assert sorted(pool.map(attempt, range(8))) == [400] * 5 + [429] * 3
         with running(directory, port, env):
             _, body = request(port, "/api/auth/get-session", 200, cookie)
             assert json.loads(body) is None
+            request(port, "/api/auth/sign-up/email", 429, data=registration)
             credentials = {"email": "ada@example.org", "password": "sample password"}
             for code in [totp(secret, 1), codes[0]]:
                 challenge, body = request(port, "/api/auth/sign-in/email", 202, data=credentials)
@@ -136,7 +151,7 @@ def smoke(scan_qr=False):
                 login, body = request(port, "/api/auth/mfa/verify", 200, challenge, {"code": code})
                 assert login.startswith("__Host-oath=") and json.loads(body)["user"] == user
                 request(port, "/api/auth/mfa/verify", 401, challenge, {"code": codes[1]})
-    print("Persistence, revocation, MFA, key checks and graceful shutdown passed")
+    print("Persistence, rate limits, revocation, MFA, key checks and graceful shutdown passed")
 
 
 if __name__ == "__main__":

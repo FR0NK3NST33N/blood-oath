@@ -1,0 +1,82 @@
+namespace oath
+
+priv const LIMIT_HEADERS: str = "Origin: https://app.example.org\r\nContent-Type: application/json\r\n"
+
+test "sign-in counts normalized attempts after origin checks and retries do not extend the window" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let body = r#"{"email":"ada@example.org","password":"wrong password"}"#
+        let variant = r#"{"email":" ADA@Example.org ","password":"correct horse"}"#
+        assert request("POST", "sign-in/email", "", body).status == 403
+        for _ in 0..10 {
+            assert request("POST", "sign-in/email", LIMIT_HEADERS, body).status == 401
+        }
+        let registration = r#"{"name":"Ada","email":"ada@example.org","password":"correct horse"}"#
+        assert request("POST", "sign-up/email", LIMIT_HEADERS, registration).status == 200
+        let blocked = request("POST", "sign-in/email", LIMIT_HEADERS, variant)
+        assert blocked.status == 429
+        assert (blocked.header("Retry-After") ?? "") == "60"
+        assert (blocked.header("Cache-Control") ?? "") == "no-store"
+        assert blocked.header("Set-Cookie").is_none()
+        assert std.text.from_utf8_slice(blocked.body.as_bytes())?.contains("RATE_LIMITED")
+        let other = r#"{"email":"grace@example.org","password":"wrong password"}"#
+        assert request("POST", "sign-in/email", LIMIT_HEADERS, other).status == 401
+        std.sys.Clock.Test.advance(std.time.seconds(59))
+        let retry = request("POST", "sign-in/email", LIMIT_HEADERS, body)
+        assert (retry.header("Retry-After") ?? "") == "1"
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert request("POST", "sign-in/email", LIMIT_HEADERS, variant).status == 200
+        let _ = purge_expired()?
+        assert sql"DELETE FROM oath_request_limits".exec()? == 1
+    }
+}
+
+test "registration stops before credential work and unavailable counters fail closed" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let body = r#"{"name":"Ada","email":"ada@example.org","password":"short"}"#
+        for _ in 0..5 {
+            assert request("POST", "sign-up/email", LIMIT_HEADERS, body).status == 400
+        }
+        assert request("POST", "sign-up/email", LIMIT_HEADERS, body).status == 429
+        sql.exec_script("DROP TABLE oath_request_limits")?
+        assert request("POST", "sign-up/email", LIMIT_HEADERS, body).status == 503
+    }
+}
+
+test "reset and verification have independent budgets and blocked mail is never queued" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, TestMailer } {
+        install()?
+        sql.exec_script("CREATE TABLE delivery(token TEXT)")?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let auth = "${LIMIT_HEADERS}Cookie: __Host-oath=${login.token}\r\n"
+        for email in ["ada@example.org", "unknown@example.org"] {
+            let body = std.json.encode(ResetRequest { email: email.clone() })
+            for _ in 0..3 {
+                assert mail_request("POST", "request-password-reset", LIMIT_HEADERS, body).status == 204
+            }
+            assert mail_request("POST", "request-password-reset", LIMIT_HEADERS, body).status == 429
+        }
+        for _ in 0..3 {
+            assert mail_request("POST", "send-verification-email", auth, "{}").status == 204
+        }
+        assert mail_request("POST", "send-verification-email", auth, "{}").status == 429
+        assert sql"DELETE FROM delivery".exec()? == 6
+    }
+}
+
+test "password changes share an allowance across sessions without blocking sign-out" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let a = sign_up("Ada", "ada@example.org", "correct horse")?
+        let b = sign_in("ada@example.org", "correct horse")?
+        let first = "${LIMIT_HEADERS}Cookie: __Host-oath=${a.token}\r\n"
+        let second = "${LIMIT_HEADERS}Cookie: __Host-oath=${b.token}\r\n"
+        let body = r#"{"currentPassword":"wrong password","newPassword":"new password"}"#
+        for _ in 0..5 {
+            assert request("POST", "change-password", first, body).status == 401
+        }
+        assert request("POST", "change-password", second, body).status == 429
+        assert request("POST", "sign-out", second, "").status == 204
+    }
+}

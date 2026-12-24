@@ -162,7 +162,7 @@ Route the following paths to `oath.handle_email(req, origin)` with a layer imple
 | POST `/request-password-reset` | `email` | 204 after queuing, regardless of account existence |
 | POST `/reset-password` | `token`, `newPassword` | 204, sign in again |
 
-Implement `verification(message: oath.EmailToken)` to send the verification message. Implement `queue_reset(email: str)` to enqueue every submission before looking up the account. Have the worker call `oath.request_password_reset(email)` as described above. Report delivery or queue failures with `oath.Error.Unavailable`. Missing sessions return 401. Invalid, expired or consumed tokens return 400.
+Implement `verification(message: oath.EmailToken)` to send the verification message. Implement `queue_reset(email: str)` to enqueue each accepted address before looking up the account. Malformed addresses receive 204 without queuing. Have the worker call `oath.request_password_reset(email)` as described above. Report delivery or queue failures with `oath.Error.Unavailable`. Missing sessions return 401. Invalid, expired or consumed tokens return 400.
 
 The [simulation layer](example/inbox.blood) runs the worker inline and stores readable mail in temporary SQLite. The demo's separate `POST /demo/inbox` requires the configured origin and a random `X-Demo-Inbox` key held in session storage. Only the example uses this key. Live mode omits these routes until you supply a mailer. See [HTTP tests](email_http_tests.blood) for a second implementation.
 
@@ -253,9 +253,25 @@ The workspace contains the library, standalone server, projects API and OAuth de
 
 `mise run model` runs the [replay models](replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). The OAuth model explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The email model explores 8 verification states and 32 password reset states, including two password resets that both pass the initial lookup before either commits. It checks single use, expiry, replacement, owner and purpose. The MFA model explores six states with two challenges competing for the same proof. All models assume atomic database claims. They do not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
 
+## HTTP rate limits
+
+The embedded and standalone HTTP handlers share SQLite counters. Each route has a separate 60-second window per normalized email address, starting on its first request. For authenticated requests the address comes from the session. Both successful and unsuccessful attempts count.
+
+| Route under `/api/auth` | Requests per window |
+|---|---:|
+| `sign-in/email` | 10 |
+| `sign-up/email` | 5 |
+| `change-password` | 5 |
+| `request-password-reset` (mail enabled) | 3 |
+| `send-verification-email` (mail enabled) | 3 |
+
+Excess requests receive HTTP 429 with `RATE_LIMITED` and a `Retry-After` header in seconds. Retries leave the deadline unchanged. Reset requests for unknown addresses use the same allowance. A counter storage failure returns 503. MFA has its own [failed-code limit](#two-step-sign-in).
+
+Run `oath.install()` at startup and `oath.purge_expired()` periodically to remove expired counters. The standalone server does both. The counter table stores a digest of the route and address, a count and an expiry. Direct library calls bypass these HTTP limits. Apply traffic limits at the edge too, since clients can rotate addresses or exhaust another user’s allowance.
+
 ## Defaults and limits
 
 - Email addresses use a restricted ASCII format. The whole address is trimmed and lowercased. Names are trimmed and limited to 128 bytes. Passwords are preserved exactly and must be 8–1024 UTF-8 bytes.
 - Password hashes use Argon2id with a random 16-byte salt encoded as hex and a 32-byte output. The parameters follow the [OWASP baseline](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) of 19 MiB, two passes and one lane. The schema assumes these parameters. Changing them requires a migration.
 - Sessions use 32 random bytes, store only a SHA-256 digest of the token, and expire after seven days without sliding renewal.
-- The application must provide HTTPS, abuse controls and rate limits. Plugins are outside this release.
+- The application must provide HTTPS, abuse controls and network-level rate limits. Plugins are outside this release.

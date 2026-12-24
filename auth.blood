@@ -105,6 +105,11 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
             user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             attempts BIGINT NOT NULL, expires_at BIGINT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS oath_request_limits (
+            bucket TEXT PRIMARY KEY NOT NULL,
+            hits BIGINT NOT NULL, expires_at BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_request_expiry ON oath_request_limits(expires_at);
         CREATE TABLE IF NOT EXISTS oath_devices (
             digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
             device TEXT NOT NULL

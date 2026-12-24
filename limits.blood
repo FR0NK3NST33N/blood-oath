@@ -1,0 +1,38 @@
+namespace oath
+
+@derive(Copy, sql.Row)
+priv struct RequestWindow { pub hits: i64, pub expires_at: i64 }
+
+// Reserve a slot before hashing a password or queuing mail. The first rejected
+// hit is a sentinel; retries cannot extend the window or overflow the counter.
+priv fn limit_request(path: str, address: str, maximum: i64) -> Option<http.Response>
+    needs { sql.Db, std.sys.Clock } {
+    let .Ok(email) = try email_key(address) else { return .None }
+    limit_address(path, email, maximum)
+}
+
+priv fn limit_address(path: str, email: str, maximum: i64) -> Option<http.Response>
+    needs { sql.Db, std.sys.Clock } {
+    let bucket = digest("$path:$email")
+    let time = now()
+    let expires = time + 60
+    let .Ok(row) = try sql"""
+        INSERT INTO oath_request_limits(bucket,hits,expires_at) VALUES($bucket,1,$expires)
+        ON CONFLICT(bucket) DO UPDATE SET
+          hits=CASE WHEN expires_at<=$time THEN 1 WHEN hits<=$maximum THEN hits+1 ELSE hits END,
+          expires_at=CASE WHEN expires_at<=$time THEN $expires ELSE expires_at END
+        RETURNING hits,expires_at
+        """.query_opt<RequestWindow>() else { return .Some(http.Response.status_json(503)) }
+    let .Some(window) = row else { return .Some(http.Response.status_json(503)) }
+    if window.hits <= maximum { return .None }
+    let wait = window.expires_at - time
+    .Some(http.Response.error_json(429, "RATE_LIMITED", "Too many requests. Try again later.")
+        .with_header("Retry-After", "$wait"))
+}
+
+priv fn limit_session_request(path: str, token: str, maximum: i64) -> Option<http.Response>
+    needs { sql.Db, std.sys.Clock } {
+    let .Ok(found) = try get_session(token) else { return .Some(http.Response.status_json(503)) }
+    let .Some(session) = found else { return .None }
+    limit_address(path, session.user.email, maximum)
+}

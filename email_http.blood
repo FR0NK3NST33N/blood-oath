@@ -1,6 +1,6 @@
 namespace oath
 
-/// Queue every reset request before looking up the account. The worker calls
+/// Queue each accepted reset request before looking up the account. The worker calls
 /// request_password_reset and delivers only to the returned address.
 pub service Mailer {
     fn verification(message: EmailToken) fails { Error };
@@ -54,13 +54,16 @@ priv fn email_dispatch(req: http.Request, origin: str) -> http.Response
     let media = (req.header("Content-Type") ?? "").split(";")
     if std.text.ascii_lower_str(media[0].trim()) != "application/json" { return http.Response.status_json(415) }
     if path == "/api/auth/send-verification-email" {
+        if limit_session_request(path, session, 3) is .Some(reply) { return reply }
         Mailer.verification(request_verification(session)?)?
     } else if path == "/api/auth/verify-email" {
         let .Ok(data) = try req.json<Confirmation>() else { return http.Response.status_json(400) }
         verify_email(session, data.token)?
     } else if path == "/api/auth/request-password-reset" {
         let .Ok(data) = try req.json<ResetRequest>() else { return http.Response.status_json(400) }
-        Mailer.queue_reset(data.email)?
+        let .Ok(address) = try email_key(data.email) else { return http.Response.no_content() }
+        if limit_address(path, address, 3) is .Some(reply) { return reply }
+        Mailer.queue_reset(address)?
     } else {
         let .Ok(data) = try req.json<ResetConfirmation>() else { return http.Response.status_json(400) }
         reset_password(data.token, data.newPassword)?
