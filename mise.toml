@@ -67,3 +67,12 @@ run = "cd clients/typescript && npm ci --ignore-scripts && npm test && npm run t
 [tasks.notes]
 description = "Run the Node notes API with a separately running Oath server"
 run = "cd clients/typescript && npm ci --ignore-scripts && npm start"
+
+[tasks.verify-go]
+description = "Test Go middleware against native Oath and v1 failure cases"
+depends = ["build-server"]
+run = """
+(cd clients/go && go test ./... && go vet ./...)
+(cd examples/go-api && go build -o ../../bin/oath-go .)
+python3 -B contracts/v1/check_client.py bin/oath-go
+"""

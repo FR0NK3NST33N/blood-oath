@@ -20,3 +20,5 @@ apps/playground/oath.db*
 /examples/node-api/node_modules/
 /examples/node-api/dist/
 example/oath.db*
+/examples/go-api/go-api
+/bin/oath-go
