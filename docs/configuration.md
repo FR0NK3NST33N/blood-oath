@@ -6,7 +6,7 @@ The [standalone server](../apps/server/README.md#configuration) reads JSON at st
 {
   "appName": "Blood Oath",
   "session": { "expiresIn": 604800 },
-  "password": { "minLength": 8, "allowRegistration": true },
+  "password": { "minLength": 8, "allowRegistration": true, "requireEmailVerification": false },
   "email": { "verificationExpiresIn": 3600, "resetExpiresIn": 900 },
   "mfa": { "issuer": "", "challengeExpiresIn": 300, "recoveryCodeCount": 10, "maxAttempts": 5 }
 }
@@ -43,8 +43,8 @@ Choose the handler for the route and available capabilities. See the [playground
 | `session.expiresIn` | 1–31,536,000. Applies to new sessions and their cookies, including OAuth, MFA and password changes. Existing sessions retain their original expiry and creation time. |
 | `password.minLength` | 8–1,024 UTF-8 bytes for registration, changes and resets. Existing passwords still work. |
 | `password.allowRegistration` | When false, password registration returns 403. Existing accounts and social sign-in remain available. |
-| `email.verificationExpiresIn` | 1–86,400. Requires an embedded mailer. |
-| `email.resetExpiresIn` | 1–3,600. Pass the same policy to `oath.request_password_reset(email, policy)` in the mail worker. The standalone server has no mail transport. |
+| `email.verificationExpiresIn` | 1–86,400. Requires mail delivery. |
+| `email.resetExpiresIn` | 1–3,600. Pass the same policy to `oath.request_password_reset(email, policy)` in the mail worker. The standalone server passes this policy to its reset worker. |
 | `mfa.issuer` | Overrides the app name for new authenticator enrollments. |
 | `mfa.challengeExpiresIn` | 1–900. Applies to pending setups and sign-in challenges. Setup still requires a sign-in within the last five minutes. |
 | `mfa.recoveryCodeCount` | 1–32 codes on confirmation. |
@@ -54,7 +54,7 @@ MFA still requires an encryption key. Keep credentials and keys out of JSON. Cha
 
 ## Require email verification
 
-Embedded apps can require verification before issuing a new session. Enable mail routes, supply an `oath.Mailer` layer, and use the same policy throughout the application.
+For the standalone server set `mail` and `password.requireEmailVerification` to true and [configure the relay](../apps/server/README.md#email-delivery). For embedded apps, use the following setup. Enable mail routes, supply an `oath.Mailer` layer, and use the same policy throughout the application.
 
 ```blood
 let config = oath.Config {
@@ -74,4 +74,4 @@ A new pending credential replaces the previous one. Pending credentials expire a
 
 For direct Blood calls use `begin_sign_up` and `begin_sign_in`. Handle `.Verification(token)` by passing the private token to `request_verification` and `verify_email`. The login-only `sign_up` helper rejects a verification-required policy before creating an account.
 
-Try the flow with `OATH_DEMO_REQUIRE_VERIFICATION=1 mise run demo`. The standalone server rejects `password.requireEmailVerification: true` with `MailerRequired` because it has no mail transport. The default is false.
+Try the flow with `OATH_DEMO_REQUIRE_VERIFICATION=1 mise run demo`. The standalone server rejects required verification with `MailerRequired` if mail is disabled. By default both settings are false.

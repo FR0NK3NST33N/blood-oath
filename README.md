@@ -25,7 +25,7 @@ The initial fetch records package provenance on a new machine. `mise run verify`
 
 ## Standalone authentication server
 
-Run `mise run serve` to start the persistent JSON API at `http://localhost:8787`. Use `mise run build-server` to create `bin/oath`. See the [server guide](apps/server/README.md) for the CLI, configuration, Docker Compose, reverse proxy setup and a session walkthrough. The standalone server has no demo UI or mailer.
+Run `mise run serve` to start the persistent JSON API at `http://localhost:8787`. Use `mise run build-server` to create `bin/oath`. See the [server guide](apps/server/README.md) for the CLI, configuration, Docker Compose, reverse proxy setup and a session walkthrough. Bring your own UI and optionally [configure an HTTP mail relay](apps/server/README.md#email-delivery).
 
 ## Use Oath from Node.js
 

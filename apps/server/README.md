@@ -29,7 +29,7 @@ curl -fsS -b "$jar" "$base/api/auth/get-session"
 rm "$jar"
 ```
 
-The first session lookup returns the user and expiry. The second returns JSON `null` even when sent the old cookie. See the [route reference](../../README.md#http) for session and account management. Mail delivery, email verification and password recovery routes are absent in this server. Setting `password.requireEmailVerification` to true stops startup with `MailerRequired`. A new password user therefore cannot meet the verified-email requirement for provider linking here.
+The first session lookup returns the user and expiry. The second returns JSON `null` even when sent the old cookie. See the [route reference](../../README.md#http) for session and account management. Enable [email delivery](#email-delivery) to verify password accounts before provider linking or to support password recovery.
 
 ## Configuration
 
@@ -43,6 +43,7 @@ Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitl
 | `database` | Persistent SQLite file relative to the working directory or an absolute path. The parent directory must exist and allow the service to write the database and its sidecars. |
 | `google` | Set true to read `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from the server environment. |
 | `github` | Set true to read `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` from the server environment. |
+| `mail` | Optional. Set true to mount verification and recovery routes with an authenticated mail relay. Defaults to false. |
 | `auditRetentionDays` | Optional [authentication event](../../docs/events.md) retention, 1–3650 days. Defaults to 30. |
 | `rateLimits` | Optional [per-address HTTP limits](../../README.md#http-rate-limits). Omitted values inherit the defaults below. |
 
@@ -61,6 +62,34 @@ Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitl
 For example, add `"rateLimits": {"signIn": 5, "windowSeconds": 120}` at the top level of the configuration file and restart the server. The window applies to all routes. The two mail settings take effect only in applications with mail routes mounted. To bypass HTTP limits locally, set `"rateLimits": {"enabled": false}`. MFA still checks codes and limits failed attempts.
 
 Enabled providers require both values at startup. Register the public origin plus `/api/auth/callback/google` or `/api/auth/callback/github`. A successful OAuth callback returns to `/` on the public origin. Serve your frontend there. Keep credentials out of the JSON file and the image.
+
+## Email delivery
+
+Add these fields to the top level of your server JSON to require verified email for new password sessions. Omit the password override if you want optional verification and password recovery.
+
+```json
+{
+  "mail": true,
+  "password": { "requireEmailVerification": true },
+  "email": { "verificationExpiresIn": 3600, "resetExpiresIn": 900 }
+}
+```
+
+Set the following environment variables before launching the binary or Compose. The relay can read every verification and reset secret. Use a trusted service and keep request bodies out of logs.
+
+| Variable | Value |
+| --- | --- |
+| `OATH_MAIL_URL` | Public HTTPS endpoint without userinfo, query or fragment. For local testing with a localhost HTTP origin, an HTTP relay at literal `127.0.0.1` is also accepted. |
+| `OATH_MAIL_TOKEN` | Bearer token for the relay. |
+| `OATH_MAIL_FROM` | Sender email address authorized by your relay. |
+
+Oath sends a JSON POST with `Authorization: Bearer …` and four string fields, `from`, `to`, `subject` and `text`. Configure an HTTP mail provider that accepts this format, or adapt your delivery service. A 2xx response means accepted for delivery. Redirects and other responses fail. The transport has a three-second deadline and a 16 KiB response limit. No external requests are made by the test suite for mail.
+
+**Frontend integration.** The message contains a link to the configured origin with a fragment of `/#verify-email=TOKEN` or `/#reset-password=TOKEN`. Serve your frontend at the root. Read the fragment before loading third-party scripts, clear it with `history.replaceState`, and keep the token in memory. Ask for confirmation or a new password before POSTing to the [corresponding route](../../README.md#email-verification-and-recovery). Verification requires the original browser cookie. See [required verification](../../docs/configuration.md#require-email-verification) for the 202 response and follow-up sign-in.
+
+**Delivery behavior.** Verification sends synchronously. A relay failure returns 500. Reset requests return 204 after queuing a valid address, before account lookup. The SQLite queue temporarily contains normalized addresses and timestamps, never tokens. Duplicate pending addresses coalesce. The server claims one job per second, discards jobs aged five minutes or more and clears queued jobs when started with mail disabled. Only password accounts receive reset messages. A failed or interrupted delivery can lose a claimed job. Request a fresh link to retry. Relay calls run on the server loop and can delay other requests. This implementation is intended for low-volume testing.
+
+`mise run smoke-server` exercises the full flow with a disposable local HTTP receiver, including sign-in after verification, reset replay rejection and session revocation.
 
 ## Authenticator key
 

@@ -4,7 +4,7 @@ namespace oathserver
 priv struct Probe { pub id: str }
 
 priv layer Server(config: oath.Config, host: str): http.App
-    needs { sql.Db, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { sql.Db, std.sys.Clock, std.sys.Random, http.Client, Delivery } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/healthz", 1)?
         b.add(.Get, "/readyz", 2)?
@@ -20,6 +20,11 @@ priv layer Server(config: oath.Config, host: str): http.App
             return http.Response.empty(status).with_header("Cache-Control", "no-store")
         }
         if (req.header("Host") ?? "") != host { return http.Response.status_json(403) }
+        if oath.is_mail_route(req.route_id) {
+            provide { ServerMailer } {
+                return oath.handle_email(req, config.origin, config.rate_limits, config.policy)
+            }
+        }
         if oath.is_mfa_route(req.route_id) {
             let .Some(key) = config.mfa else { return http.Response.status_json(503) }
             return oath.handle_mfa(req, config.origin, key, config.policy)
@@ -43,7 +48,8 @@ pub fn main() fails { ConfigError, sql.Error, std.sys.IoError, std.Malformed, ht
         }
         let settings = load(args)?
         let host = validate(settings)?
-        let config = oath.Config { origin: settings.origin.clone(), providers: providers(settings)?, policy: auth_policy(settings), rate_limits: settings.rate_limits }
+        let mailer = relay_config(settings)?
+        let config = oath.Config { mail: settings.mail, origin: settings.origin.clone(), providers: providers(settings)?, policy: auth_policy(settings), rate_limits: settings.rate_limits }
         if std.sys.Env.var("OATH_MFA_KEY") is .Some(hex) {
             let .Ok(key) = try oath.mfa_key(hex) else { fail .InvalidMfaKey }
             config.mfa = .Some(key)
@@ -51,8 +57,12 @@ pub fn main() fails { ConfigError, sql.Error, std.sys.IoError, std.Malformed, ht
         let addr = if settings.bind == "127.0.0.1" { http.LOOPBACK } else { http.ANY_ADDR }
         provide { sql.sqlite.Open(settings.database, .{}), http.DnsLookup, http.ClientFetch(.{}) } {
             oath.install()?
+            install_queue()?
             oath.check_mfa_key(config.mfa) catch {
                 _ => { fail .InvalidMfaKey }
+            }
+            if !settings.mail {
+                let _ = sql"DELETE FROM oath_reset_queue".exec()?
             }
             let retention = settings.audit_retention_days
             cleanup(retention)?
@@ -61,9 +71,17 @@ pub fn main() fails { ConfigError, sql.Error, std.sys.IoError, std.Malformed, ht
             let listener = http.listen_on(addr, settings.port)?
             defer { std.sys.Net.close(move listener) ?? () }
             std.sys.Stdio.write_out("Blood Oath listening on ${settings.bind}:${settings.port} for ${settings.origin}\n")?
-            provide { Server(config, host) } {
-                let options = http.ServeOptions { config: http.Config { max_body: 8192 }, tick_ms: .Some(60000) }
-                http.serve_on_signals(listener, signals, options, |_ms: u64| -> http.TickAction {
+            provide { RelayDelivery(mailer), Server(config, host) } {
+                let interval: u64 = if settings.mail { 1000 } else { 60000 }
+                let options = http.ServeOptions { config: http.Config { max_body: 8192 }, tick_ms: .Some(interval) }
+                let next_cleanup: u64 = 0
+                http.serve_on_signals(listener, signals, options, |ms: u64| -> http.TickAction {
+                    if settings.mail {
+                        let sent: Option<()> = try process_reset(config.policy)
+                        if sent.is_none() { std.sys.Stdio.eprintln("Password reset delivery failed.") }
+                    }
+                    if ms < next_cleanup { return .Continue }
+                    next_cleanup = ms + 60000
                     if (try cleanup(retention)) is .Err(_) {
                         std.sys.Stdio.eprintln("Oath cleanup failed. Retrying on the next tick.")
                     }

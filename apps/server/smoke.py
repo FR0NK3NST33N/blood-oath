@@ -12,7 +12,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from queue import Queue
+from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -69,6 +72,65 @@ def totp(secret, offset=0):
     index = mac[-1] & 15
     value = int.from_bytes(mac[index:index + 4], "big") & 0x7fffffff
     return f"{value % 1000000:06d}"
+
+
+def check_mail(directory, port, config, env):
+    messages = Queue()
+    token = secrets.token_hex(24)
+    sender = "accounts@example.org"
+
+    class Receiver(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            assert self.path == "/deliver"
+            assert self.headers["Authorization"] == "Bearer " + token
+            assert self.headers.get_content_type() == "application/json"
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            messages.put(data)
+            self.send_response(202)
+            self.end_headers()
+
+    def read_token(purpose):
+        message = messages.get(timeout=7)
+        assert message["from"] == sender and message["to"] == "test@example.org"
+        assert "North Wind" in message["subject"]
+        link = config["origin"] + "/#" + purpose + "="
+        value = message["text"].split(link)[1].split()[0]
+        assert len(value) == 64
+        return value
+
+    config.update(mail=True, password={"requireEmailVerification": True})
+    Path(directory, "test.json").write_text(json.dumps(config))
+    with HTTPServer(("127.0.0.1", 0), Receiver) as relay:
+        thread = Thread(target=relay.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{relay.server_port}/deliver"
+            environment = dict(env, OATH_MAIL_TOKEN=token, OATH_MAIL_FROM=sender, OATH_MAIL_URL=url)
+            with running(directory, port, environment):
+                credentials = {"email": "test@example.org", "password": "sample password"}
+                pending, body = request(port, "/api/auth/sign-up/email", 202,
+                                        data=dict(credentials, name="Test"))
+                assert json.loads(body)["verificationRequired"]
+                assert json.loads(request(port, "/api/auth/get-session", 200, pending)[1]) is None
+                request(port, "/api/auth/send-verification-email", 204, pending, {})
+                proof = {"token": read_token("verify-email")}
+                request(port, "/api/auth/verify-email", 204, pending, proof)
+                cookie, _ = request(port, "/api/auth/sign-in/email", 200, data=credentials)
+                for address in ["unknown@example.org", credentials["email"]]:
+                    request(port, "/api/auth/request-password-reset", 204, data={"email": address})
+                reset = {"token": read_token("reset-password"), "newPassword": "my new password"}
+                request(port, "/api/auth/reset-password", 204, data=reset)
+                request(port, "/api/auth/reset-password", 400, data=reset)
+                assert json.loads(request(port, "/api/auth/get-session", 200, cookie)[1]) is None
+                request(port, "/api/auth/sign-in/email", 200, data=dict(credentials, password=reset["newPassword"]))
+                assert messages.empty()
+        finally:
+            relay.shutdown()
+            thread.join()
+    print("Local mail relay, required verification, reset and replay checks passed")
 
 
 def check_qr(port, setup):
@@ -183,6 +245,7 @@ def smoke(scan_qr=False):
         with running(directory, port, env):
             request(port, "/api/auth/sign-up/email", 403, data=registration)
             assert json.loads(request(port, "/api/auth/get-session", 200, cookie)[1]) is not None
+        check_mail(directory, port, config, env)
     print("Persistence, policy overrides, rate limits, revocation, MFA, key checks and graceful shutdown passed")
 
 

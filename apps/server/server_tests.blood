@@ -1,5 +1,9 @@
 namespace oathserver
 
+priv layer DisabledDelivery: Delivery {
+    fn send(_message: oath.EmailToken, _verification: bool) fails { oath.Error } { fail .Unavailable }
+}
+
 test "configuration rejects unsafe origins, listeners and ephemeral databases" {
     provide { std.sys.MemFs } {
         let settings = load(["serve"])?
@@ -36,7 +40,7 @@ test "providers require explicit enablement and both credentials" {
 
 test "server probes distinguish liveness from readiness and demo endpoints stay private" {
     let config = oath.Config { origin: "https://app.example.org" }
-    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), Server(config, "app.example.org") } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory, http.Client.Stub(.empty()), DisabledDelivery, Server(config, "app.example.org") } {
         assert http.call(.Get, "/healthz").status == 204
         assert http.call(.Get, "/readyz").status == 503
         oath.install()?
@@ -97,5 +101,62 @@ test "standalone policy rejects missing mail delivery and unsafe values" {
         settings.mfa.max_attempts = 5
         settings.password.min_length = 7
         assert (try validate(settings)) is .Err(ConfigError.InvalidPolicy)
+    }
+}
+
+test "mail requires explicit settings and a validated bearer and endpoint" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let settings = load(["serve"])?
+        assert relay_config(settings)?.is_none()
+        settings.mail = true
+        settings.password.require_email_verification = true
+        assert validate(settings)? == "localhost:8787"
+        assert (try relay_config(settings)) is .Err(ConfigError.InvalidMailer)
+        std.sys.Env.Test.set("OATH_MAIL_FROM", "accounts@example.org")
+        std.sys.Env.Test.set("OATH_MAIL_URL", "https://relay.example.org/send")
+        assert (try relay_config(settings)) is .Err(ConfigError.InvalidMailer)
+        std.sys.Env.Test.set("OATH_MAIL_TOKEN", "bad token")
+        assert (try relay_config(settings)) is .Err(ConfigError.InvalidMailer)
+        std.sys.Env.Test.set("OATH_MAIL_TOKEN", "test-key")
+        assert relay_config(settings)?.is_some()
+        for endpoint in ["http://relay.example.org/send", "https://user@relay.example.org", "https://relay.example.org/?secret=x", "https://relay.example.org/#x"] {
+            std.sys.Env.Test.set("OATH_MAIL_URL", endpoint)
+            assert (try relay_config(settings)) is .Err(ConfigError.InvalidMailer)
+        }
+        std.sys.Env.Test.set("OATH_MAIL_URL", "http://127.0.0.1:9000/send")
+        assert relay_config(settings)?.is_some()
+        settings.origin = "https://app.example.org"
+        assert (try relay_config(settings)) is .Err(ConfigError.InvalidMailer)
+    }
+}
+
+test "mail relay failures and redirects fail closed without a second request" {
+    provide { http.Client.Stub(.empty()) } {
+        let relay = Relay { url: "https://relay.example.org/send", local: false, bearer: "test-key",
+            sender: "accounts@example.org", origin: "https://app.example.org", app: "Projects" }
+        let msg = oath.EmailToken { email: "ada@example.org", token: "test-secret", expires_at: 100 }
+        http.ClientStubCtrl.on_post("/send", 307, "redirect")
+        assert (try deliver(relay, msg, true)) is .Err(oath.Error.Unavailable)
+        assert http.ClientStubCtrl.requests().len() == 1
+    }
+}
+
+test "reset jobs coalesce and expire, and failures consume the job once" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, DisabledDelivery, ServerMailer } {
+        oath.install()?
+        install_queue()?
+        let _ = oath.sign_up("Ada", "ada@example.org", "correct horse")?
+        let policy = oath.Policy {}
+        oath.Mailer.queue_reset("ada@example.org")?
+        std.sys.Clock.Test.advance(std.time.seconds(300))
+        process_reset(policy)?
+        oath.Mailer.queue_reset("unknown@example.org")?
+        process_reset(policy)?
+        oath.Mailer.queue_reset("ada@example.org")?
+        oath.Mailer.queue_reset("ada@example.org")?
+        let result: Option<()> = try process_reset(policy)
+        assert result.is_none()
+        process_reset(policy)?
+        assert sql"DELETE FROM oath_reset_queue".exec()? == 0
     }
 }

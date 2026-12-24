@@ -1,0 +1,105 @@
+namespace oathserver
+
+priv struct Relay {
+    pub local: bool,
+    pub url: str,
+    pub bearer: str,
+    pub sender: str,
+    pub origin: str,
+    pub app: str,
+}
+
+priv fn relay_config(settings: Settings) -> Option<Relay> needs { std.sys.Env } fails { ConfigError } {
+    if !settings.mail { return .None }
+    let endpoint = std.sys.Env.var("OATH_MAIL_URL") ?? ""
+    let sender = std.sys.Env.var("OATH_MAIL_FROM") ?? ""
+    let bearer = std.sys.Env.var("OATH_MAIL_TOKEN") ?? ""
+    let .Ok(url) = try std.url.parse(endpoint) else { fail .InvalidMailer }
+    let local = url.scheme == "http" && url.host == "127.0.0.1" && settings.origin.starts_with("http://localhost:")
+    if (!local && url.scheme != "https") || url.host.is_empty() || !url.userinfo.is_empty() ||
+        url.query.is_some() || url.fragment.is_some() || url.port is .Some(0) { fail .InvalidMailer }
+    if !sender.contains("@") || sender.contains("\r") || sender.contains("\n") { fail .InvalidMailer }
+    if (try http.ClientRequest.post(url.text).with_bearer(bearer)) is .Err(_) { fail .InvalidMailer }
+    .Some(Relay { local, url: url.text.clone(), sender, bearer, origin: settings.origin.clone(), app: settings.app_name.clone() })
+}
+
+@derive(std.Json)
+priv struct Outgoing {
+    @std.Json(rename: "from")
+    pub sender: str,
+    pub to: str,
+    pub subject: str,
+    pub text: str,
+}
+
+priv fn deliver(relay: Relay, message: oath.EmailToken, verification: bool)
+    needs { http.Client } fails { oath.Error } {
+    let action = if verification { "Verify your email" } else { "Reset your password" }
+    let purpose = if verification { "verify-email" } else { "reset-password" }
+    let link = "${relay.origin}/#$purpose=${message.token}"
+    let post = http.ClientRequest.post(relay.url).with_json(Outgoing {
+        sender: relay.sender.clone(), to: message.email.clone(), subject: "$action for ${relay.app}",
+        text: "$action for ${relay.app} by opening this link in your browser.\n\n$link\n\nIf you did not request this, ignore this email.",
+    }).with_timeout(http.ClientTimeout { total_ms: 3000 }).with_max_response_bytes(16384)
+    let .Ok(req) = try post.with_bearer(relay.bearer) else { fail .Unavailable }
+    let .Ok(response) = try http.Client.execute(req) else { fail .Unavailable }
+    if response.status < 200 || response.status >= 300 { fail .Unavailable }
+}
+
+priv fn mail_now() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000_000
+}
+
+priv fn install_queue() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("""
+        CREATE TABLE IF NOT EXISTS oath_reset_queue (
+            address TEXT PRIMARY KEY NOT NULL, queued_at BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oath_reset_time ON oath_reset_queue(queued_at);
+        """)?
+}
+
+priv service Delivery {
+    fn send(message: oath.EmailToken, verification: bool) fails { oath.Error };
+}
+
+// Scope the development-only loopback transport to the validated relay URL.
+// OAuth keeps the default HTTPS-only, public-address client.
+priv layer RelayDelivery(mailer: Option<Relay>): Delivery
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    fn send(message: oath.EmailToken, verification: bool) fails { oath.Error } {
+        let .Some(relay) = mailer else { fail .Unavailable }
+        let options = http.ClientFetchConfig { allow_http: relay.local, allow_private_ips: relay.local }
+        provide { http.ClientFetch(options) } {
+            deliver(relay, message, verification)?
+        }
+    }
+}
+
+priv layer ServerMailer: oath.Mailer needs { sql.Db, std.sys.Clock, Delivery } {
+    fn verification(message: oath.EmailToken) fails { oath.Error } {
+        Delivery.send(message, true)?
+    }
+
+    fn queue_reset(email: str) fails { oath.Error } {
+        let time = mail_now()
+        let .Ok(_) = try sql"INSERT INTO oath_reset_queue(address,queued_at) VALUES($email,$time) ON CONFLICT(address) DO NOTHING".exec() else { fail .Unavailable }
+    }
+}
+
+@derive(sql.Row)
+priv struct ResetJob { pub address: str }
+
+// Claim once before looking up the user. Never persist the token in the queue
+// or invalidate a successfully delivered token by retrying an ambiguous response.
+priv fn process_reset(policy: oath.Policy)
+    needs { sql.Db, std.sys.Clock, std.sys.Random, Delivery } fails { sql.Error, oath.Error } {
+    let cutoff = mail_now() - 300
+    let _ = sql"DELETE FROM oath_reset_queue WHERE queued_at<=$cutoff".exec()?
+    let job = sql"DELETE FROM oath_reset_queue WHERE address=(SELECT address FROM oath_reset_queue ORDER BY queued_at LIMIT 1) RETURNING address".query_opt<ResetJob>()?
+    if job is .Some(row) {
+        if oath.request_password_reset(row.address, policy)? is .Some(message) {
+            Delivery.send(message, false)?
+        }
+    }
+}
