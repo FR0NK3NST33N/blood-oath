@@ -1,6 +1,6 @@
 # Private projects API
 
-Run `mise run projects` from the workspace root. The server listens on IPv4 loopback at `http://localhost:14318`. It uses temporary SQLite, so restarting clears users and projects. Use a separate cookie jar from the OAuth demo because localhost cookies are shared across ports.
+After [installing Blood](../../README.md#install-blood-for-native-development), run `blood run projects.main` from the workspace root. The server listens on IPv4 loopback at `http://localhost:14318`. It uses temporary SQLite, so restarting clears users and projects. Use a separate cookie jar from the OAuth demo because localhost cookies are shared across ports.
 
 ## Try it
 
@@ -30,4 +30,4 @@ The create response includes an ID. Before signing out, use it with `curl -fsS -
 
 The project handler declares `needs { oath.CurrentUser, sql.Db, std.sys.Random }`. Each insert takes the owner from `oath.CurrentUser.id()`. Both reads filter by that owner in SQL. The application owns the projects table and never reads Oath's session tables. This example allows unverified users to own projects. A service requiring verified mail can check `oath.email_verified(oath.CurrentUser.session().user)` before granting access.
 
-Run `mise exec -- blood test --engine native examples/blood-api/api_tests.blood` to exercise the [HTTP tests](api_tests.blood) without opening a socket.
+Run `blood test --engine native examples/blood-api/api_tests.blood` to exercise the [HTTP tests](api_tests.blood) without opening a socket.

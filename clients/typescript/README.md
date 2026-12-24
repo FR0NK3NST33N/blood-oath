@@ -4,7 +4,15 @@ A server-side TypeScript client for the Blood Oath v1 session contract. Requires
 
 ## Try the notes API
 
-From the repository root, run `mise run serve` and `mise run notes` in separate terminals. The authentication API listens on localhost port 8787 and the Node example on 8788. Both bind to loopback. Use a dedicated cookie jar because cookies are shared across ports on the same host.
+[Start Oath](../../apps/server/README.md#run-locally) with Docker or Blood. From the repository root in another terminal, start the example with Node.js and npm.
+
+```sh
+cd clients/typescript
+npm ci --ignore-scripts
+npm start
+```
+
+Use a new terminal for the requests below. The authentication API listens on localhost port 8787 and the Node example on 8788. Both bind to loopback. Use a dedicated cookie jar because cookies are shared across ports on the same host.
 
 ```sh
 auth=http://localhost:8787
@@ -58,4 +66,4 @@ Call `getSession` for each protected request. It returns a validated session or 
 
 ## Test
 
-Run `npm test` in this directory after `npm ci` for the client tests. From the repository root, `mise run verify-typescript` also builds the native CLI and runs the integration test against an isolated temporary database. It leaves any running server and its users alone.
+Run `npm test` in this directory after `npm ci` for the client tests. The [integration suite](../../CONTRIBUTING.md#nodejs) uses the compiled Oath CLI with an isolated temporary database. It leaves any running server and its users alone.

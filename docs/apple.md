@@ -43,4 +43,4 @@ Oath checks single-use state and the initiating browser's verifier before [excha
 
 Apple's signed subject identifies the account. A [verified email](https://developer.apple.com/documentation/signinwithapple/receiving-a-users-identity-token) can register a new account, including a private relay address. Oath uses the address's local part as the initial display name when no signed name is available. A missing or unverified address requires prior linking. Matching email never merges accounts. Configure Apple's private email relay separately if your application sends mail to relay addresses.
 
-Run `mise run verify` for the Blood tests and `node --test scripts/apple-client-secret.test.mjs` for the signing helper.
+Run the [Blood checks](../README.md#verification) and `node --test scripts/apple-client-secret.test.mjs` for the signing helper.

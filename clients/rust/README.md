@@ -1,6 +1,6 @@
 # Blood Oath for Rust and Axum
 
-Use the [example manifest](../../examples/rust-api/Cargo.toml) for local path dependencies. The crate uses Axum 0.8, Tokio and reqwest with rustls. From the repository root, start `mise run serve` and run the example in a second terminal.
+Use the [example manifest](../../examples/rust-api/Cargo.toml) for local path dependencies. The crate uses Axum 0.8, Tokio and reqwest with rustls. [Start Oath](../../apps/server/README.md#run-locally) with Docker or Blood. With Rust and Cargo installed, run the example in another terminal from the repository root.
 
 ```sh
 OATH_ORIGIN=http://localhost:8787 OATH_ENDPOINT=http://127.0.0.1:8787 \
@@ -25,4 +25,4 @@ let app: Router = Router::new()
 
 For optional authentication, call `client.get_session(headers).await`. Anonymous requests return `Ok(None)`. Treat `Err(Unavailable)` as a service failure. Middleware returns 401 or 503 respectively. The default deadline is three seconds. Use `Client::with_timeout` to override it.
 
-Run `mise run verify-rust` to test the crate and example against the [session contract](../../contracts/v1/README.md).
+Try the [protected endpoint](../../contracts/v1/README.md#try-a-protected-endpoint) or run the [Rust tests](../../CONTRIBUTING.md#rust).

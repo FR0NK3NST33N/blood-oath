@@ -51,4 +51,4 @@ Keep the embedded library and opaque session service usable independently of any
 
 ## Verification throughout
 
-Run `mise run verify` on each milestone. Exercise real consumers as well as library functions. Extend the replay models where concurrent state transitions matter, document their atomicity assumptions and test the database implementation separately. Keep live-provider testing opt-in.
+Run the [workspace checks](README.md#verification) on each milestone. Exercise real consumers as well as library functions. Extend the replay models where concurrent state transitions matter, document their atomicity assumptions and test the database implementation separately. Keep live-provider testing opt-in.

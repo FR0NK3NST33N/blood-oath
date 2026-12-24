@@ -26,7 +26,7 @@ From the public origin, send JSON `{"provider":"oidc"}` to `POST /api/auth/sign-
 
 ## Live playground
 
-Register `http://localhost:14317/api/auth/callback/oidc`. Set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in the server environment and run `mise run example`. The playground shows **Continue with OpenID Connect** when discovery succeeds. The simulated playground never contacts your issuer.
+Register `http://localhost:14317/api/auth/callback/oidc`. Set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in the server environment and run `OATH_DEMO=0 blood run demo.main` from the repository root after [native setup](../README.md#install-blood-for-native-development). The playground shows **Continue with OpenID Connect** when discovery succeeds. The simulated playground never contacts your issuer.
 
 ## Embedded Blood
 

@@ -31,7 +31,7 @@ The [integration test](../../examples/node-api/integration.test.ts) checks authe
 
 ## Try a protected endpoint
 
-Start `mise run serve` using the default localhost configuration. Start one of the [Go](../../clients/go/README.md), [ASP.NET Core](../../clients/dotnet/README.md) or [Axum](../../clients/rust/README.md) examples in a second terminal. Each exposes `GET /me` on port 8080. Use a fresh test address and a private cookie jar.
+[Start Oath](../../apps/server/README.md#run-locally) with Docker or Blood using the default localhost configuration. Start one of the [Go](../../clients/go/README.md), [ASP.NET Core](../../clients/dotnet/README.md) or [Axum](../../clients/rust/README.md) examples in a second terminal. Each exposes `GET /me` on port 8080. Use a fresh test address and a private cookie jar.
 
 ```sh
 base=http://localhost:8787
@@ -47,4 +47,4 @@ rm "$jar"
 
 Expect the user's profile first and a 401 after sign-out. Localhost cookies can cross ports. Use a single public origin behind a reverse proxy in a deployed application. Configure the public origin and optional direct endpoint from trusted server settings. The endpoint defaults to the public origin. Use HTTPS for remote connections. A direct HTTP endpoint is supported only on loopback. Keep resource ownership checks and protection against cross-site writes in your application.
 
-Run `mise run verify-clients` for all four SDKs. The [shared harness](check_client.py) starts each of the three middleware examples against a temporary native Oath server. It then substitutes controlled upstream responses to check cookie isolation, redirect rejection, schema validation, body limits, deadlines and failure handling. The Node client has its own unit and integration suites.
+The [contributor guide](../../CONTRIBUTING.md) covers tests for all four SDKs. The [shared harness](check_client.py) starts each of the three middleware examples against a temporary native Oath server. It then substitutes controlled upstream responses to check cookie isolation, redirect rejection, schema validation, body limits, deadlines and failure handling. The Node client has its own unit and integration suites.

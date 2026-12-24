@@ -74,4 +74,4 @@ A new pending credential replaces the previous one. Pending credentials expire a
 
 For direct Blood calls use `begin_sign_up` and `begin_sign_in`. Handle `.Verification(token)` by passing the private token to `request_verification` and `verify_email`. The login-only `sign_up` helper rejects a verification-required policy before creating an account.
 
-Try the flow with `OATH_DEMO_REQUIRE_VERIFICATION=1 mise run demo`. The standalone server rejects required verification with `MailerRequired` if mail is disabled. By default both settings are false.
+Try the flow with `OATH_DEMO_REQUIRE_VERIFICATION=1 OATH_DEMO=1 blood run demo.main`. The standalone server rejects required verification with `MailerRequired` if mail is disabled. By default both settings are false.

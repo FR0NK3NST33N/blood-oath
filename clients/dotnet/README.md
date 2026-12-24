@@ -25,11 +25,13 @@ app.MapGet("/me", (ClaimsPrincipal user) =>
 
 Use `[Authorize]` for controllers. The identity includes the stable user ID, name and email. The handler supplies no role or verification claims. Protected endpoints challenge anonymous requests with 401 and return 503 when validation fails. The default timeout is three seconds. Set `options.Timeout` to change it.
 
-Run `mise run verify-dotnet` to build and test the [example](../../examples/aspnet-api/Program.cs). To run manually, start `mise run serve` and use another terminal at the repository root.
+## Try the example
+
+[Start Oath](../../apps/server/README.md#run-locally) with Docker or Blood. With the .NET 10 SDK, run the [example](../../examples/aspnet-api/Program.cs) in another terminal at the repository root.
 
 ```sh
 OATH_ORIGIN=http://localhost:8787 OATH_ENDPOINT=http://127.0.0.1:8787 \
-  mise exec dotnet@10.0.405 -- dotnet run --project examples/aspnet-api
+  dotnet run --project examples/aspnet-api
 ```
 
-The example listens on loopback port 8080. See the [session contract](../../contracts/v1/README.md) for deployment assumptions.
+The example listens on loopback port 8080. Try the [protected endpoint](../../contracts/v1/README.md#try-a-protected-endpoint) or run the [.NET tests](../../CONTRIBUTING.md#aspnet-core).

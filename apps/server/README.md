@@ -4,15 +4,18 @@ This experimental HTTP service uses the same library as the [embedded example](.
 
 ## Run locally
 
-After [workspace setup](../../README.md#run-locally), run `mise run serve` or build the standalone executable.
+Start with [installation](../../README.md#run-locally). If you started Docker Compose, skip to [test a session](#test-a-session). For a native development server, run `blood run oathserver.main -- serve` from the repository root. To build a reusable executable instead, run
 
 ```sh
-mise run build-server
+mkdir -p bin
+blood build oathserver.main --release -o bin/oath
 ./bin/oath --help
 ./bin/oath serve --config apps/server/oath.example.json
 ```
 
 Without `--config`, `oath serve` uses the same settings as [the example](oath.example.json). The server binds IPv4 loopback on port 8787, opens `./oath.db`, installs the schema and enables password authentication. Run one instance per SQLite file. For PostgreSQL, see the [storage guide](../../docs/storage.md). Stop with Ctrl-C or SIGTERM to drain requests.
+
+## Test a session
 
 Use a separate cookie jar from the other localhost examples. Cookies on the same host can cross ports. In a second shell, try the following with a fresh test address.
 
@@ -29,7 +32,7 @@ curl -fsS -b "$jar" "$base/api/auth/get-session"
 rm "$jar"
 ```
 
-The first session lookup returns the user and expiry. The second returns JSON `null` even when sent the old cookie. See the [route reference](../../README.md#http) for session and account management. Enable [email delivery](#email-delivery) to verify password accounts before provider linking or to support password recovery.
+Expect 204 from the readiness check. Registration creates the account and sets a cookie. The first session lookup returns the user and expiry. The second returns JSON `null` even when sent the old cookie. To repeat with the same account, replace `sign-up/email` with `sign-in/email` and omit `name` from the request. See the [route reference](../../README.md#http) for session and account management. Enable [email delivery](#email-delivery) to verify password accounts before provider linking or to support password recovery.
 
 ## Service accounts
 
@@ -37,7 +40,7 @@ Use `oath service create NAME`, `oath service issue ID` and `oath service disabl
 
 ## Configuration
 
-Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitly. Supply the listener, origin, provider flags and database settings for your chosen driver. The optional [authentication policy fields](../../docs/configuration.md) and `rateLimits` support partial overrides. Unknown keys are rejected.
+For a native build, run `cp -n apps/server/oath.example.json oath.json`, edit the copy and start `./bin/oath serve --config oath.json`. For a container, start from [container.json](container.json) and use the [Compose settings](#docker-compose). Supply the listener, origin, provider flags and database settings for your chosen driver. The optional [authentication policy fields](../../docs/configuration.md) and `rateLimits` support partial overrides. Unknown keys are rejected.
 
 | Field | Meaning |
 | --- | --- |
@@ -99,7 +102,7 @@ Oath sends a JSON POST with `Authorization: Bearer …` and four string fields, 
 
 **Delivery behavior.** Verification sends synchronously. A relay failure returns 500. Reset requests return 204 after queuing a valid address, before account lookup. The database queue temporarily contains normalized addresses and timestamps, never tokens. Duplicate pending addresses coalesce. The server claims one job per second, discards jobs aged five minutes or more and clears queued jobs when started with mail disabled. Only password accounts receive reset messages. A failed or interrupted delivery can lose a claimed job. Request a fresh link to retry. Relay calls run on the server loop and can delay other requests. This implementation is intended for low-volume testing.
 
-`mise run smoke-server` exercises the full flow with a disposable local HTTP receiver, including sign-in after verification, reset replay rejection and session revocation.
+The [server smoke test](../../CONTRIBUTING.md#standalone-server) exercises the full flow with a disposable local HTTP receiver, including sign-in after verification, reset replay rejection and session revocation.
 
 ## Authenticator key
 
@@ -109,16 +112,29 @@ Without a key, MFA routes are disabled on an unenrolled database. After enrollme
 
 ## Docker Compose
 
-Stop the native listener first. From the workspace root, run
+Follow the [Docker quick start](../../README.md#start-the-api-with-docker) to build the image. Compose reads `.env` from the project directory. These settings affect Compose only.
+
+| Variable | Behavior |
+| --- | --- |
+| `OATH_DATA` | The [example environment](../../.env.example) selects the named volume `oath-data`. Without this setting, Compose mounts `./data` for compatibility. Both appear at `/data` in the container. |
+| `OATH_CONFIG` | Defaults to `./apps/server/container.json`. To customize it, run `cp -n apps/server/container.json oath.json` and set `OATH_CONFIG=./oath.json` in `.env`. The file must exist before startup. |
+| `OATH_HOST_PORT` | Defaults to 8787 on host loopback. For port 18787, set `OATH_HOST_PORT=18787` and change `origin` in your custom file to `http://localhost:18787`. Use that port for curl and your client. |
+
+Keep `bind` at `0.0.0.0` and `port` at 8787 **inside the container**. The SQLite path must stay under `/data`. The container runs as UID and GID 10001. For a Linux bind mount, give that account write access to the directory. If you see `Connection` on first startup, check permissions and free space on the filesystem backing Docker or the host directory.
+
+Run `docker compose up -d --force-recreate --wait` after changing settings. Check `docker compose ps` and `docker compose logs auth` if startup fails. Compose forwards the provider, mail, MFA and PostgreSQL variables listed in this guide. Enable matching features in the JSON configuration. Keep credentials out of Git.
+
+Use `docker compose down` to stop. Adding `-v` deletes the named volume. Changing the project name or storage mount can select a different database. It does not migrate accounts.
+
+## Run on a private test server
+
+Run the [Docker quick start](../../README.md#start-the-api-with-docker) or the native build on the server. Keep the default loopback listener and run the readiness check there. To try the session example from your laptop, open an SSH tunnel in a separate terminal. Replace the destination with your SSH user and host.
 
 ```sh
-mkdir -p data
-docker compose up --build -d --wait
-docker compose ps
-docker compose down
+ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 user@dev.example.org
 ```
 
-Compose publishes only `127.0.0.1:8787` and bind-mounts `./data` at `/data`. The process runs as UID/GID 10001. On Linux, grant that account write access to the data directory before starting. The container uses [container.json](container.json), with the internal listener on all interfaces. Keep the internal port at 8787 for the image health check. For custom settings, override the read-only config mount and explicitly pass enabled provider variables through Compose. A container restart preserves the host database.
+Leave the tunnel open and use `http://localhost:8787` in the [session walkthrough](#test-a-session) on your laptop. Use the literal hostname `localhost` so the Host and Origin checks match. Close the tunnel with Ctrl-C. For a private application with its own HTTPS hostname, configure the proxy below instead. Never expose the simulated playground to the network.
 
 ## Proxy and backend integration
 
@@ -141,5 +157,5 @@ An application backend can check `GET /api/auth/get-session` over that private c
 
 - `GET /healthz` returns 204 while the server is responding. `GET /readyz` returns 204 when it can read the users table and 503 on failure. These probes accept an internal Host and return no account data.
 - Expiry checks apply on access. Cleanup runs on startup and every minute. A failed periodic cleanup emits a warning and retries on the next tick.
-- `mise run verify` includes [configuration and route tests](server_tests.blood). `mise run smoke-server` requires Python 3 and exercises the compiled CLI with a temporary database, process restarts, TOTP interoperability, recovery codes, key mismatch rejection, revocation and graceful shutdown.
-- To test QR enrollment independently, install `resvg-py`, `Pillow` and `zxing-cpp` in a Python virtual environment. After `mise run build-server`, run `python apps/server/smoke.py --check-qr` from the repository root. This renders and scans all three QR sizes at the demo’s display width.
+- The [native checks](../../README.md#verification) include [configuration and route tests](server_tests.blood). The [smoke test](../../CONTRIBUTING.md#standalone-server) requires Python 3 and exercises the compiled CLI with a temporary database, process restarts, TOTP interoperability, recovery codes, key mismatch rejection, revocation and graceful shutdown.
+- To test QR enrollment independently, install `resvg-py`, `Pillow` and `zxing-cpp` in a Python virtual environment. After [building the CLI](#run-locally), run `python apps/server/smoke.py --check-qr` from the repository root. This renders and scans all three QR sizes at the demo’s display width.

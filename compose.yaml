@@ -9,6 +9,10 @@ services:
       - OATH_MAIL_URL
       - OATH_MAIL_FROM
       - OATH_MAIL_TOKEN
+      - GOOGLE_CLIENT_ID
+      - GOOGLE_CLIENT_SECRET
+      - GITHUB_CLIENT_ID
+      - GITHUB_CLIENT_SECRET
       - DISCORD_CLIENT_ID
       - DISCORD_CLIENT_SECRET
       - MICROSOFT_CLIENT_ID
@@ -18,11 +22,19 @@ services:
       - APPLE_CLIENT_ID
       - APPLE_CLIENT_SECRET
     ports:
-      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:${OATH_HOST_PORT:-8787}:8787"
     volumes:
-      - ./data:/data
-      - ./apps/server/container.json:/etc/oath.json:ro
+      - "${OATH_DATA:-./data}:/data"
+      - type: bind
+        source: ${OATH_CONFIG:-./apps/server/container.json}
+        target: /etc/oath.json
+        read_only: true
+        bind:
+          create_host_path: false
     read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+
+volumes:
+  oath-data:

@@ -1,27 +1,67 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# blood-oath
+# Blood Oath
 
-A [Better Auth](https://better-auth.com/docs/authentication/email-password)-inspired authentication library with email/password, Google, GitHub, Discord and linked Microsoft sign-in for Blood. Call the `oath` API directly or mount its JSON handler under `/api/auth`. This first release has its own response format and does not implement the Better Auth client protocol.
+Add email and password sign-in, social accounts, two-step verification and session management to your application. You can [embed Oath in Blood](#embed-oath-in-a-blood-service) or [run a JSON API](apps/server/README.md) for a backend in another language. Your app supplies the UI and decides what each user can access.
 
-> **Experimental.** [Blood](https://github.com/anomalyco/blood) is pre-alpha. Its cryptography and TLS are unaudited. Use test accounts and keep this out of production.
+> **Experimental.** [Blood](https://github.com/anomalyco/blood) is pre-alpha. Its cryptography and TLS are unaudited. Use disposable accounts on a private development machine or test server. Keep Oath out of production.
 
-See the [roadmap](ROADMAP.md) for the embedded library and standalone service plan.
+[Better Auth](https://better-auth.com/) inspired the API. Oath uses its own [session format](contracts/v1/README.md) and clients. The [roadmap](ROADMAP.md) covers distribution and production readiness.
+
+[Documentation](https://fr0nk3nst33n.github.io/blood-oath/) · [MIT license](LICENSE) · [Report a vulnerability privately](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
+## Install the Blood library
+
+Use [Blood 0.0.20](https://github.com/anomalyco/blood/releases/tag/v0.0.20) to add Oath directly to your own application. First [declare the database dependencies and permissions](docs/embedded.md#declare-dependencies-and-permissions) in your project. Then run this command from your app directory.
+
+```sh
+blood pkg add github:FR0NK3NST33N/blood-oath@c0ba49630df481d065dd04ecfe743e43d4894e3f \
+  --path packages/oath \
+  --caps Clock,Fs,Net,Process,Random,Scheduler
+```
+
+This pins a tested Git revision. Commit `package.blood` and `package.lock`. The [library quick start](docs/embedded.md) walks through a fresh project, registration and session revocation using in-memory SQLite. You can skip cloning this repository and running a separate server.
 
 ## Run locally
 
-From this checkout, with mise and the [Blood platform prerequisites](https://github.com/anomalyco/blood#get-started) installed, run
+To run the examples or work on Oath itself, choose **Docker Compose** for a persistent API without installing Blood, or **native Blood** for the browser playground and development tools. Both start from source. For prebuilt versions, check the [server release guide](docs/releases.md). Use a POSIX shell for the examples and run commands from the repository root unless indicated.
 
 ```sh
-mise trust
-mise install
-mise exec -- blood pkg fetch
-mise run verify
+git clone https://github.com/FR0NK3NST33N/blood-oath.git
+cd blood-oath
 ```
 
-The project pins Blood 0.0.20 through mise's GitHub backend. On this Mac, mise 2026.5.15 failed GitHub attestation verification with a TSA timestamp error. Mise 2026.12.16 verified the release successfully. Upgrade mise if you see that error.
+### Start the API with Docker
 
-The initial fetch records package provenance on a new machine. `mise run verify` verifies locked dependencies, checks the package, lints project files and runs optimized native tests. Use `mise run test` during development. SQLite runs in process, including a test that closes and reopens a temporary database. No database service or Docker container is required.
+Use Docker with Compose v2 and Linux containers on x86-64 or arm64. On a fresh clone, copy the example settings to use a Docker-managed SQLite volume. If you already store data in `./data`, keep your existing settings and skip the copy.
+
+```sh
+cp -n .env.example .env
+docker compose up --build -d --wait
+curl -i http://localhost:8787/readyz
+```
+
+Expect HTTP 204 with an empty body. [Create a test account](apps/server/README.md#test-a-session) or [connect your backend](#use-oath-from-another-backend). The API has no home page. Stop it with `docker compose down`. Your database survives. See [Compose settings](apps/server/README.md#docker-compose) for ports and storage.
+
+### Install Blood for native development
+
+Install Git and [Blood 0.0.20](https://github.com/anomalyco/blood/releases/tag/v0.0.20). Extract the archive for your platform, keep its files together and add the directory containing `blood` to your `PATH`. Check the [compiler prerequisites](https://github.com/anomalyco/blood/blob/v0.0.20/README.md#get-started), including CPU requirements. On Linux x86-64 or arm64 you need glibc 2.27+ and Clang 16+. On Apple Silicon you need macOS 15+ and Xcode Command Line Tools.
+
+```sh
+blood --version
+blood pkg fetch
+blood check
+```
+
+The [workspace](workspace.blood) pins the compiler. The first fetch needs network access and records dependency provenance. SQLite runs in process. Choose one command to start a service.
+
+| Goal | Command | Where to connect |
+| --- | --- | --- |
+| Try sign-in in a browser with simulated providers | `OATH_DEMO=1 blood run demo.main` | [localhost:14317](http://localhost:14317) |
+| Run the persistent API with SQLite | `blood run oathserver.main -- serve` | [localhost:8787/readyz](http://localhost:8787/readyz) |
+| Try a protected Blood route | `blood run projects.main` | [Projects walkthrough](examples/blood-api/README.md) |
+
+Stop a native process with Ctrl-C. The playground and projects examples discard data on restart. The standalone API writes `oath.db` in the working directory. Only one listener can use port 8787 at a time.
 
 ## Storage
 
@@ -29,28 +69,26 @@ SQLite is the default. The [storage guide](docs/storage.md) covers PostgreSQL, e
 
 ## Standalone authentication server
 
-Run `mise run serve` to start the persistent JSON API at `http://localhost:8787`. Use `mise run build-server` to create `bin/oath`. See the [server guide](apps/server/README.md) for the CLI, configuration, Docker Compose, reverse proxy setup and a session walkthrough. Bring your own UI and optionally [configure an HTTP mail relay](apps/server/README.md#email-delivery).
+Follow the [server guide](apps/server/README.md) to build a native executable, run a private test server, configure a reverse proxy and test a session. The server exposes JSON under `/api/auth`. Enable an [HTTP mail relay](apps/server/README.md#email-delivery) to send verification and password reset links.
 
 ## Use Oath from another backend
 
-All four server-side clients validate sessions through the [v1 session contract](contracts/v1/README.md). The SDKs are available from this checkout. Run `mise run verify-clients` to test them together or choose an individual suite.
+Start the [standalone API](apps/server/README.md#run-locally) with Docker or Blood. Choose the client for your backend. These SDKs ship as source in this repository. Each guide shows how to run an example and integrate the client into your project.
 
-| Backend | Integration | Test command |
+| Backend | Integration | Example |
 | --- | --- | --- |
-| [Node.js](clients/typescript/README.md) | TypeScript client and private notes API | `mise run verify-typescript` |
-| [Go](clients/go/README.md) | `net/http` middleware and request context | `mise run verify-go` |
-| [ASP.NET Core](clients/dotnet/README.md) | Authentication scheme and `[Authorize]` | `mise run verify-dotnet` |
-| [Rust](clients/rust/README.md) | Axum middleware and `Extension<Session>` | `mise run verify-rust` |
+| [Node.js](clients/typescript/README.md) | TypeScript client | Private notes on port 8788 |
+| [Go](clients/go/README.md) | `net/http` middleware and request context | `GET /me` on port 8080 |
+| [ASP.NET Core](clients/dotnet/README.md) | Authentication scheme and `[Authorize]` | `GET /me` on port 8080 |
+| [Rust](clients/rust/README.md) | Axum middleware and `Extension<Session>` | `GET /me` on port 8080 |
 
-Follow the [protected endpoint walkthrough](contracts/v1/README.md#try-a-protected-endpoint) to test a session before and after sign-out.
-
-### Node.js
-
-Run `mise run serve` and `mise run notes` in separate terminals. Follow the [TypeScript walkthrough](clients/typescript/README.md) to sign in through Oath and access private notes in the Node service. The [v1 session contract](contracts/v1/README.md) and [JSON Schema](contracts/v1/session.schema.json) also apply to other backend languages. Run `mise run verify-typescript` for client and cross-language tests.
+Follow the [protected endpoint walkthrough](contracts/v1/README.md#try-a-protected-endpoint) to check access before and after sign-out. For another language, implement the [v1 session contract](contracts/v1/README.md) using its [JSON Schema](contracts/v1/session.schema.json).
 
 ## Embed Oath in a Blood service
 
-Run `mise run projects` for a [protected projects API and curl walkthrough](examples/blood-api/README.md). The [application](examples/blood-api/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](apps/playground/main.blood) adds OAuth and optional mail delivery.
+For your own app, [install Oath with `blood pkg add`](docs/embedded.md) and declare `http` as a direct dependency.
+
+To try the included example instead, follow [native setup](#install-blood-for-native-development) and run `blood run projects.main` for a [protected projects API and curl walkthrough](examples/blood-api/README.md). The [application](examples/blood-api/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](apps/playground/main.blood) adds OAuth and optional mail delivery.
 
 In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1030 for Oath.
 
@@ -67,14 +105,14 @@ Use `oath.session(req)` for optional login. For protected requests, `oath.authen
 
 ## Try the example app
 
-Run `mise run demo` and open [http://localhost:14317](http://localhost:14317). Use the hostname `localhost` exactly. The server listens on IPv4 loopback and checks the Host header. Use a browser that supports Secure cookies on localhost, such as Chrome.
+After [native setup](#install-blood-for-native-development), run `OATH_DEMO=1 blood run demo.main` from the repository root and open [http://localhost:14317](http://localhost:14317). Use the hostname `localhost` exactly. The server listens on IPv4 loopback and checks the Host header. Use a browser that supports Secure cookies on localhost, such as Chrome.
 
 - **Simulation** uses temporary SQLite and fixed test identities. Select Google, GitHub or Discord to exercise the callback, provider adapter and session cookie without leaving localhost. The page skips the provider consent screen and the HTTP client returns fixture data. Anyone using this mode can sign in as the fixtures. Restarting clears all accounts.
 - **Simulated inbox** works only in simulation. Create an account, select **Send verification email**, then **Verify email** in the inbox. Sign out, choose **Forgot password?**, and use the same address to try recovery. The inbox shows the latest active message for this tab. Anyone who can reach the demo can request a reset for any demo password account. Use disposable data only and never expose the demo to a network.
 - **Linked accounts** appear under **Sign-in methods**. Verify a password account in the simulated inbox, then select **Link** beside a provider. Microsoft requires this step before the first sign-in. Sign out and sign in through that provider to check the user ID. Use **Unlink** to disconnect it. Start with a fresh simulation if another account already owns the fixture.
 - **Two-step sign-in** is available in simulation. Within five minutes of signing in, open **Two-step sign-in**, select **Set up authenticator** and add the key to a test authenticator app. Confirm with its six-digit code, save all ten recovery codes, then sign out. Wait for a new code before signing in again. Restarting the demo discards both the database and the encryption key.
 - **Active sessions** lists each sign-in separately. Sign in to the same account in a second browser or private window. Open **Active sessions** in the first browser and choose **Sign out** beside the other session. Refresh the second window to confirm it has been signed out.
-- **Live OAuth** uses a separate persistent database at `apps/playground/oath.db`. Stop the demo first with Ctrl-C. Export the desired credential pairs in the server shell, then run `mise run example`. Only configured providers are enabled. Email registration, sign-in, session details and sign-out work in both modes.
+- **Live OAuth** uses a separate persistent database at `apps/playground/oath.db`. Stop the demo first with Ctrl-C. Export the desired credential pairs in the server shell, then run `OATH_DEMO=0 blood run demo.main`. Only configured providers are enabled. Email registration, sign-in, session details and sign-out work in both modes.
 
 | Provider | Environment variables | Exact authorized callback |
 | --- | --- | --- |
@@ -129,7 +167,7 @@ Rate-limit requests and submissions. Build links from a trusted HTTPS origin, ke
 
 ## HTTP
 
-Pass the incoming `http.Request` to `oath.handle(req, "https://app.example.org")` with the same services in scope. Configure a canonical HTTPS origin without a trailing slash. HTTP is allowed only for localhost development. Never derive it from request headers. Every POST requires an exact matching Origin. Send JSON with `Content-Type: application/json` for requests with credentials. The handler accepts up to 8 KiB of JSON. Limit request sizes before buffering in the server too.
+Pass the incoming `http.Request` to `oath.handle(req, config.origin, config.rate_limits, config.policy)` with the same services in scope. Configure a canonical HTTPS origin without a trailing slash. HTTP is allowed only for localhost development. Never derive it from request headers. Every POST requires an exact matching Origin. Send JSON with `Content-Type: application/json` for requests with credentials. The handler accepts up to 8 KiB of JSON. Limit request sizes before buffering in the server too.
 
 | Method and path under `/api/auth` | JSON fields | Success |
 | --- | --- | --- |
@@ -286,7 +324,7 @@ For a custom transport, call `oath.begin_social(origin)`, keep the verifier boun
 
 ## Verification
 
-The mise tasks wrap these Blood commands. Run them inside a mise-enabled shell or prefix each with `mise exec --`.
+After [native setup](#install-blood-for-native-development), run these checks from the repository root. The native suite uses temporary SQLite databases and simulated providers. See [contributor checks](CONTRIBUTING.md) for the server and SDK suites.
 
 ```sh
 blood pkg fetch --frozen
@@ -297,13 +335,11 @@ blood test --engine native --release
 blood test --engine native packages/oath/replay_tests.blood
 ```
 
-The workspace contains the library, standalone server, projects API and OAuth demo. The underlying example command is `blood run demo.main` from the root. Set `OATH_DEMO=1` for simulation.
-
-Run `mise run concurrency` for [native SQLite races](packages/oath/concurrency_tests.blood) and [synchronized HTTP requests](apps/server/smoke.py). Blood pool tasks compete for the same SQLite writer. A file-backed MFA test reopens the database to check the committed sessions, proof usage and audit events. Other tests use isolated in-memory databases. A forced password change between credential lookup and issuance checks the stale-snapshot path deterministically.
+Run `blood test --engine native --release packages/oath/concurrency_tests.blood` for [native SQLite races](packages/oath/concurrency_tests.blood). The [server smoke suite](CONTRIBUTING.md#standalone-server) adds synchronized HTTP requests. Blood pool tasks compete for the same SQLite writer. A file-backed MFA test reopens the database to check the committed sessions, proof usage and audit events. Other tests use isolated in-memory databases. A forced password change between credential lookup and issuance checks the stale-snapshot path deterministically.
 
 The HTTP checks release multiple clients together against one server with a temporary database. They cover duplicate registration, rate limits, verification, password reset, two challenges sharing one recovery proof and two proofs sharing one challenge. They check the winning password and that losing MFA requests preserve unused credentials. Concurrent clients can still be serialized by the server. These tests do not cover multiple server processes sharing a database.
 
-Run `mise run model` to exhaust the finite [authentication models](packages/oath/replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). Each case checks its invariants and reachable state count.
+The replay test explores all states in the finite [authentication models](packages/oath/replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). Each case checks its invariants and reachable state count.
 
 | Case | States | Property |
 | --- | ---: | --- |

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 260">
+<filter id="ink" x="-20%" y="-20%" width="140%" height="140%">
+  <feTurbulence type="fractalNoise" baseFrequency=".012" numOctaves="3" seed="4" result="warp"/>
+  <feDisplacementMap in="SourceGraphic" in2="warp" scale="19" xChannelSelector="R" yChannelSelector="G" result="print"/>
+  <feTurbulence type="fractalNoise" baseFrequency=".46" numOctaves="3" result="grain"/>
+  <feColorMatrix in="grain" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 9 -3.5"/>
+  <feComposite in="print" operator="in"/>
+</filter>
+<g transform="rotate(24 120 130)" filter="url(#ink)" fill="none" stroke="#fa2945" stroke-width="3.4" stroke-linecap="round">
+<path stroke-dasharray="85 2 27 1" d="M88 214 C125 170 113 132 113 104 a7 7 0 0 1 14 0 Q139 165 100 224"/>
+<path stroke-dasharray="92 2 28 1" d="M83 214 C120 170 108 132 108 104 a12 12 0 0 1 24 0 Q144 165 106 224"/>
+<path stroke-dasharray="99 2 29 1" d="M78 213 C115 169 103 132 103 104 a17 17 0 0 1 34 0 Q149 165 113 223"/>
+<path stroke-dasharray="106 2 30 1" d="M73 212 C110 168 98 132 98 104 a22 22 0 0 1 44 0 Q154 165 119 222"/>
+<path stroke-dasharray="113 2 31 1" d="M68 210 C105 166 93 132 93 104 a27 27 0 0 1 54 0 Q159 165 126 220"/>
+<path stroke-dasharray="120 2 32 1" d="M63 207 C100 163 88 132 88 104 a32 32 0 0 1 64 0 Q164 165 132 217"/>
+<path stroke-dasharray="127 2 33 1" d="M58 204 C95 160 83 132 83 104 a37 37 0 0 1 74 0 Q169 165 138 214"/>
+<path stroke-dasharray="134 2 34 1" d="M53 201 C90 157 78 132 78 104 a42 42 0 0 1 84 0 Q174 165 145 211"/>
+<path stroke-dasharray="141 2 35 1" d="M48 197 C85 153 73 132 73 104 a47 47 0 0 1 94 0 Q179 165 151 207"/>
+<path stroke-dasharray="148 2 36 1" d="M43 192 C80 148 68 132 68 104 a52 52 0 0 1 104 0 Q184 165 158 202"/>
+<path stroke-dasharray="155 2 37 1" d="M38 187 C75 143 63 132 63 104 a57 57 0 0 1 114 0 Q189 165 164 197"/>
+<path stroke-dasharray="162 2 38 1" d="M33 181 C70 137 58 132 58 104 a62 62 0 0 1 124 0 Q194 165 170 191"/>
+<path stroke-dasharray="169 2 39 1" d="M28 175 C65 131 53 132 53 104 a67 67 0 0 1 134 0 Q199 165 177 185"/>
+<path stroke-dasharray="176 2 40 1" d="M23 168 C60 124 48 132 48 104 a72 72 0 0 1 144 0 Q204 165 183 178"/>
+<path stroke-dasharray="183 2 41 1" d="M18 161 C55 117 43 132 43 104 a77 77 0 0 1 154 0 Q209 165 190 171"/>
+<path stroke-dasharray="190 2 42 1" d="M13 153 C50 109 38 132 38 104 a82 82 0 0 1 164 0 Q214 165 196 163"/>
+<path stroke-dasharray="197 2 43 1" d="M8 145 C45 101 33 132 33 104 a87 87 0 0 1 174 0 Q219 165 202 155"/>
+<path stroke-dasharray="204 2 44 1" d="M3 136 C40 92 28 132 28 104 a92 92 0 0 1 184 0 Q224 165 209 146"/>
+<path d="M120 104 Q133 170 96 221 M106 224 Q127 192 128 172 M114 227 Q131 201 132 190 M122 229 l10 -17"/>
+</g></svg>
