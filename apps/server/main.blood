@@ -43,14 +43,14 @@ priv fn cleanup(days: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let _ = oath.purge_events_before(cutoff)?
 }
 
-priv fn manage(args: Vec<str>, status_only: bool)
+priv fn manage(args: Vec<str>, status_only: bool, plugins: oath.Plugins)
     needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { oath.Error, sql.Error, std.sys.IoError } {
     if args[0] == "migrate" {
-        migrate(status_only)?
+        migrate(status_only, plugins)?
         return
     }
-    oath.install()?
+    oath.install(plugins)?
     let action = args[1]
     let value = args[2]
     if args[0] == "key" {
@@ -84,9 +84,9 @@ priv fn manage(args: Vec<str>, status_only: bool)
     }
 }
 
-priv fn migrate(status_only: bool) needs { sql.Db, std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
-    if !status_only { oath.install()? }
-    let status = oath.migration_status()?
+priv fn migrate(status_only: bool, plugins: oath.Plugins) needs { sql.Db, std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
+    if !status_only { oath.install(plugins)? }
+    let status = oath.migration_status(plugins)?
     std.sys.Stdio.write_out(std.json.encode(status))?
     std.sys.Stdio.write_out("\n")?
     if status.state == "newer" || status.state == "mismatch" {
@@ -128,12 +128,12 @@ pub fn main() fails { oath.Error, ConfigError, sql.Error, std.sys.IoError, std.M
             }
             if settings.database_driver == "postgres" {
                 let pool = postgres_settings()?
-                provide { sql.pg.Open(pool) } { manage(args, status_only)? }
+                provide { sql.pg.Open(pool) } { manage(args, status_only, plugins)? }
             } else if status_only && !std.sys.Fs.exists(settings.database)? {
                 // Opening a missing SQLite path would create the file.
-                provide { sql.sqlite.Memory } { migrate(true)? }
+                provide { sql.sqlite.Memory } { migrate(true, plugins)? }
             } else {
-                provide { sql.sqlite.Open(settings.database, .{}) } { manage(args, status_only)? }
+                provide { sql.sqlite.Open(settings.database, .{}) } { manage(args, status_only, plugins)? }
             }
             return
         }
@@ -169,7 +169,7 @@ priv fn serve(settings: Settings, host: str, config: oath.Config, mailer: Option
     fails { ConfigError, sql.Error, std.sys.IoError, http.RouteConflict } {
     let addr = if settings.bind == "127.0.0.1" { http.LOOPBACK } else { http.ANY_ADDR }
     provide { http.DnsLookup, http.ClientFetch(.{}) } {
-        oath.install()?
+        oath.install(config.plugins)?
         oath.check_mfa_key(config.mfa) catch {
             _ => { fail .InvalidMfaKey }
         }

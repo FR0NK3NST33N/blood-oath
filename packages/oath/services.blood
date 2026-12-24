@@ -49,7 +49,9 @@ pub layer ManageServices: ServiceAdmin needs { sql.Db, std.sys.Random, std.sys.C
                 let n = sql"UPDATE oath_services SET disabled=1 WHERE id=$id AND disabled=0".exec()?
                 if n != 1 { fail .InvalidCredentials }
                 let _ = sql"DELETE FROM oath_service_sessions WHERE service_id=$id".exec()?
-                let _ = sql"UPDATE oath_api_keys SET revoked=1 WHERE service_id=$id AND revoked=0".exec()?
+                if table_exists("oath_api_keys")? {
+                    let _ = sql"UPDATE oath_api_keys SET revoked=1 WHERE service_id=$id AND revoked=0".exec()?
+                }
                 record_event("service.disabled", id)?
             }
         }) catch {

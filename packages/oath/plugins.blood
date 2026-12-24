@@ -19,3 +19,52 @@ priv fn mount_plugins(mut b: http.RouterBuilder, selection: Plugins) fails { htt
     if enabled.api_keys { b.add(.Get, "/api/auth/get-api-key", 1031)? }
     if enabled.services { b.add(.Get, "/api/auth/get-subject", 1030)? }
 }
+
+priv struct PluginSchema {
+    pub id: str,
+    pub enabled: bool,
+    pub steps: Vec<SchemaStep>,
+}
+
+priv fn service_step() -> SchemaStep {
+    SchemaStep { version: 1, name: "service_accounts", statements: [
+        """
+        CREATE TABLE IF NOT EXISTS oath_services (
+            id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, disabled BIGINT NOT NULL DEFAULT 0
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS oath_service_sessions (
+            digest TEXT PRIMARY KEY NOT NULL,
+            service_id TEXT NOT NULL REFERENCES oath_services(id) ON DELETE CASCADE,
+            expires_at BIGINT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_service_expiry ON oath_service_sessions(expires_at)",
+        "CREATE INDEX IF NOT EXISTS oath_service_owner ON oath_service_sessions(service_id)",
+    ] }
+}
+
+priv fn key_step() -> SchemaStep {
+    SchemaStep { version: 1, name: "scoped_api_keys", statements: [
+        """
+        CREATE TABLE IF NOT EXISTS oath_api_keys (
+            id TEXT PRIMARY KEY NOT NULL, digest TEXT NOT NULL UNIQUE,
+            service_id TEXT NOT NULL REFERENCES oath_services(id) ON DELETE CASCADE,
+            scopes TEXT NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+            revoked BIGINT NOT NULL DEFAULT 0, last_used_at BIGINT NOT NULL DEFAULT 0,
+            uses BIGINT NOT NULL DEFAULT 0
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS oath_key_owner ON oath_api_keys(service_id)",
+    ] }
+}
+
+// Dependency order is fixed at compile time. Validate installed histories even when disabled.
+priv fn plugin_schemas(selection: Plugins) -> Vec<PluginSchema> {
+    let enabled = selection.resolved()
+    [
+        PluginSchema { id: "services", enabled: enabled.services, steps: [service_step()] },
+        PluginSchema { id: "apiKeys", enabled: enabled.api_keys, steps: [key_step()] },
+    ]
+}

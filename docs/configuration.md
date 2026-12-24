@@ -32,7 +32,9 @@ The standalone server and embedded router share a typed selection of built-in fe
 
 Restart after changing the file. Use the same configuration for administrative commands. Disabling a plugin retains records. Re-enabling it can make unexpired credentials usable again. Revoke unwanted keys or disable their service first. A selection controls mounted routes and the configured CLI. It cannot restrict trusted code or another process with direct database access.
 
-Embedded apps set `plugins: oath.Plugins {}` or `plugins: oath.Plugins { api_keys: true }` on `oath.Config` and dispatch only matched routes. Provide administrative capabilities only in trusted code. Existing mail, MFA, passkey, hosted page and issuer settings still control their own features. Plugins are compiled into the application.
+On a fresh database, machine tables are installed only when needed. See [plugin migrations](storage.md#plugin-migrations).
+
+Embedded apps set `plugins: oath.Plugins {}` or `plugins: oath.Plugins { api_keys: true }` on `oath.Config`. Call `oath.install(config.plugins)?` and dispatch only matched routes. Provide administrative capabilities only in trusted code. Existing mail, MFA, passkey, hosted page and issuer settings still control their own features. Plugins are compiled into the application.
 
 Run `mise run verify-plugins` to check the lifecycle with disposable data.
 

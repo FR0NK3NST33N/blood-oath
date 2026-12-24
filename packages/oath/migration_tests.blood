@@ -10,7 +10,7 @@ test "embedded migration status is non-installing and the installed history is s
         let ready = migration_status()?
         assert ready.current == ready.latest && ready.state == "current"
         // Pin the released SQLite steps so edits require an explicit new version.
-        let first = sql.scalar<str>("SELECT checksum FROM oath_schema_migrations WHERE version=1", [])?
+        let first = step_checksum(schema_steps(false, true)[0])
         let second = sql.scalar<str>("SELECT checksum FROM oath_schema_migrations WHERE version=2", [])?
         assert first == "4d57852655ef41f7da3077bb35091126e7a9053cd1cdc2644615a6e8b7f2cd22"
         assert second == "98a4804f920b05fa56a6eae6b38cda7c71fdabe6320f18e8e7e6769ead25636d"
@@ -39,5 +39,29 @@ test "a failed upgrade preserves the previous version and all earlier records" {
         install()?
         assert migration_status()?.state == "current"
         assert get_session(login.token)? is .Some(_)
+    }
+}
+
+test "plugin dependencies share a transaction and disabled histories are still checked" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let minimal = Plugins {}
+        let keys = Plugins { api_keys: true }
+        install(minimal)?
+        assert !table_exists("oath_services")? && !table_exists("oath_api_keys")?
+        assert migration_status(keys)?.state == "pending"
+        sql.exec_script("""
+            CREATE TRIGGER block_keys BEFORE INSERT ON oath_plugin_migrations
+            WHEN NEW.plugin='apiKeys' BEGIN SELECT RAISE(ABORT,'fail'); END;
+            """)?
+        assert (try install(keys)) is .Err(_)
+        assert !table_exists("oath_services")? && !table_exists("oath_api_keys")?
+        sql.exec_script("DROP TRIGGER block_keys")?
+        install(keys)?
+        install(minimal)?
+        assert table_exists("oath_services")? && table_exists("oath_api_keys")?
+        assert migration_status(minimal)?.state == "current"
+        sql.exec_script("UPDATE oath_plugin_migrations SET checksum='changed' WHERE plugin='apiKeys'")?
+        assert migration_status(minimal)?.state == "mismatch"
+        assert (try install(minimal)) is .Err(_)
     }
 }

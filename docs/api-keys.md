@@ -2,6 +2,8 @@
 
 Give each machine a [service account](subjects.md) and issue a separate key for each workload. Only routes that explicitly accept API keys can use them. User sessions, general service sessions and API keys have separate authentication paths.
 
+If using an [explicit plugin selection](configuration.md#select-plugins), enable `apiKeys` on the server and CLI. This includes service accounts.
+
 ## Provision a key
 
 Use Bash and the [compiled CLI](../apps/server/README.md#run-locally) in the server’s working directory. The CLI writes directly to the database. For custom deployments, append `--config FILE.json` to each CLI command.

@@ -10,7 +10,7 @@ Choose the credentials each endpoint accepts. In the [projects example](../examp
 
 ## Embedded Blood
 
-Run `oath.install()` to add the service tables. The application chooses which identity providers to trust. Bind the Oath layer at the request boundary and pass the capability to business logic.
+Run `oath.install()` for the compatibility defaults, or enable `services` and pass `config.plugins` to `oath.install` for an [explicit selection](configuration.md#select-plugins). The application chooses which identity providers to trust. Bind the Oath layer at the request boundary and pass the capability to business logic.
 
 ```blood
 priv fn whoami() -> http.Response needs { oath.CurrentSubject } {

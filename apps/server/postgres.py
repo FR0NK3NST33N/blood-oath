@@ -13,6 +13,7 @@ from pathlib import Path
 from threading import Barrier
 
 from migrations import check_migrations
+from plugin_smoke import check_plugins
 from smoke import ROOT, request, running, smoke, totp
 
 
@@ -176,6 +177,10 @@ def check_writers(container, url):
 
 if __name__ == "__main__":
     with postgres() as (container, url):
+        docker("exec", container, "createdb", "-U", "oath", "oath_plugins")
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ, OATH_DATABASE_URL=url.replace("/oath?", "/oath_plugins?"))
+            check_plugins(directory, env, postgres=True)
         postgres_migrations(container, url)
         check_writers(container, url)
         smoke(postgres_url=url)

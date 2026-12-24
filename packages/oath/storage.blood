@@ -31,7 +31,7 @@ pub struct MigrationStatus {
 }
 
 // Keep applied steps immutable. Each entry is one static statement, never user input.
-priv fn schema_steps(postgres: bool) -> Vec<SchemaStep> {
+priv fn schema_steps(postgres: bool, legacy: bool) -> Vec<SchemaStep> {
     let event_id = if postgres {
         "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY"
     } else {
@@ -45,30 +45,17 @@ priv fn schema_steps(postgres: bool) -> Vec<SchemaStep> {
         )
         """,
         "CREATE INDEX IF NOT EXISTS oath_event_time ON oath_events(occurred_at)",
-        """
-        CREATE TABLE IF NOT EXISTS oath_services (
-            id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, disabled BIGINT NOT NULL DEFAULT 0
-        )
-        """,
-        """
-        CREATE TABLE IF NOT EXISTS oath_api_keys (
-            id TEXT PRIMARY KEY NOT NULL, digest TEXT NOT NULL UNIQUE,
-            service_id TEXT NOT NULL REFERENCES oath_services(id) ON DELETE CASCADE,
-            scopes TEXT NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
-            revoked BIGINT NOT NULL DEFAULT 0, last_used_at BIGINT NOT NULL DEFAULT 0,
-            uses BIGINT NOT NULL DEFAULT 0
-        )
-        """,
-        "CREATE INDEX IF NOT EXISTS oath_key_owner ON oath_api_keys(service_id)",
-        """
-        CREATE TABLE IF NOT EXISTS oath_service_sessions (
-            digest TEXT PRIMARY KEY NOT NULL,
-            service_id TEXT NOT NULL REFERENCES oath_services(id) ON DELETE CASCADE,
-            expires_at BIGINT NOT NULL
-        )
-        """,
-        "CREATE INDEX IF NOT EXISTS oath_service_expiry ON oath_service_sessions(expires_at)",
-        "CREATE INDEX IF NOT EXISTS oath_service_owner ON oath_service_sessions(service_id)",
+    ] }
+    if legacy {
+        // Reconstruct the original version 1 byte-for-byte for existing databases.
+        let services = service_step()
+        core.statements.push(services.statements[0].clone())
+        for statement in key_step().statements { core.statements.push(statement.clone()) }
+        for i in 1u64..services.statements.len() { core.statements.push(services.statements[i].clone()) }
+    } else {
+        core.name = "user_accounts_and_sessions"
+    }
+    let remainder: Vec<str> = [
         """
         CREATE TABLE IF NOT EXISTS oath_users (
             id TEXT PRIMARY KEY NOT NULL,
@@ -199,7 +186,8 @@ priv fn schema_steps(postgres: bool) -> Vec<SchemaStep> {
         )
         """,
         "CREATE INDEX IF NOT EXISTS oath_reset_time ON oath_reset_queue(queued_at)",
-    ] }
+    ]
+    for statement in remainder { core.statements.push(statement.clone()) }
     let grants = SchemaStep { version: 2, name: "oauth_and_openid", statements: [
         """
         CREATE TABLE IF NOT EXISTS oath_grants (
@@ -257,44 +245,100 @@ priv fn history(mut tx: sql.Tx) -> Vec<AppliedStep> needs { sql.Db } fails { sql
     tx.query_as<AppliedStep>(sql"SELECT version,name,checksum FROM oath_schema_migrations ORDER BY version")?
 }
 
-/// Inspect recorded versions without creating the ledger or running migrations.
-pub fn migration_status() -> MigrationStatus needs { sql.Db } fails { sql.Error } {
-    let pg = sql.Db.dialect() is .Postgres
-    let steps = schema_steps(pg)
-    sql.tx(|mut tx: sql.Tx| -> MigrationStatus {
-        let found = if pg {
-            tx.scalar<i64>(sql"SELECT CASE WHEN to_regclass('oath_schema_migrations') IS NULL THEN 0 ELSE 1 END")?
-        } else {
-            tx.scalar<i64>(sql"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='oath_schema_migrations'")?
+priv fn legacy_history(rows: Vec<AppliedStep>) -> bool {
+    !rows.is_empty() && rows[0].name == "accounts_and_sessions"
+}
+
+priv fn table_exists(name: str) -> bool needs { sql.Db } fails { sql.Error } {
+    if sql.Db.dialect() is .Postgres {
+        return sql"SELECT CASE WHEN to_regclass($name) IS NULL THEN 0 ELSE 1 END".scalar<i64>()? == 1
+    }
+    sql"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=$name".scalar<i64>()? == 1
+}
+
+priv fn apply_step(mut tx: sql.Tx, step: SchemaStep, plugin: str) needs { sql.Db } fails { sql.Error } {
+    for statement in step.statements {
+        let _ = tx.exec(sql.unsafe_raw(statement))?
+    }
+    let checksum = step_checksum(step)
+    let version = step.version
+    let name = step.name
+    if plugin.is_empty() {
+        let _ = tx.exec(sql"INSERT INTO oath_schema_migrations(version,name,checksum) VALUES ($version,$name,$checksum)")?
+    } else {
+        let _ = tx.exec(sql"INSERT INTO oath_plugin_migrations(plugin,version,name,checksum) VALUES ($plugin,$version,$name,$checksum)")?
+    }
+}
+
+priv fn plugins_state(mut tx: sql.Tx, selection: Plugins, apply: bool) -> str needs { sql.Db } fails { sql.Error } {
+    let installed = tx.query_as<PluginId>(sql"SELECT DISTINCT plugin FROM oath_plugin_migrations")?
+    let schemas = plugin_schemas(selection)
+    for row in installed {
+        let known = false
+        for schema in schemas { if schema.id == row.plugin { known = true } }
+        if !known { return "newer" }
+    }
+    let state = "current"
+    for schema in schemas {
+        let id = schema.id
+        let rows = tx.query_as<AppliedStep>(sql"SELECT version,name,checksum FROM oath_plugin_migrations WHERE plugin=$id ORDER BY version")?
+        let status = inspect_history(schema.steps, rows)
+        if status.state == "newer" || status.state == "mismatch" { return status.state.clone() }
+        if schema.enabled && status.state == "pending" {
+            state = "pending"
+            if apply {
+                for step in schema.steps {
+                    if step.version > status.current { apply_step(mut tx, step, id)? }
+                }
+            }
         }
-        if found == 0 { return inspect_history(steps, []) }
-        inspect_history(steps, history(mut tx)?)
+    }
+    state
+}
+
+@derive(sql.Row)
+priv struct PluginId { pub plugin: str }
+
+/// Inspect core and plugin versions without creating either ledger.
+pub fn migration_status(plugins: Plugins = Plugins { services: true, api_keys: true }) -> MigrationStatus needs { sql.Db } fails { sql.Error } {
+    let pg = sql.Db.dialect() is .Postgres
+    sql.tx(|mut tx: sql.Tx| -> MigrationStatus {
+        let core = false
+        let tracked = false
+        provide { sql.InTx(tx.id()) } {
+            core = table_exists("oath_schema_migrations")?
+            tracked = table_exists("oath_plugin_migrations")?
+        }
+        let rows: Vec<AppliedStep> = if core { history(mut tx)? } else { [] }
+        let result = inspect_history(schema_steps(pg, legacy_history(rows)), rows)
+        if result.state == "newer" || result.state == "mismatch" { return result }
+        let state = if tracked { plugins_state(mut tx, plugins, false)? } else { "pending" }
+        if state != "current" { result.state = state.clone() }
+        result
     })?
 }
 
 /// Serialize bootstrap, history validation, DDL and all version records as one commit.
-pub fn install() needs { sql.Db } fails { sql.Error } {
+pub fn install(plugins: Plugins = Plugins { services: true, api_keys: true }) needs { sql.Db } fails { sql.Error } {
     let pg = sql.Db.dialect() is .Postgres
-    let steps = schema_steps(pg)
     sql.tx_write(|mut tx: sql.Tx| {
         if pg {
             let _ = tx.scalar<i64>(sql"SELECT 1 FROM pg_advisory_xact_lock(1868657768)")?
         }
         let _ = tx.exec(sql"CREATE TABLE IF NOT EXISTS oath_schema_migrations (version BIGINT PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL)")?
         let rows = history(mut tx)?
+        let steps = schema_steps(pg, legacy_history(rows))
         let status = inspect_history(steps, rows)
         if status.state == "newer" || status.state == "mismatch" {
             fail sql.Error.MigrationMismatch { version: status.current }
         }
         for step in steps {
-            if step.version <= status.current { continue }
-            for statement in step.statements {
-                let _ = tx.exec(sql.unsafe_raw(statement))?
-            }
-            let checksum = step_checksum(step)
-            let version = step.version
-            let name = step.name
-            let _ = tx.exec(sql"INSERT INTO oath_schema_migrations(version,name,checksum) VALUES ($version,$name,$checksum)")?
+            if step.version > status.current { apply_step(mut tx, step, "")? }
+        }
+        let _ = tx.exec(sql"CREATE TABLE IF NOT EXISTS oath_plugin_migrations (plugin TEXT NOT NULL, version BIGINT NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, PRIMARY KEY(plugin,version))")?
+        let state = plugins_state(mut tx, plugins, true)?
+        if state == "newer" || state == "mismatch" {
+            fail sql.Error.MigrationMismatch { version: status.current }
         }
     })?
 }

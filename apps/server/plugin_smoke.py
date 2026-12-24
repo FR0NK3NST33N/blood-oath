@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 
-from migrations import command
+from migrations import command, status
 from resilience import configure
 from smoke import request, running
 
@@ -35,7 +35,11 @@ def check_plugins(directory, env, postgres=False):
         request(port, "/api/auth/get-subject", 404)
         request(port, "/api/auth/get-session", 200)
 
+    status(folder, env, 2, "current")
     select(services=True)
+    status(folder, env, 2, "pending")
+    disposable = admin("service", "create", "Disposable")
+    admin("service", "disable", disposable)
     owner = admin("service", "create", "Indexer")
     disabled("key", "create", owner, "reports:read")
     with running(folder, port, env):
@@ -43,7 +47,9 @@ def check_plugins(directory, env, postgres=False):
         request(port, "/api/auth/get-api-key", 404)
 
     select(apiKeys=True)
-    key, token = admin("key", "create", owner, "reports:read").split()
+    status(folder, env, 2, "pending")
+    _, token = admin("key", "create", owner, "reports:read").split()
+    status(folder, env, 2, "current")
     with running(folder, port, env):
         assert json.loads(request(port, "/api/auth/get-api-key", 200, bearer=token)[1])
     select()

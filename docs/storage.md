@@ -50,7 +50,7 @@ provide { std.sys.Host } {
 
 ## Schema migrations
 
-The server, service and API key commands call `oath.install()` before using the database. Embedded applications call it at startup with their own `sql.Db`. To check the history from Blood without installing, call `oath.migration_status()?`.
+The server, service and API key commands call `oath.install()` before using the database. Embedded applications call it at startup with their own `sql.Db`. To check the history from Blood without installing, call `oath.migration_status()?`. For an explicit plugin selection, pass the same `config.plugins` to both calls and mount that configuration.
 
 Use the same working directory, configuration and database environment as the server. Omit `--config` for the default `./oath.db`. For PostgreSQL, set `OATH_DATABASE_URL` and pass the PostgreSQL configuration. Neither command starts an HTTP listener.
 
@@ -76,7 +76,13 @@ After rehearsing the upgrade on a restored copy, apply it explicitly or let the 
 ./bin/oath migrate --status --config oath.json
 ```
 
-The first migration adopts the existing account, session and reset queue tables. The second adds issuer grants, refresh tokens and OpenID data. Both use conditional creation to preserve legacy records. The `oath_schema_migrations` table belongs to Oath, separate from the application's history. SQLite takes an immediate write transaction. PostgreSQL takes a transaction-scoped advisory lock before reading history. All pending steps and their records commit together. A failed step rolls back that attempt. Correct the cause and retry.
+### Plugin migrations
+
+On a new database, [selecting no machine plugins](configuration.md#select-plugins) skips service accounts, service sessions and API key tables. The `services` plugin owns the first two tables and `apiKeys` owns the third. They share a separate `oath_plugin_migrations` ledger keyed by plugin ID and version. The installer resolves dependencies and commits plugin migrations inside the core transaction. A failed key migration also rolls back any service tables created in that attempt.
+
+The `current` and `latest` numbers describe core versions. Even when those match, `state` can be `pending` for an enabled plugin. Existing installations keep their original version 1 checksum. Their next install adopts the machine tables with conditional creation and records the selected plugin versions. Disabling a plugin preserves its data and history. Unknown plugins, a newer recorded version or a mismatched checksum block startup even when that plugin is disabled.
+
+The first core migration adopts the existing account, session and reset queue tables. The second adds issuer grants, refresh tokens and OpenID data. Both use conditional creation to preserve legacy records. The `oath_schema_migrations` table belongs to Oath, separate from the application's history. SQLite takes an immediate write transaction. PostgreSQL takes a transaction-scoped advisory lock before reading history. All pending steps and their records commit together. A failed step rolls back that attempt. Correct the cause and retry.
 
 Status checks recorded history. It does not detect manual changes to every table, index or constraint. For development, append new numbered steps in [storage.blood](../packages/oath/storage.blood). Keep earlier statements unchanged, including whitespace, because the checksums cover their text.
 
