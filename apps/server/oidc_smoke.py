@@ -12,7 +12,7 @@ from issuer_smoke import CLIENTS, issuer_requests
 HERE = Path(__file__).resolve().parent
 
 
-def verify_token(pair, keys, origin, user, nonce):
+def verify_signature(token, keys):
     # Verify with an independent runtime using only the advertised public keys.
     subprocess.run(["node", "-e", """
         const {createPublicKey, verify} = require('node:crypto')
@@ -21,8 +21,13 @@ def verify_token(pair, keys, origin, user, nonce):
         const {alg, kid} = JSON.parse(Buffer.from(head,'base64url'))
         const key = createPublicKey({key:keys.find(k=>k.kid===kid),format:'jwk'})
         if(alg!=='RS256'||!verify('sha256',Buffer.from(head+'.'+payload),key,Buffer.from(signature,'base64url'))) process.exit(1)
-    """], input=json.dumps({"token": pair["id_token"], "keys": keys}), text=True, check=True)
-    claims = json.loads(base64.urlsafe_b64decode(pair["id_token"].split(".")[1] + "=="))
+    """], input=json.dumps({"token": token, "keys": keys}), text=True, check=True)
+    return tuple(json.loads(base64.urlsafe_b64decode(part + "==")) for part in token.split(".")[:2])
+
+
+def verify_token(pair, keys, origin, user, nonce):
+    header, claims = verify_signature(pair["id_token"], keys)
+    assert header["typ"] == "JWT"
     assert "oath_attributes" not in claims
     assert claims["iss"] == origin and claims["sub"] == user["id"] and claims["aud"] == "notes"
     assert claims.get("nonce") == nonce and 0 < claims["exp"] - claims["iat"] <= 300
@@ -33,7 +38,6 @@ def verify_token(pair, keys, origin, user, nonce):
 def check_openid(directory, port, config, env, running, cookie, user):
     call = issuer_requests(port, cookie)
     origin = config["origin"]
-    redirect = CLIENTS[0]["redirectUri"]
     settings = Path(directory, "test.json")
     first = Path(directory, "first.pem")
     second = Path(directory, "second.pem")
@@ -41,10 +45,11 @@ def check_openid(directory, port, config, env, running, cookie, user):
         subprocess.run(["node", HERE / "oidc-keygen.mjs", key, *previous], check=True, capture_output=True)
     settings.write_text(json.dumps(dict(config, openidProvider=True)))
 
-    def grant(scope, nonce=None, fields=None):
+    def grant(scope, nonce=None, fields=None, client=CLIENTS[0]):
+        redirect = client["redirectUri"]
         verifier = secrets.token_urlsafe(48)
         digest = hashlib.sha256(verifier.encode()).digest()
-        params = dict(response_type="code", client_id="notes", redirect_uri=redirect, scope=scope,
+        params = dict(response_type="code", client_id=client["id"], redirect_uri=redirect, scope=scope,
                       state="state", code_challenge=base64.urlsafe_b64encode(digest).decode().rstrip("="),
                       code_challenge_method="S256")
         if nonce is not None:
@@ -52,8 +57,13 @@ def check_openid(directory, port, config, env, running, cookie, user):
         silent = call("authorize?" + urlencode(dict(params, prompt="none")), [303])
         assert silent.startswith(redirect + "?") and parse_qs(urlsplit(silent).query)["error"] == ["interaction_required"]
         approval = dict(query=urlencode(params), user=user["id"], decision="approve")
+        preview = call("consent", [200], data=dict(approval, decision="preview"))
+        if preview.get("audience"):
+            assert preview["audience"] == policy["audience"]
+            call("consent", [400], data=approval)
+            call("consent", [400], data=dict(approval, audience="https://wrong.example.org"))
+            approval["audience"] = preview["audience"]
         if fields:
-            preview = call("consent", [200], data=dict(approval, decision="preview"))
             assert preview["fields"] == fields
             call("consent", [400], data=approval)
             call("consent", [400], data=dict(approval, fields=["employee.secret"]))
@@ -63,7 +73,7 @@ def check_openid(directory, port, config, env, running, cookie, user):
             approval["fields"] = fields
         target = call("consent", [200], data=approval)["url"]
         code, = parse_qs(urlsplit(target).query)["code"]
-        return dict(grant_type="authorization_code", client_id="notes", code=code,
+        return dict(grant_type="authorization_code", client_id=client["id"], code=code,
                     code_verifier=verifier, redirect_uri=redirect)
 
     nonce = secrets.token_urlsafe(32)
@@ -133,6 +143,65 @@ def check_openid(directory, port, config, env, running, cookie, user):
         call("token", [400], form=dict(grant_type="refresh_token", client_id="notes", refresh_token=oauth["refresh_token"]))
     print("OAuth and OpenID attribute consent, live filtering and policy changes passed")
     settings.write_text(json.dumps(dict(config, openidProvider=True)))
+    policy = dict(strategy="jwt", audience="https://api.example.org", lifetime="2m")
+    clients = [dict(CLIENTS[0], accessTokens=policy),
+               dict(CLIENTS[1], accessTokens=dict(strategy="opaque", lifetime="90s"))]
+    jwt_config = dict(config, openidProvider=True, oauthClients=clients)
+    settings.write_text(json.dumps(dict(jwt_config, openidProvider=False)))
+    command(directory, env, "migrate", success=False)
+    settings.write_text(json.dumps(jwt_config))
+
+    def check_access(pair, public):
+        header, claims = verify_signature(pair["access_token"], public)
+        assert header["typ"] == "at+jwt"
+        assert claims["iss"] == origin and claims["aud"] == policy["audience"]
+        assert claims["sub"] == user["id"] and claims["client_id"] == "notes"
+        assert claims["scope"] == pair["scope"] and claims["exp"] - claims["iat"] == pair["expires_in"] == 120
+        assert set(claims) == {"iss", "aud", "sub", "client_id", "scope", "iat", "exp", "jti"}
+        assert pair["refresh_token"].startswith("oath_rt_")
+        return claims["jti"]
+
+    with running(directory, port, dict(env, OATH_OIDC_KEY_FILE=str(first))):
+        opaque = call("token", [200], form=grant("profile", client=CLIENTS[1]))
+        assert opaque["access_token"].startswith("oath_at_") and opaque["expires_in"] == 90
+        assert call("profile", [200], bearer=opaque["access_token"])["client_id"] == "calendar"
+        call("token", [400], form=dict(grant_type="refresh_token", client_id="notes", refresh_token=opaque["refresh_token"]))
+        jwt = call("token", [200], form=grant("openid profile", nonce))
+        verify_token(jwt, keys, origin, user, nonce)
+        before = check_access(jwt, keys)
+        call("userinfo", [401], bearer=jwt["id_token"])
+        call("userinfo", [401], bearer=jwt["access_token"] + "x")
+        assert call("userinfo", [200], bearer=jwt["access_token"])["sub"] == user["id"]
+        pending = grant("profile")
+    with running(directory, port, dict(env, OATH_OIDC_KEY_FILE=str(second))):
+        check_access(jwt, rotated)
+        request = dict(grant_type="refresh_token", client_id="notes", refresh_token=jwt["refresh_token"])
+        second.rename(hidden)
+        try:
+            call("token", [503], form=request)
+        finally:
+            hidden.rename(second)
+        call("userinfo", [200], bearer=jwt["access_token"])
+        fresh = call("token", [200], form=request)
+        assert "id_token" not in fresh and fresh["refresh_token"] != jwt["refresh_token"]
+        assert check_access(fresh, rotated[:1]) != before
+        call("userinfo", [401], bearer=jwt["access_token"])
+        call("userinfo", [200], bearer=fresh["access_token"])
+        call("token", [400], form=request)
+        call("userinfo", [401], bearer=fresh["access_token"])
+        # Offline verification still succeeds after online replay revocation.
+        check_access(fresh, rotated)
+        plain = call("token", [200], form=pending)
+        check_access(plain, rotated[:1])
+        assert "id_token" not in plain
+        call("profile", [200], bearer=plain["access_token"])
+        call("revoke", [200], form=dict(client_id="notes", token=plain["access_token"]))
+        call("profile", [401], bearer=plain["access_token"])
+        stale = grant("profile")
+    settings.write_text(json.dumps(dict(config, openidProvider=True)))
+    with running(directory, port, dict(env, OATH_OIDC_KEY_FILE=str(second))):
+        call("token", [400], form=stale)
+    print("JWT access, independent signatures, key rollover, rollback, revocation and replay passed")
     Path(str(first)+".jwks.json").write_bytes(Path(str(second)+".jwks.json").read_bytes())
     rejected = subprocess.run([HERE.parents[1] / "bin/oath", "serve", "--config", "test.json"],
                               cwd=directory, env=dict(env, OATH_OIDC_KEY_FILE=str(first)), timeout=5, capture_output=True)

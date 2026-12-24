@@ -1,0 +1,53 @@
+namespace oath
+
+// Node RS256 fixtures for Clock.Test. Only the public key is retained.
+priv const ACCESS_KEYS: str = r#"{"keys":[{"kty":"RSA","n":"mhiExfi-n0dVJOg9jh6QwGQk-64PH_4viQy7I2ZShjuP8nW4RHoDlVDXTRubscr4wUkgDg945n_MOWF66Fq7U494VNNBm3OsOt2IPXj1rFsPYvIeyeEk5blD4Av-D2Ofm9er6pnXbOuNlg8H1Cz6Jnjt70dV0GK8FKzI2UVr_vpQXs_I_TBaxN42Em-5fGSmebGhNzst1d7nr_tgOUsI9yafSnCLNdWcQ7DUIpQc-gkNOQ_c4ldooQaeoyUOJ44oAuf6CL-e3iGtpbo6zc9CRnelIhwTLUCXJCCrzZ0KbvbgEuX40oVLIx-DvV98C4omPCtt2o01aVImBx35rmvThw","e":"AQAB","alg":"RS256","kid":"fixture","use":"sig"}]}"#
+priv const ACCESS_SAMPLE: str = "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJSUzI1NiIsImtpZCI6ImZpeHR1cmUifQ.eyJpc3MiOiJodHRwczovL2xvZ2luLmV4YW1wbGUub3JnIiwiYXVkIjoiaHR0cHM6Ly9hcGkuZXhhbXBsZS5vcmciLCJjbGllbnRfaWQiOiJub3RlcyIsInNjb3BlIjoicHJvZmlsZSIsInN1YiI6ImFkYSIsImlhdCI6MiwiZXhwIjozMDIsImp0aSI6ImZpeHR1cmUifQ.R9xK6baRanLIq7kDixKAjbDi44crSP0bzxkbsP3KcH11y_GP5UKbsdENZ6xyxBIRfmazTy11rPwWuOnMwFjHTUX72eJJBL48OMRvlCyDMp1JzgA9x_qm0_fwX3fV8RvHiSeGGKg2fwQFKKCy1HwlFzCkQB5jQFc8VLQ9-7tB-hhvGh2tjg-arkWv6zvZSC9d6oGtpACklsxQr_OH_ms12Z06YqExVjongfL30V9_McleFkYyFo5aZlvh45EjdI-PkYp1FdN66I8-9PsVHDjx1lvauAht7uZujh83_PxdK8kkzvksPvyNiUQ4IxgVpN8boUILozlaAaarca3DD1acbA"
+priv const WRONG_TYPE: str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImtpZCI6ImZpeHR1cmUifQ.eyJpc3MiOiJodHRwczovL2xvZ2luLmV4YW1wbGUub3JnIiwiYXVkIjoiaHR0cHM6Ly9hcGkuZXhhbXBsZS5vcmciLCJjbGllbnRfaWQiOiJub3RlcyIsInNjb3BlIjoicHJvZmlsZSIsInN1YiI6ImFkYSIsImlhdCI6MiwiZXhwIjozMDIsImp0aSI6ImZpeHR1cmUifQ.dZKnsBqrvA8d2peMPWoDlefBpZdr_CdG7zxUjZ9rn-aD_NXo94hvfnDqv73EzeCL03A9HsN1QRMlxbgr7r4l3IOlr5JyIbp_FsqpnrxKi1al9vjN2GFlzDzlIND3IAeAgqE87DZZ-Jz6NUxhr4UY5hpiym7vLJU01dG920eeEU27Z-cM0LFHGwAn2Yjzk3sTz2Dk5SGwGue9vCkG6w-x-lgdaQn-m_pL9N1JyfLRLiM2-oAQ0asLYydaP0Mi3CCf3bbbHWy2mJUqz7thbmUMY2-RE_IItV1TXXEu1fK_mVysExKX1XNCj3ZbG8ZSWGo-5nnE4qkIqICREqVuITPTdA"
+priv const TOO_LONG: str = "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJSUzI1NiIsImtpZCI6ImZpeHR1cmUifQ.eyJpc3MiOiJodHRwczovL2xvZ2luLmV4YW1wbGUub3JnIiwiYXVkIjoiaHR0cHM6Ly9hcGkuZXhhbXBsZS5vcmciLCJjbGllbnRfaWQiOiJub3RlcyIsInNjb3BlIjoicHJvZmlsZSIsInN1YiI6ImFkYSIsImlhdCI6MiwiZXhwIjozMDMsImp0aSI6ImZpeHR1cmUifQ.MoHFIstkkeSAb8ypjD2XR1-WrrX3tCEO79t7xplZI0q7JuVQRyRd_jOU0gZIvq_WVp4Q1ybpd9RMEgDdjQHKCOM9olouAgkC3GWopDMykpRMZPYGg1g2wT_GwC0gogyutnF1JMbCkjZrMo3no_MC8aDJPmxCPO3fY_kGSbSyGJq840_c1lp3kymcYp-hmEPlP8lefhaNUKffHVQsnjUBCKuTdlSo4R4SguTVvgsfk711bux4yqQtgekyBz6Z4cVVksr5pGoSN-vNt9Ue6tzfCcbtleJVOJQr56yd81nd_xuBT5kC-uao0w7b-8gVWNoXSe48wacowrAzs-Zv4Jhqyg"
+
+test "access verifier binds token type issuer audience client and time" {
+    provide { std.sys.Clock.Test } {
+        let issuer = "https://login.example.org"
+        let api = "https://api.example.org"
+        let verifier = access_verifier(ACCESS_KEYS, AccessRequirements { issuer: issuer.clone(), audience: api.clone(), client_id: "notes" })?
+        assert (try verifier.verify(ACCESS_SAMPLE)) is .Err(_)
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        assert verifier.verify(ACCESS_SAMPLE)?.sub == "ada"
+        assert (try verifier.verify(WRONG_TYPE)) is .Err(_)
+        assert (try verifier.verify(TOO_LONG)) is .Err(_)
+        assert (try verifier.verify("${ACCESS_SAMPLE}x")) is .Err(_)
+        assert (try verifier.verify("oath_at_opaque")) is .Err(_)
+        let other = "https://other.example.org"
+        for wrong in [access_verifier(ACCESS_KEYS, AccessRequirements { issuer: other.clone(), audience: api.clone(), client_id: "notes" })?,
+            access_verifier(ACCESS_KEYS, AccessRequirements { issuer: issuer.clone(), audience: other.clone(), client_id: "notes" })?, access_verifier(ACCESS_KEYS, AccessRequirements { issuer: issuer.clone(), audience: api.clone(), client_id: "calendar" })?] {
+            assert (try wrong.verify(ACCESS_SAMPLE)) is .Err(_)
+        }
+        std.sys.Clock.Test.advance(std.time.seconds(300))
+        assert (try verifier.verify(ACCESS_SAMPLE)) is .Err(_)
+    }
+}
+
+test "token policy requires a signer and resource and caps both strategies at five minutes" {
+    let client = OAuthClient { id: "notes", name: "Notes", redirect_uri: "https://notes.example.org/cb" }
+    let legacy = client_binding(ORIGIN, client)
+    assert legacy == digest("$ORIGIN|notes|https://notes.example.org/cb")
+    client.access_tokens.strategy = "jwt"
+    assert !valid_clients([client.clone()], true)
+    client.access_tokens.audience = "https://api.example.org"
+    assert !valid_clients([client.clone()])
+    assert valid_clients([client.clone()], true)
+    assert client_binding(ORIGIN, client) != legacy
+    for duration in ["0s", "6m", "301s", "1h", " 3s", "1.5m", "1", "-1s", "1ms", ""] {
+        client.access_tokens.lifetime = duration.clone()
+        assert !valid_clients([client.clone()], true)
+    }
+    client.access_tokens.lifetime = "90s"
+    assert access_seconds(client.access_tokens) == 90
+    client.access_tokens.strategy = "opaque"
+    assert !valid_clients([client.clone()], true)
+    client.access_tokens.audience = ""
+    assert valid_clients([client.clone()])
+    client.access_tokens.strategy = "unknown"
+    assert !valid_clients([client.clone()], true)
+}

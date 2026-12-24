@@ -2,7 +2,7 @@
 
 Both projects can host sign-in and issue OAuth tokens. Choose based on how your application validates access.
 
-- **Blood Oath** checks opaque credentials against the database on each lookup. Use it for [live session checks](../contracts/v1/README.md) or an embedded Blood service.
+- **Blood Oath** defaults to online validation and supports [per-client JWT access tokens](issuer.md#choose-an-access-token-strategy). Use it for [live session checks](../contracts/v1/README.md) or an embedded Blood service.
 - **[OpenAuth](https://openauth.js.org/docs/)** encodes [application-defined subjects](https://openauth.js.org/docs/subject/) in signed JWTs that clients can verify locally.
 
 ## Integration options
@@ -14,19 +14,19 @@ Both projects can host sign-in and issue OAuth tokens. Choose based on how your 
 | Providers | Google, GitHub, Microsoft, Discord, Apple, generic OIDC and custom providers | [Broader built-in catalog](https://openauth.js.org/docs/issuer/), including Slack, Twitch and Spotify |
 | Identity | [Custom subject fields](subjects.md#custom-subject-schemas), typed user and service capabilities | [Application-defined subject schemas](https://openauth.js.org/docs/subject/) |
 | OAuth issuer | [Public clients](issuer.md), authorization code with required S256 PKCE and optional [OpenID Connect issuance](openid-provider.md) | [OAuth client and issuer](https://openauth.js.org/docs/client/) with code exchange and optional PKCE |
-| Token validation | Opaque access tokens with online profile checks | [JWT access tokens](https://openauth.js.org/docs/subject/) verified by client code |
-| Refresh replay | Immediate grant revocation on reuse, tied to browser session lifetime | [Configurable reuse and retention windows](https://openauth.js.org/docs/issuer/) |
+| Token validation | Opaque by default, optional RS256 JWTs with local Blood verification | [JWT access tokens](https://openauth.js.org/docs/subject/) verified by client code |
+| Refresh replay | Replay revokes the grant online. Offline JWTs remain valid until expiry | [Configurable reuse and retention windows](https://openauth.js.org/docs/issuer/) |
 | Storage | [SQLite and PostgreSQL](storage.md), optional [Redis rate counters](storage.md#optional-redis-rate-limits) | [Key-value adapters](https://openauth.js.org/docs/), including memory, DynamoDB and Cloudflare KV |
 | Consumers | TypeScript, Go, .NET and Rust session clients. Independent OAuth client tested | [JavaScript client](https://openauth.js.org/docs/client/) and OAuth-compatible clients |
 
 ## Moving from OpenAuth
 
-Blood Oath is not a drop-in replacement for the OpenAuth SDK. Register the application as a public client, use authorization code with S256 PKCE and update its issuer and callback settings. Replace local JWT access-token verification with an online [profile request](issuer.md) or [UserInfo](openid-provider.md) as appropriate. Signed OIDC ID tokens identify a login and cannot be used as API access tokens. Plan for fresh sign-ins and map subject properties explicitly. The two projects do not share database records, token formats or plugin APIs.
+Blood Oath is not a drop-in replacement for the OpenAuth SDK. Register the application as a public client, use authorization code with S256 PKCE and update its issuer and callback settings. Choose online [profile](issuer.md) or [UserInfo](openid-provider.md) checks, or update local verification for Oath’s audience, client ID, token type and claims. Signed OIDC ID tokens identify a login and cannot be used as API access tokens. Plan for fresh sign-ins and map subject properties explicitly. The two projects do not share database records, token formats or plugin APIs.
 
 Applications that previously consumed custom JWT properties can [request selected fields](issuer.md#share-selected-subject-fields) and validate the nested `oath_attributes` object on a live lookup. Keep `iss` and `sub` as the stable identity.
 
 ## Blood Oath limits
 
-Blood Oath is experimental. Its [OIDC adapter](oidc.md) signs users in through an external issuer. The [OpenID provider](openid-provider.md) issues signed ID tokens for sign-in while access tokens still require online checks. See the [roadmap](../ROADMAP.md) for ongoing work.
+Blood Oath is experimental. Its [OIDC adapter](oidc.md) signs users in through an external issuer. The [OpenID provider](openid-provider.md) issues signed ID tokens for sign-in and can sign short-lived API access tokens. See the [roadmap](../ROADMAP.md) for ongoing work.
 
 For machine access and auditing, see [scoped API keys](api-keys.md) and [authentication events](events.md).

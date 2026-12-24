@@ -69,10 +69,10 @@ priv fn authorization(config: Config, query: str) -> Option<GrantRequest> {
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields: true)
-priv struct Decision { pub query: str, pub decision: str, pub user: str, pub fields: Vec<str> = [] }
+priv struct Decision { pub query: str, pub decision: str, pub user: str, pub fields: Vec<str> = [], pub audience: str = "" }
 
 @derive(std.Json)
-priv struct FieldConsent { pub name: str, pub redirect: str, pub scope: str, pub fields: Vec<str> }
+priv struct FieldConsent { pub name: str, pub redirect: str, pub scope: str, pub fields: Vec<str>, pub audience: str }
 
 @derive(std.Json)
 priv struct ConsentInfo { pub name: str, pub redirect: str, pub scope: str }
@@ -90,13 +90,16 @@ priv fn consent(req: http.Request, config: Config) -> http.Response
     let token = session_cookie(req)
     let .Some(session) = get_session(token)? else { return http.Response.status_json(401) }
     if session.user.id != input.user { return http.Response.status_json(403) }
+    let audience = auth.client.access_tokens.audience
     if input.decision == "preview" {
-        if auth.scope.ends_with(" oath:attributes") {
-            return http.Response.json(200, FieldConsent { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone(), scope: auth.scope.clone(), fields: auth.client.subject_fields.clone() })
+        if !audience.is_empty() || auth.scope.ends_with(" oath:attributes") {
+            let fields: Vec<str> = if auth.scope.ends_with(" oath:attributes") { auth.client.subject_fields.clone() } else { [] }
+            return http.Response.json(200, FieldConsent { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone(), scope: auth.scope.clone(), fields, audience: audience.clone() })
         }
         return http.Response.json(200, ConsentInfo { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone(), scope: auth.scope.clone() })
     }
     let result = if input.decision == "approve" {
+        if input.audience != audience { return oauth_error("invalid_request") }
         if auth.scope.ends_with(" oath:attributes") && std.json.encode(input.fields) != std.json.encode(auth.client.subject_fields) {
             return oauth_error("invalid_request")
         }
@@ -133,7 +136,8 @@ priv fn profile_response(req: http.Request, config: Config) -> http.Response
     let denied = http.Response.json(401, ProtocolError { error: "invalid_token" }).with_header("WWW-Authenticate", "Bearer")
     if !has_bearer_header(req)? { return denied }
     let .Some(token) = req.bearer() else { return denied }
-    if !token.starts_with("oath_at_") || token.len() != 72 { return denied }
+    // Both formats must match the exact current token digest and live grant online.
+    if token.is_empty() || token.len() > 3500 { return denied }
     let hash = digest(token)
     let time = now()
     let .Some(row) = sql"SELECT u.id,u.name,g.binding,COALESCE(o.scope,'profile') AS scope FROM oath_grants g LEFT JOIN oath_openid o ON o.grant_id=g.code_digest JOIN oath_sessions s ON s.digest=g.session_digest JOIN oath_users u ON u.id=s.user_id WHERE g.access_digest=$hash AND g.access_until>$time AND s.expires_at>$time".query_opt<GrantProfile>()? else { return denied }
@@ -226,7 +230,7 @@ priv fn issuer_dispatch(req: http.Request, config: Config) -> http.Response
     } else { return oauth_error("unsupported_grant_type") }
     if proof.is_empty() { return oauth_error("invalid_request") }
     let requested_scope = if grant == "refresh_token" { field_value(fields, "scope") } else { "" }
-    let context = ExchangeContext { keys: config.openid.clone(), origin: config.origin.clone(), client_id: client.id.clone(), requested_scope }
+    let context = ExchangeContext { keys: config.openid.clone(), origin: config.origin.clone(), client_id: client.id.clone(), access_tokens: client.access_tokens.clone(), requested_scope }
     let .Some(tokens) = redeem(binding, proof, verifier, grant == "refresh_token", context)? else { return oauth_error("invalid_grant") }
     redemption_response(tokens)
 }

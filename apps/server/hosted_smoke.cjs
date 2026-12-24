@@ -45,12 +45,14 @@ async function checkIssuer(page, origin, login, heading, click) {
   await login('sample password')
   await heading('Allow access?')
   await page.getByText('Notes wants to read', {exact:false}).waitFor()
+  if(openid) await page.getByText('https://api.example.org',{exact:true}).waitFor()
   await click('Allow access')
   await page.waitForURL(redirectUri+'**')
   const callback = oauth.validateAuthResponse(as,client,new URL(page.url()),state)
   const exchange = await oauth.authorizationCodeGrantRequest(as,client,oauth.None(),callback,redirectUri,verifier,options)
   const pair = await oauth.processAuthorizationCodeResponse(as,client,exchange,openid?{expectedNonce:nonce,requireIdToken:true}:{})
   if(openid) {
+    assert.equal(JSON.parse(Buffer.from(pair.access_token.split('.')[0],'base64url')).typ,'at+jwt')
     await oauth.validateApplicationLevelSignature(as,exchange,options)
     const claims=oauth.getValidatedIdTokenClaims(pair)
     assert.equal(claims.nonce,nonce)
@@ -141,6 +143,7 @@ async function test() {
   const keyPath=path.join(directory,'signer.pem')
   if(openid) {
     config.openidProvider=true
+    config.oauthClients[0].accessTokens={strategy:'jwt',audience:'https://api.example.org'}
     execFileSync(process.execPath,[path.join(__dirname,'oidc-keygen.mjs'),keyPath])
   }
   fs.writeFileSync(path.join(directory,'test.json'),JSON.stringify(config))

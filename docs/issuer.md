@@ -1,6 +1,6 @@
 # OAuth authorization server
 
-Let registered public clients request a user’s ID and display name through [hosted sign-in](hosted-ui.md) and explicit consent. This experimental flow uses the `profile` scope and opaque tokens.
+Let registered public clients request a user’s ID and display name through [hosted sign-in](hosted-ui.md) and explicit consent. This experimental flow uses the `profile` scope and opaque tokens by default.
 
 Enable the [OpenID Connect provider](openid-provider.md) for discovery and signed ID tokens. To sign users in through an external issuer, see [OpenID Connect](oidc.md).
 
@@ -30,6 +30,58 @@ Route `/oauth/*`, `/auth`, `/auth/*` and `/api/auth/*` to Oath on a single publi
 ### Embed the issuer
 
 For embedded use, set `oath.Config.hosted_ui` and `oauth_clients` with `oath.OAuthClient { id, name, redirect_uri }`. Call `oath.install()` and `oath.mount`, reserve route IDs 1000–1045 and dispatch `oath.is_issuer_route(req.route_id)` to `oath.handle_issuer(req, config)` after checking the Host. Follow the [hosted UI integration](hosted-ui.md#embed-in-blood) for sign-in and provider callbacks.
+
+## Choose an access token strategy
+
+Each client defaults to an opaque access token with a five-minute lifetime. Pick this for immediate revocation on the next online check. For a resource server that must validate requests without contacting Oath, enable the [OpenID provider and signing keys](openid-provider.md#start-a-local-provider) and register a JWT client alongside your existing clients.
+
+```json
+{
+  "hostedUi": true,
+  "openidProvider": true,
+  "oauthClients": [
+    {
+      "id": "admin",
+      "name": "Administration",
+      "redirectUri": "https://admin.example.org/callback"
+    },
+    {
+      "id": "notes",
+      "name": "Notes",
+      "redirectUri": "https://notes.example.org/callback",
+      "accessTokens": {
+        "strategy": "jwt",
+        "audience": "https://api.example.org",
+        "lifetime": "2m"
+      }
+    }
+  ]
+}
+```
+
+- Use `opaque` or `jwt`. Both accept a whole number of seconds (`1s` through `300s`) or minutes (`1m` through `5m`). Expiry is capped by the parent session. A shorter lifetime also shortens any ID token issued in the same exchange.
+- JWT clients require a trusted API origin as `audience`. Use HTTPS, or HTTP on localhost for development. Omit the path and trailing slash. The audience is fixed at registration. The consent screen shows it. A custom consent UI must echo the preview's `audience` on approval. Opaque clients omit it.
+- In Blood, set `OAuthClient.access_tokens` to `oath.AccessTokens { strategy: "jwt", audience: "https://api.example.org", lifetime: "2m" }` and use the [signing handler](openid-provider.md#embed-and-verify). A plain OAuth request can get a JWT without requesting an ID token.
+- Changing the policy blocks existing codes, refreshes and online lookups under the new configuration. Reauthorize the client. Restoring the previous settings can reactivate otherwise valid grants.
+
+**Offline revocation window.** A locally verified JWT can remain valid until expiry after sign-out, refresh, replay detection or revocation. The current access token works at the usual profile or UserInfo endpoint, where the server checks its digest and live session. Refresh tokens always stay opaque and rotate. Restrict bearer tokens to the trusted API and issuer. An API holding one can also read the consented profile.
+
+### Verify locally in Blood
+
+Load public keys from the configured issuer's `/oauth/jwks` over a trusted connection. Cache the verifier and replace it as [keys rotate](openid-provider.md#rotate-keys). Never choose the issuer, key URL or expected audience from an incoming token.
+
+```blood
+let verifier = oath.access_verifier(jwks_json, oath.AccessRequirements {
+    issuer: "https://auth.example.org",
+    audience: "https://api.example.org",
+    client_id: "notes",
+})?
+let claims = verifier.verify(bearer_token)?
+```
+
+Verification needs `std.sys.Clock` and synchronized clocks. Reject failures, including unknown keys. If refreshing keys, bound and rate-limit retries. Check the required scope as a complete space-delimited word and enforce application permissions for the issuer and subject. The `profile` scope alone grants no business permissions.
+
+For other languages, configure a JWT library for [JWT access tokens](https://www.rfc-editor.org/rfc/rfc9068.html#section-4). Require the exact `at+jwt` type, RS256 signature from a trusted `kid`, matching `iss`, `aud` and `client_id`, nonempty `sub`, `jti` and `scope`, and `iat <= now < exp` with at most 300 seconds between issuance and expiry. Reject ID tokens. The payload is readable. It omits names, email and custom fields. Fetch [consented attributes](#share-selected-subject-fields) online when needed.
 
 ## Client flow
 
@@ -65,7 +117,7 @@ A token response contains `access_token`, `token_type` (`Bearer`), `expires_in` 
 
 Store the new pair atomically and serialize refresh operations. Each rotation replaces both tokens. A spent refresh token or a repeat exchange with a valid code and verifier inside the code lifetime revokes the whole grant. Concurrent refreshes can therefore leave both callers without access. Restart authorization after an ambiguous exchange.
 
-Only digests are stored. Spent refresh digests remain for replay detection until the grant is deleted. Revoking a grant leaves the user's browser session intact. Signing out or revoking the session removes its grants. Profile lookups check the database every time, so there is no local token-verification window after commit. In-flight requests can still complete.
+Only digests are stored. Spent refresh digests remain for replay detection until the grant is deleted. Revoking a grant leaves the user's browser session intact. Signing out or revoking the session removes its grants. Profile lookups check the database every time, so revocation applies to the next online lookup after commit. In-flight requests can still complete.
 
 Client removal blocks lookups while the registration is absent. Restoring the same registration can restore access to unexpired grants. Revoke outstanding grants before reusing a registration.
 

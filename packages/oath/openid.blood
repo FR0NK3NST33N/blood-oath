@@ -37,6 +37,12 @@ priv fn checked_signature(keys: OpenIdKeys, input: str) -> str needs { IdTokenSi
 
 /// The first JWK is active. Other keys are public verification keys for rollover.
 pub fn openid_keys(json: str) -> OpenIdKeys needs { IdTokenSigner } fails { Error } {
+    let keys = parse_public_keys(json)?
+    let _ = checked_signature(keys, "Blood Oath signing key check")?
+    keys
+}
+
+priv fn parse_public_keys(json: str) -> OpenIdKeys fails { Error } {
     let .Ok(set) = try std.json.decode<PublishedSet>(json) else { fail .Unavailable }
     if set.keys.is_empty() || set.keys.len() > 8 { fail .Unavailable }
     for key in set.keys {
@@ -53,9 +59,7 @@ pub fn openid_keys(json: str) -> OpenIdKeys needs { IdTokenSigner } fails { Erro
         }
     }
     let .Ok(verification) = try std.json.decode<OidcKeys>(json) else { fail .Unavailable }
-    let keys = OpenIdKeys { public_set: set, verification }
-    let _ = checked_signature(keys, "Blood Oath signing key check")?
-    keys
+    OpenIdKeys { public_set: set, verification }
 }
 
 @derive(std.Json)
@@ -97,6 +101,7 @@ priv struct ExchangeContext {
     pub keys: Option<OpenIdKeys> = .None,
     pub origin: str = "",
     pub client_id: str = "",
+    pub access_tokens: AccessTokens = AccessTokens {},
     pub requested_scope: str = "",
 }
 

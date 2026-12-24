@@ -1,0 +1,91 @@
+namespace oath
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct AccessTokens {
+    pub strategy: str = "opaque",
+    pub lifetime: str = "5m",
+    pub audience: str = "",
+}
+
+priv fn access_seconds(policy: AccessTokens) -> i64 {
+    if policy.lifetime.len() > 4 { return 0 }
+    let minutes = policy.lifetime.ends_with("m")
+    let parts = policy.lifetime.split(if minutes { "m" } else { "s" })
+    if parts.len() != 2 || !parts[1].is_empty() { return 0 }
+    let .Ok(n) = try std.json.decode<i64>(parts[0]) else { return 0 }
+    if n < 1 || n > 300 || "$n" != parts[0] { return 0 }
+    if minutes { return if n <= 5 { n * 60 } else { 0 } }
+    n
+}
+
+priv fn valid_access(policy: AccessTokens) -> bool {
+    if access_seconds(policy) == 0 { return false }
+    if policy.strategy == "opaque" { return policy.audience.is_empty() }
+    policy.strategy == "jwt" && policy.audience.len() <= 512 && valid_origin(policy.audience)
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct AccessHeader { pub alg: str, pub typ: str, pub kid: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct AccessClaims {
+    pub iss: str,
+    pub aud: str,
+    pub sub: str,
+    pub client_id: str,
+    pub scope: str,
+    pub iat: i64,
+    pub exp: i64,
+    pub jti: str,
+}
+
+priv fn signed_access(context: ExchangeContext, user: str, scope: str, time: i64, expires: i64, id: str) -> str
+    needs { IdTokenSigner } fails { Error } {
+    let .Some(keys) = context.keys else { fail .Unavailable }
+    let header = AccessHeader { alg: "RS256", typ: "at+jwt", kid: keys.public_set.keys[0].kid.clone() }
+    let claims = AccessClaims { iss: context.origin.clone(), aud: context.access_tokens.audience.clone(),
+        sub: user.clone(), client_id: context.client_id.clone(), scope: scope.clone(), iat: time, exp: expires, jti: id.clone() }
+    let input = "${jwt_part(std.json.encode(header))}.${jwt_part(std.json.encode(claims))}"
+    let signature = checked_signature(keys, input)?
+    let token = "$input.$signature"
+    if token.len() > 3500 { fail .Unavailable }
+    token
+}
+
+pub struct AccessRequirements {
+    pub issuer: str,
+    pub audience: str,
+    pub client_id: str,
+}
+
+pub struct AccessVerifier {
+    priv keys: OidcKeys,
+    priv expected: AccessRequirements,
+}
+
+/// Use only a trusted issuer's public key set. Offline checks cannot detect revocation.
+pub fn access_verifier(jwks: str, expected: AccessRequirements) -> AccessVerifier fails { Error } {
+    if !valid_origin(expected.issuer) || !valid_origin(expected.audience) || !unreserved(expected.client_id, 128) {
+        fail .ProviderRejected
+    }
+    let keys = parse_public_keys(jwks)?
+    AccessVerifier { keys: keys.verification, expected: expected.clone() }
+}
+
+pub fn AccessVerifier.verify(v: AccessVerifier, token: str) -> AccessClaims needs { std.sys.Clock } fails { Error } {
+    if token.len() > 3500 { fail .ProviderRejected }
+    let parts = token.split(".")
+    if parts.len() != 3 { fail .ProviderRejected }
+    let header = oidc_json<AccessHeader>(parts[0])?
+    if header.alg != "RS256" || header.typ != "at+jwt" { fail .ProviderRejected }
+    oidc_verify(v.keys, header.kid, "${parts[0]}.${parts[1]}", parts[2])?
+    let data = oidc_json<AccessClaims>(parts[1])?
+    let time = now()
+    if data.iss != v.expected.issuer || data.aud != v.expected.audience || data.client_id != v.expected.client_id ||
+        data.iat < 0 || data.iat > time || data.exp <= time || data.exp - data.iat > 300 ||
+        data.sub.is_empty() || data.jti.is_empty() || data.scope.is_empty() { fail .ProviderRejected }
+    data
+}

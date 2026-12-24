@@ -227,7 +227,7 @@ Keep client secrets on the server. Use test accounts. An ordinary sign-in never 
 
 ## OAuth authorization server
 
-The optional [OpenID Connect provider](docs/openid-provider.md) adds discovery, signed ID tokens, public key rotation and UserInfo.
+The optional [OpenID Connect provider](docs/openid-provider.md) adds discovery, signed ID tokens, public key rotation and UserInfo. [Choose per client](docs/issuer.md#choose-an-access-token-strategy) between opaque access tokens with live revocation and short-lived JWTs that APIs can verify locally.
 
 Enable the [experimental OAuth issuer](docs/issuer.md) to let registered applications request a display name and account ID with authorization code and PKCE. See [how Blood Oath compares with OpenAuth](docs/openauth.md).
 

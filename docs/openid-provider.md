@@ -52,7 +52,7 @@ Use HTTPS outside localhost. Forward `/.well-known/openid-configuration` in addi
 
 Follow the [OAuth client flow](issuer.md#client-flow) with `scope=openid` for the subject ID alone or `scope=openid profile` to add the display name at UserInfo. Send a fresh unpredictable nonce, keep it with the verifier and state, and verify it on return. The callback includes `iss`. Silent requests with `prompt=none` return `interaction_required`. Oath does not support forced reauthentication, `max_age`, email scope, dynamic registration or confidential clients.
 
-At code exchange the client receives a signed `id_token` alongside opaque access and refresh tokens. Use an OIDC library to validate the signature, allowed algorithm, issuer, audience, timestamps, nonce and access-token hash. Match UserInfo's `sub` to the ID token and use the issuer and subject together as the account identifier. A refresh returns a new access and refresh pair without a new ID token. The OAuth-only `profile` scope continues to use `/oauth/profile` and receives no ID token.
+At code exchange the client receives a signed `id_token` alongside an [opaque or JWT access token](issuer.md#choose-an-access-token-strategy) and an opaque refresh token. Use an OIDC library to validate the signature, allowed algorithm, issuer, audience, timestamps, nonce and access-token hash. Match UserInfo's `sub` to the ID token and use the issuer and subject together as the account identifier. A refresh returns a new access and refresh pair without a new ID token. The OAuth-only `profile` scope continues to use `/oauth/profile` and receives no ID token.
 
 ID tokens are sign-in assertions. Never send one as an API bearer credential. A locally validated ID token can remain acceptable until its expiry, up to five minutes from issue plus any clock tolerance allowed by the client. Grant revocation and sign-out affect the next online UserInfo check. Applications manage the lifetime of their own sessions separately.
 
@@ -67,7 +67,7 @@ Restart with the new path. The first public key signs through its matching priva
 
 For a rolling deployment, publish both public keys on all instances before switching signing keys. Put each instance's active key first. Allow client key caches to refresh. After the last old signer stops, retain its public key for at least the longest outstanding token lifetime plus clock tolerance. Then remove it from the public set and restart. The helper never needs the old private key. Compromise requires a separate incident response and consideration of cached keys and existing client sessions.
 
-Oath checks the first key against a test signature at startup and checks each signature before committing a grant exchange. Missing keys, invalid signatures and signing errors fail closed. The standalone server starts a bounded OpenSSL process per ID token inside the database write transaction. Measure contention before using this design under load.
+Oath checks the first key against a test signature at startup and checks each signature before committing a grant exchange. Missing keys, invalid signatures and signing errors fail closed. The standalone server starts a bounded OpenSSL process per signature (two for a JWT access token plus an ID token) inside the database write transaction. Measure contention before using this design under load.
 
 ## Embed and verify
 

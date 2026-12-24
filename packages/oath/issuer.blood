@@ -6,6 +6,7 @@ pub struct OAuthClient {
     pub id: str,
     pub name: str,
     pub redirect_uri: str,
+    pub access_tokens: AccessTokens = AccessTokens {},
     pub subject_fields: Vec<str> = [],
 }
 
@@ -18,8 +19,9 @@ priv fn unreserved(value: str, limit: u64) -> bool {
     true
 }
 
-pub fn valid_clients(clients: Vec<OAuthClient>) -> bool {
+pub fn valid_clients(clients: Vec<OAuthClient>, signing: bool = false) -> bool {
     for client in clients {
+        if !valid_access(client.access_tokens) || (client.access_tokens.strategy == "jwt" && !signing) { return false }
         if !unreserved(client.id, 128) || !valid_label(client.name) { return false }
         let uri = client.redirect_uri
         let .Ok(url) = try std.url.parse(uri) else { return false }
@@ -48,6 +50,9 @@ priv fn registered(config: Config, id: str) -> Option<OAuthClient> {
 }
 
 priv fn client_binding(origin: str, client: OAuthClient) -> str {
+    if client.access_tokens.strategy == "jwt" || client.access_tokens.lifetime != "5m" {
+        return digest("tokens|$origin|${std.json.encode(client.id)}|${std.json.encode(client.redirect_uri)}|${std.json.encode(client.access_tokens)}|${std.json.encode(client.subject_fields)}")
+    }
     if !client.subject_fields.is_empty() {
         return digest("attributes|$origin|${client.id}|${client.redirect_uri}|${std.json.encode(client.subject_fields)}")
     }
@@ -134,11 +139,14 @@ priv fn redeem(binding: str, proof: str, verifier: str, refresh: bool, context: 
             }
             let access = random_hex(32)?
             let secret = random_hex(32)?
-            let access_token = "oath_at_$access"
+            let until = time + access_seconds(context.access_tokens)
+            let expires = if grant.expires_at < until { grant.expires_at } else { until }
+            let access_token = if context.access_tokens.strategy == "jwt" {
+                signed_access(context, grant.user_id, scope, time, expires, access)?
+            } else { "oath_at_$access" }
             let refresh_token = "oath_rt_$secret"
             let a = digest(access_token)
             let r = digest(refresh_token)
-            let expires = if grant.expires_at < time + 300 { grant.expires_at } else { time + 300 }
             let _ = sql"UPDATE oath_grants SET access_digest=$a,access_until=$expires WHERE code_digest=$id".exec()?
             let _ = sql"INSERT INTO oath_refresh(digest,grant_id) VALUES($r,$id)".exec()?
             record_event(if refresh { "grant.refreshed" } else { "grant.exchanged" }, grant.user_id)?
