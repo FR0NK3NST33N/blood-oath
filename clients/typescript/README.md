@@ -97,3 +97,28 @@ Call `getSession` for each protected request. It returns a validated session or 
 ## Test
 
 Run `npm test` in this directory after `npm ci` for the client tests. The [integration suite](../../CONTRIBUTING.md#nodejs) uses the compiled Oath CLI with an isolated temporary database. It leaves any running server and its users alone.
+
+## Verify JWT access tokens offline
+
+For a [JWT client](../../docs/issuer.md#choose-an-access-token-strategy), load the public JSON from the trusted issuer's `/oauth/jwks`. Keep the issuer, API audience and client ID in application configuration. Build one verifier at startup and replace it on [key rotation](../../docs/openid-provider.md#rotate-keys). The SDK makes no network requests during verification.
+
+Pass the raw token from a single Bearer header. Reject missing or ambiguous credentials. This example checks the `profile` scope and returns a user ID for the configured issuer.
+
+```ts
+import { AccessVerifier } from "blood-oath";
+
+const verifier = new AccessVerifier(jwksJson, {
+  issuer: "https://auth.example.org",
+  audience: "https://api.example.org",
+  clientId: "notes",
+});
+
+function subject(token: string): string | null {
+  const claims = verifier.verify(token);
+  return claims?.scope.split(" ").includes("profile") ? claims.sub : null;
+}
+```
+
+Reject failed verification. Enforce business permissions separately. These helpers accept Blood Oath RS256 access tokens only. Existing session middleware continues to check cookies online. For immediate revocation or current custom attributes, use a [live lookup](../../docs/issuer.md#read-the-profile). Offline tokens can remain valid for up to five minutes after sign-out.
+
+Run `mise run verify-access` from the repository root for the shared issuer and offline SDK checks.

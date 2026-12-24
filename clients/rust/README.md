@@ -40,3 +40,30 @@ let app: Router = Router::new()
 ## Optional authentication
 
 For optional authentication, call `client.get_session(headers).await`. Anonymous requests return `Ok(None)`. Treat `Err(Unavailable)` as a service failure. Middleware returns 401 or 503 respectively. The default deadline is three seconds. Use `Client::with_timeout` to override it.
+
+## Verify JWT access tokens offline
+
+For a [JWT client](../../docs/issuer.md#choose-an-access-token-strategy), load the public JSON from the trusted issuer's `/oauth/jwks`. Keep the issuer, API audience and client ID in application configuration. Build one verifier at startup and replace it on [key rotation](../../docs/openid-provider.md#rotate-keys). The SDK makes no network requests during verification.
+
+Pass the raw token from a single Bearer header. Reject missing or ambiguous credentials. This example checks the `profile` scope and returns a user ID for the configured issuer.
+
+```rust
+use blood_oath::{AccessRequirements, AccessVerifier, InvalidAccessConfig};
+
+fn build(jwks: &str) -> Result<AccessVerifier, InvalidAccessConfig> {
+    AccessVerifier::new(jwks, AccessRequirements {
+        issuer: "https://auth.example.org".into(),
+        audience: "https://api.example.org".into(),
+        client_id: "notes".into(),
+    })
+}
+
+fn subject(verifier: &AccessVerifier, token: &str) -> Option<String> {
+    let claims = verifier.verify(token)?;
+    claims.scope.split(' ').any(|word| word == "profile").then_some(claims.sub)
+}
+```
+
+Reject failed verification. Enforce business permissions separately. These helpers accept Blood Oath RS256 access tokens only. Existing session middleware continues to check cookies online. For immediate revocation or current custom attributes, use a [live lookup](../../docs/issuer.md#read-the-profile). Offline tokens can remain valid for up to five minutes after sign-out.
+
+Run `mise run verify-access` from the repository root for the shared issuer and offline SDK checks.

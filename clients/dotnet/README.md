@@ -47,3 +47,29 @@ app.MapGet("/me", (ClaimsPrincipal user) =>
 ```
 
 Use `[Authorize]` for controllers. The identity includes the stable user ID, name and email. The handler supplies no role or verification claims. Protected endpoints challenge anonymous requests with 401 and return 503 when validation fails. The default timeout is three seconds. Set `options.Timeout` to change it.
+
+## Verify JWT access tokens offline
+
+For a [JWT client](../../docs/issuer.md#choose-an-access-token-strategy), load the public JSON from the trusted issuer's `/oauth/jwks`. Keep the issuer, API audience and client ID in application configuration. Build one verifier at startup and replace it on [key rotation](../../docs/openid-provider.md#rotate-keys). The SDK makes no network requests during verification.
+
+Pass the raw token from a single Bearer header. Reject missing or ambiguous credentials. This example checks the `profile` scope and returns a user ID for the configured issuer.
+
+```csharp
+using BloodOath;
+
+var verifier = new AccessVerifier(jwksJson, new AccessRequirements(
+    Issuer: "https://auth.example.org",
+    Audience: "https://api.example.org",
+    ClientId: "notes"));
+
+string? Subject(string token)
+{
+    var claims = verifier.Verify(token);
+    return claims is not null && claims.Scope.Split(' ').Contains("profile")
+        ? claims.Subject : null;
+}
+```
+
+Reject failed verification. Enforce business permissions separately. These helpers accept Blood Oath RS256 access tokens only. Existing session middleware continues to check cookies online. For immediate revocation or current custom attributes, use a [live lookup](../../docs/issuer.md#read-the-profile). Offline tokens can remain valid for up to five minutes after sign-out.
+
+Run `mise run verify-access` from the repository root for the shared issuer and offline SDK checks.

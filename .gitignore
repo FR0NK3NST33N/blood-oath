@@ -33,3 +33,6 @@ example/oath.db*
 /clients/rust/target/
 /examples/rust-api/target/
 /target/
+
+/contracts/access/dotnet/bin/
+/contracts/access/dotnet/obj/

@@ -14,10 +14,10 @@ Both projects can host sign-in and issue OAuth tokens. Choose based on how your 
 | Providers | Google, GitHub, Microsoft, Discord, Apple, generic OIDC and custom providers | [Broader built-in catalog](https://openauth.js.org/docs/issuer/), including Slack, Twitch and Spotify |
 | Identity | [Custom subject fields](subjects.md#custom-subject-schemas), typed user and service capabilities | [Application-defined subject schemas](https://openauth.js.org/docs/subject/) |
 | OAuth issuer | [Public clients](issuer.md), authorization code with required S256 PKCE and optional [OpenID Connect issuance](openid-provider.md) | [OAuth client and issuer](https://openauth.js.org/docs/client/) with code exchange and optional PKCE |
-| Token validation | Opaque by default, optional RS256 JWTs with local Blood verification | [JWT access tokens](https://openauth.js.org/docs/subject/) verified by client code |
+| Token validation | Opaque by default, optional RS256 JWTs with [offline verification](issuer.md#verify-locally-in-another-sdk) in Blood and all four SDKs | [JWT access tokens](https://openauth.js.org/docs/subject/) verified by client code |
 | Refresh replay | Replay revokes the grant online. Offline JWTs remain valid until expiry | [Configurable reuse and retention windows](https://openauth.js.org/docs/issuer/) |
 | Storage | [SQLite and PostgreSQL](storage.md), optional [Redis rate counters](storage.md#optional-redis-rate-limits) | [Key-value adapters](https://openauth.js.org/docs/), including memory, DynamoDB and Cloudflare KV |
-| Consumers | TypeScript, Go, .NET and Rust session clients. Independent OAuth client tested | [JavaScript client](https://openauth.js.org/docs/client/) and OAuth-compatible clients |
+| Consumers | TypeScript, Go, .NET and Rust session clients and JWT verifiers. Independent OAuth client tested | [JavaScript client](https://openauth.js.org/docs/client/) and OAuth-compatible clients |
 
 ## Moving from OpenAuth
 

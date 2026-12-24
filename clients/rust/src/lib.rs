@@ -200,3 +200,6 @@ mod tests {
         assert!(session_cookie(&headers).is_none());
     }
 }
+
+mod access;
+pub use access::{AccessClaims, AccessRequirements, AccessVerifier, InvalidAccessConfig};

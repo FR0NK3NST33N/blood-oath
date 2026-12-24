@@ -81,6 +81,12 @@ let claims = verifier.verify(bearer_token)?
 
 Verification needs `std.sys.Clock` and synchronized clocks. Reject failures, including unknown keys. If refreshing keys, bound and rate-limit retries. Check the required scope as a complete space-delimited word and enforce application permissions for the issuer and subject. The `profile` scope alone grants no business permissions.
 
+### Verify locally in another SDK
+
+Use the [TypeScript](../clients/typescript/README.md#verify-jwt-access-tokens-offline), [Go](../clients/go/README.md#verify-jwt-access-tokens-offline), [.NET](../clients/dotnet/README.md#verify-jwt-access-tokens-offline) or [Rust](../clients/rust/README.md#verify-jwt-access-tokens-offline) verifier with a trusted public JWKS snapshot. Applications supply and refresh the snapshot. The SDKs accept the exact Oath header and claim set. A missing key, malformed token or mismatched claim fails verification. Keep the existing session middleware for cookie routes.
+
+Run `mise run verify-access` to issue and refresh a real token, revoke it online, stop the issuer and run [the same checks](../contracts/access/check.py) in all four languages. The suite includes signed claim changes, retired keys and previous keys during rollover. Run `mise run verify-clients` to include the existing session contracts.
+
 For other languages, configure a JWT library for [JWT access tokens](https://www.rfc-editor.org/rfc/rfc9068.html#section-4). Require the exact `at+jwt` type, RS256 signature from a trusted `kid`, matching `iss`, `aud` and `client_id`, nonempty `sub`, `jti` and `scope`, and `iat <= now < exp` with at most 300 seconds between issuance and expiry. Reject ID tokens. The payload is readable. It omits names, email and custom fields. Fetch [consented attributes](#share-selected-subject-fields) online when needed.
 
 ## Client flow

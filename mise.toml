@@ -59,10 +59,14 @@ description = "Run authentication checks against disposable PostgreSQL 16 (Docke
 depends = ["build-server"]
 run = "python3 -B apps/server/postgres.py"
 
+[tasks.build-typescript]
+description = "Build the TypeScript SDK"
+run = "cd clients/typescript && npm ci --ignore-scripts && npm run build"
+
 [tasks.verify-typescript]
 description = "Test the Node client and sample with a temporary native Oath server"
-depends = ["build-server"]
-run = "cd clients/typescript && npm ci --ignore-scripts && npm test && npm run test:integration"
+depends = ["build-server", "build-typescript"]
+run = "cd clients/typescript && npm test && npm run test:integration"
 
 [tasks.notes]
 description = "Run the Node notes API with a separately running Oath server"
@@ -95,9 +99,19 @@ cargo build --locked -p oath-example
 python3 -B contracts/v1/check_client.py target/debug/oath-example
 """
 
+[tasks.verify-access]
+tools = { dotnet = "10.0.405" }
+description = "Test all four SDKs offline against the same native JWT issuer"
+depends = ["build-server", "build-typescript"]
+run = """
+cargo build --locked -p blood-oath --example verify_access
+dotnet build contracts/access/dotnet -warnaserror
+python3 -B contracts/access/check.py
+"""
+
 [tasks.verify-clients]
-description = "Run all four standalone session client suites"
-depends = ["verify-typescript", "verify-go", "verify-dotnet", "verify-rust"]
+description = "Run all four SDK session and offline access suites"
+depends = ["verify-typescript", "verify-go", "verify-dotnet", "verify-rust", "verify-access"]
 
 [tasks.release]
 tools = { dotnet = "10.0.405" }

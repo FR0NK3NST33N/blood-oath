@@ -47,3 +47,38 @@ mux.Handle("GET /me", client.RequireSession(http.HandlerFunc(func(w http.Respons
 ```
 
 Reuse the client. For optional authentication, call `client.GetSession(r)`. A nil session with no error means anonymous. Treat `oath.ErrUnavailable` as a service failure. Middleware returns 401 or 503 respectively. The client honors request cancellation and applies a three-second deadline by default. Set `Config.Timeout` to override it.
+
+## Verify JWT access tokens offline
+
+For a [JWT client](../../docs/issuer.md#choose-an-access-token-strategy), load the public JSON from the trusted issuer's `/oauth/jwks`. Keep the issuer, API audience and client ID in application configuration. Build one verifier at startup and replace it on [key rotation](../../docs/openid-provider.md#rotate-keys). The SDK makes no network requests during verification.
+
+Pass the raw token from a single Bearer header. Reject missing or ambiguous credentials. This example checks the `profile` scope and returns a user ID for the configured issuer.
+
+```go
+import (
+    "slices"
+    "strings"
+
+    oath "github.com/FR0NK3NST33N/blood-oath/clients/go"
+)
+
+func build(jwks []byte) (*oath.AccessVerifier, error) {
+    return oath.NewAccessVerifier(jwks, oath.AccessRequirements{
+        Issuer:   "https://auth.example.org",
+        Audience: "https://api.example.org",
+        ClientID: "notes",
+    })
+}
+
+func subject(verifier *oath.AccessVerifier, token string) (string, bool) {
+    claims, ok := verifier.Verify(token)
+    if !ok || !slices.Contains(strings.Split(claims.Scope, " "), "profile") {
+        return "", false
+    }
+    return claims.Subject, true
+}
+```
+
+Reject failed verification. Enforce business permissions separately. These helpers accept Blood Oath RS256 access tokens only. Existing session middleware continues to check cookies online. For immediate revocation or current custom attributes, use a [live lookup](../../docs/issuer.md#read-the-profile). Offline tokens can remain valid for up to five minutes after sign-out.
+
+Run `mise run verify-access` from the repository root for the shared issuer and offline SDK checks.
