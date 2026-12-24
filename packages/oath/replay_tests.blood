@@ -201,3 +201,171 @@ test "model checks two sign-in challenges competing for one MFA proof" {
     assert space.is_exhausted()
     assert space.states_len() == 6
 }
+
+// One old password can pass verification outside the transaction. A concurrent
+// change/reset revokes old sessions and challenges and changes the stored hash.
+// Track only credentials derived from that old password, never the replacement.
+@derive(Copy, Eq, Hash)
+priv struct RotationState {
+    pub checked: bool = false,
+    pub completed: bool = false,
+    pub rotated: bool = false,
+    pub session: bool = false,
+    pub challenge: bool = false,
+}
+
+@derive(Copy, Eq)
+priv enum RotationStep { CheckPassword, IssueSession, IssueChallenge, FinishMfa, Rotate }
+
+@derive(Copy)
+priv struct RotationModel { pub recheck: bool }
+
+impl verify.Model<RotationState, RotationStep> for RotationModel {
+    fn init(_m: Self, mut out: Vec<RotationState>) { out.push(RotationState {}) }
+
+    fn actions(_m: Self, _s: RotationState, mut out: Vec<RotationStep>) {
+        out.push(.CheckPassword)
+        out.push(.IssueSession)
+        out.push(.IssueChallenge)
+        out.push(.FinishMfa)
+        out.push(.Rotate)
+    }
+
+    fn step(m: Self, s: RotationState, action: RotationStep) -> Option<RotationState> {
+        let next = s
+        match action {
+            .CheckPassword => { if !s.rotated { next.checked = true } }
+            .IssueSession | .IssueChallenge => {
+                if s.checked && !s.completed && (!m.recheck || !s.rotated) {
+                    next.completed = true
+                    next.session = action == .IssueSession
+                    next.challenge = action == .IssueChallenge
+                }
+            }
+            .FinishMfa => {
+                if s.challenge {
+                    next.challenge = false
+                    next.session = true
+                }
+            }
+            .Rotate => {
+                next.rotated = true
+                next.session = false
+                next.challenge = false
+            }
+        }
+        .Some(next)
+    }
+
+    fn check(_m: Self, s: RotationState, mut broken: Vec<verify.FailureId>) {
+        if s.rotated && (s.session || s.challenge) {
+            broken.push(verify.FailureId.invariant("password rotation", .Custom("stale credential")))
+        }
+    }
+}
+
+test "model checks password rotation between lookup and commit and detects a missing recheck" {
+    let safe = verify.spec<RotationModel, RotationState, RotationStep>(RotationModel { recheck: true })
+    let space = safe.explore(verify.ExploreOptions {})
+    assert space.is_exhausted() && space.states_len() == 7
+    let stale = verify.spec<RotationModel, RotationState, RotationStep>(RotationModel { recheck: false })
+    let result = stale.try_explore(verify.ExploreOptions {})
+    assert result.verdict is verify.Proof.Violated { id, .. } && id.op == "password rotation"
+}
+
+// A writer reserves one challenge and its recovery proof. While that transaction
+// owns SQLite's write lock, other writers cannot expire, revoke or claim rows.
+// Commit publishes all three effects. Abort leaves the credential available.
+@derive(Copy, Eq, Hash)
+priv struct ClaimState {
+    pub pending: u8 = 3,
+    pub writer: u8 = 0,
+    pub used: bool = false,
+    pub issued: u8 = 0,
+    pub audited: u8 = 0,
+    pub live: bool = false,
+    pub aborted: bool = false,
+    pub revoked: bool = false,
+}
+
+@derive(Copy, Eq)
+priv enum ClaimStep { ReserveA, ReserveB, ExpireA, ExpireB, Revoke, Commit, Abort }
+
+@derive(Copy, Eq)
+priv enum ClaimRule { Atomic, LeakOnAbort, AuditOnAbort, ReuseProof, KeepSession }
+
+@derive(Copy)
+priv struct ClaimModel { pub rule: ClaimRule }
+
+impl verify.Model<ClaimState, ClaimStep> for ClaimModel {
+    fn init(_m: Self, mut out: Vec<ClaimState>) { out.push(ClaimState {}) }
+
+    fn actions(_m: Self, s: ClaimState, mut out: Vec<ClaimStep>) {
+        if s.writer != 0 {
+            out.push(.Commit)
+            out.push(.Abort)
+        } else {
+            out.push(.ReserveA)
+            out.push(.ReserveB)
+            out.push(.ExpireA)
+            out.push(.ExpireB)
+            out.push(.Revoke)
+        }
+    }
+
+    fn step(m: Self, s: ClaimState, action: ClaimStep) -> Option<ClaimState> {
+        let next = s
+        match action {
+            .ReserveA | .ReserveB => {
+                let actor: u8 = if action == .ReserveA { 1 } else { 2 }
+                if s.pending & actor != 0 && (!s.used || m.rule == .ReuseProof) {
+                    next.writer = actor
+                }
+            }
+            .ExpireA => { next.pending = s.pending & 2 }
+            .ExpireB => { next.pending = s.pending & 1 }
+            .Revoke => {
+                next.pending = 0
+                next.revoked = true
+                if m.rule != .KeepSession { next.live = false }
+            }
+            .Abort => {
+                next.writer = 0
+                next.aborted = true
+                if m.rule == .AuditOnAbort { next.audited += 1 }
+                if m.rule == .LeakOnAbort { next.used = true }
+            }
+            .Commit => {
+                next.pending = s.pending - s.writer
+                next.writer = 0
+                next.used = true
+                next.issued += 1
+                next.audited += 1
+                next.live = true
+            }
+        }
+        .Some(next)
+    }
+
+    fn check(_m: Self, s: ClaimState, mut broken: Vec<verify.FailureId>) {
+        if (s.revoked && (s.live || s.pending != 0)) || s.issued > 1 || s.issued != s.audited || s.used != (s.issued == 1) || (s.live && !s.used) {
+            broken.push(verify.FailureId.invariant("recovery transaction", .Custom("partial or duplicate commit")))
+        }
+    }
+}
+
+test "model checks recovery rollback, revocation and single use with four negative controls" {
+    let safe = verify.spec<ClaimModel, ClaimState, ClaimStep>(ClaimModel { rule: .Atomic })
+    let space = safe.explore(verify.ExploreOptions {})
+    assert space.is_exhausted() && space.states_len() == 26
+    let retried = false
+    for i in 0..space.states_len() {
+        if space.get_cloned(i) is .Some(state) && state.aborted && state.live { retried = true }
+    }
+    assert retried
+    for rule in [ClaimRule.LeakOnAbort, ClaimRule.AuditOnAbort, ClaimRule.ReuseProof, ClaimRule.KeepSession] {
+        let faulty = verify.spec<ClaimModel, ClaimState, ClaimStep>(ClaimModel { rule })
+        let result = faulty.try_explore(verify.ExploreOptions {})
+        assert result.verdict is verify.Proof.Violated { id, .. } && id.op == "recovery transaction"
+    }
+}

@@ -255,7 +255,20 @@ Run `mise run concurrency` for [native SQLite races](packages/oath/concurrency_t
 
 The HTTP checks release multiple clients together against one server with a temporary database. They cover duplicate registration, rate limits, verification, password reset, two challenges sharing one recovery proof and two proofs sharing one challenge. They check the winning password and that losing MFA requests preserve unused credentials. Concurrent clients can still be serialized by the server. These tests do not cover multiple server processes sharing a database.
 
-`mise run model` runs the [replay models](packages/oath/replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). The OAuth model explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The email model explores 8 verification states and 32 password reset states, including two password resets that both pass the initial lookup before either commits. It checks single use, expiry, replacement, owner and purpose. The MFA model explores six states with two challenges competing for the same proof. All models assume atomic database claims. They do not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
+Run `mise run model` to exhaust the finite [authentication models](packages/oath/replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). Each case checks its invariants and reachable state count.
+
+| Case | States | Property |
+| --- | ---: | --- |
+| OAuth callback | 10 | Only a matching, unexpired state can be claimed and issue at most one session. |
+| Email confirmation | 8 | Wrong owner, wrong purpose, expired and replaced tokens cannot be consumed. |
+| Password reset | 32 | Two callers may pass the initial lookup. Only one can commit. |
+| MFA proof | 6 | Two challenges sharing a code cannot both issue sessions. |
+| Password rotation | 7 | An old password check cannot create a session or challenge after a change or reset. |
+| Recovery transaction | 26 | Proof consumption, session issuance and audit records commit together. Rollback permits a retry. Revocation closes the challenges and any session they issued. |
+
+Five negative controls require the checker to find counterexamples when a model omits the password recheck, consumes a proof on rollback, records an aborted transaction, accepts a reused proof or retains a revoked session. These changes exist only in the test models.
+
+The models assume atomic database claims. The recovery model gives one writer exclusive access from reservation to commit or rollback. Exhaustive coverage applies to these bounded state machines. Database behavior is exercised separately by the native tests. Cryptography, network behavior and the full implementation remain outside the proof.
 
 ## Authentication events
 

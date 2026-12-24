@@ -24,7 +24,7 @@ run = [
 ]
 
 [tasks.model]
-description = "Check OAuth, email and MFA replay models"
+description = "Check OAuth, email, password rotation and MFA transaction models"
 run = "blood test --engine native packages/oath/replay_tests.blood"
 
 [tasks.demo]
