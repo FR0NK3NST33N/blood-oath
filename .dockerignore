@@ -6,6 +6,7 @@
 !apps/playground/*.blood
 !apps/admin/*.blood
 !examples/blood-api/*.blood
+!examples/mcp/*.blood
 !apps/server/*.blood
 !apps/server/container.json
 .blood
