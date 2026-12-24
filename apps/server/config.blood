@@ -9,6 +9,11 @@ priv struct Settings {
     pub database: str,
     pub google: bool,
     pub github: bool,
+    pub app_name: str = "Blood Oath",
+    pub session: oath.SessionConfig = oath.SessionConfig {},
+    pub password: oath.PasswordConfig = oath.PasswordConfig {},
+    pub email: oath.EmailConfig = oath.EmailConfig {},
+    pub mfa: oath.MfaConfig = oath.MfaConfig {},
     pub rate_limits: oath.RateLimits = oath.RateLimits {},
 }
 
@@ -18,6 +23,7 @@ pub enum ConfigError {
     InvalidConfig,
     InvalidMfaKey,
     InvalidRateLimits,
+    InvalidPolicy,
     InvalidOrigin,
     InvalidListener,
     InvalidDatabase,
@@ -36,7 +42,15 @@ priv fn load(args: Vec<str>) -> Settings needs { std.sys.Fs } fails { ConfigErro
     settings
 }
 
+priv fn auth_policy(settings: Settings) -> oath.Policy {
+    oath.Policy { app_name: settings.app_name.clone(), session: settings.session, password: settings.password,
+        email: settings.email, mfa: oath.MfaConfig { issuer: settings.mfa.issuer.clone(),
+            challenge_expires_in: settings.mfa.challenge_expires_in, recovery_code_count: settings.mfa.recovery_code_count,
+            max_attempts: settings.mfa.max_attempts } }
+}
+
 priv fn validate(settings: Settings) -> str fails { ConfigError } {
+    if !auth_policy(settings).valid() { fail .InvalidPolicy }
     if !settings.rate_limits.valid() { fail .InvalidRateLimits }
     if settings.port == 0 || (settings.bind != "127.0.0.1" && settings.bind != "0.0.0.0") {
         fail .InvalidListener

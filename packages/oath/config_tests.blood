@@ -1,0 +1,80 @@
+namespace oath
+
+test "session issuance records real creation time and honors expiry after policy changes" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let policy = Policy { session: SessionConfig { expires_in: 600 } }
+        let start = now()
+        let login = sign_up("Ada", "ada@example.org", "correct horse", policy)?
+        assert login.session.expires_at == start + 600
+        assert list_sessions(login.token)?[0].created_at == start
+        std.sys.Clock.Test.advance(std.time.seconds(300))
+        assert (try begin_enrollment(test_key()?, login.token, "")) is .Err(Error.InvalidSession)
+        std.sys.Clock.Test.advance(std.time.seconds(300))
+        assert get_session(login.token)?.is_none()
+        let legacy = sign_in("ada@example.org", "correct horse")?
+        let _ = sql"DELETE FROM oath_session_times".exec()?
+        install()?
+        assert list_sessions(legacy.token)?[0].created_at == now()
+        let _ = begin_enrollment(test_key()?, legacy.token, "", policy)?
+    }
+}
+
+test "password rules apply to registration, change and reset without rejecting old credentials" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let policy = Policy {
+            password: PasswordConfig { min_length: 16 },
+            email: EmailConfig { verification_expires_in: 30, reset_expires_in: 15 },
+        }
+        assert (try sign_up("Ada", "ada@example.org", "correct horse", policy)) is .Err(Error.InvalidPassword)
+        let _ = sign_up("Ada", "ada@example.org", "correct horse")?
+        let login = sign_in("ada@example.org", "correct horse", policy)?
+        let verify = request_verification(login.token, policy)?
+        assert verify.expires_at == now() + 30
+        let .Some(reset) = request_password_reset("ada@example.org", policy)? else { assert false; return }
+        assert reset.expires_at == now() + 15
+        assert (try change_password(login.token, "correct horse", "short new pass", policy)) is .Err(Error.InvalidPassword)
+        assert (try reset_password(reset.token, "short new pass", policy)) is .Err(Error.InvalidPassword)
+        std.sys.Clock.Test.advance(std.time.seconds(15))
+        assert (try reset_password(reset.token, "a sufficiently long password", policy)) is .Err(Error.InvalidToken)
+        std.sys.Clock.Test.advance(std.time.seconds(15))
+        assert (try verify_email(login.token, verify.token)) is .Err(Error.InvalidToken)
+    }
+}
+
+test "MFA uses the app name or encoded issuer, custom recovery count and challenge lifetime" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let policy = Policy { app_name: "My App", mfa: MfaConfig { recovery_code_count: 4, challenge_expires_in: 45, max_attempts: 1 } }
+        let key = test_key()?
+        let login = sign_up("Ada", "ada@example.org", "correct horse", policy)?
+        let first = begin_enrollment(key, login.token, "", policy)?
+        assert first.uri.contains("My%20App:")
+        policy.mfa.issuer = "A & B"
+        let setup = begin_enrollment(key, login.token, "", policy)?
+        assert setup.uri.contains("issuer=A%20%26%20B&")
+        let recovery = confirm_enrollment(key, login.token, current_code(setup)?, policy)?
+        assert recovery.codes.len() == 4
+        let .Challenge(ch) = begin_sign_in("ada@example.org", "correct horse", policy)? else { assert false; return }
+        std.sys.Clock.Test.advance(std.time.seconds(45))
+        assert (try complete_mfa(key, ch, recovery.codes[0], policy)) is .Err(Error.InvalidCode)
+        let .Challenge(next) = begin_sign_in("ada@example.org", "correct horse", policy)? else { assert false; return }
+        assert (try complete_mfa(key, next, "bad", policy)) is .Err(Error.InvalidCode)
+        assert (try complete_mfa(key, next, recovery.codes[0], policy)) is .Err(Error.InvalidCode)
+    }
+}
+
+test "invalid policies and disabled registration fail before account creation" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        let invalid = Policy { app_name: "unsafe:label" }
+        assert !invalid.valid()
+        let policy = Policy { password: PasswordConfig { allow_registration: false } }
+        let body = r#"{"name":"Ada","email":"ada@example.org","password":"correct horse"}"#
+        let req = wire_request("POST", "sign-up/email", LIMIT_HEADERS, body)?
+        assert handle(req, ORIGIN, RateLimits {}, policy).status == 403
+        assert (try sign_up("Ada", "ada@example.org", "correct horse", policy)) is .Err(_)
+        assert sql"DELETE FROM oath_users".exec()? == 0
+    }
+}

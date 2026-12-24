@@ -45,21 +45,21 @@ priv fn device_label(agent: str) -> str {
     "$browser on $platform"
 }
 
-priv fn login_cookie(req: http.Request, token: str) -> str needs { sql.Db } {
+priv fn login_cookie(req: http.Request, token: str, policy: Policy) -> str needs { sql.Db } {
     let agent = req.header("User-Agent") ?? ""
     if !agent.is_empty() {
         let key = digest(token)
         let label = device_label(agent)
         // Metadata is optional. A failed label write must not strand a valid session.
-        let .Ok(_) = try sql"INSERT INTO oath_devices(digest,device) VALUES($key,$label)".exec() else { return cookie(token, SESSION_SECONDS) }
+        let .Ok(_) = try sql"INSERT INTO oath_devices(digest,device) VALUES($key,$label)".exec() else { return cookie(token, policy.session.expires_in) }
     }
-    cookie(token, SESSION_SECONDS)
+    cookie(token, policy.session.expires_in)
 }
 
-priv fn login_response(req: http.Request, result: Result<Login, Error>) -> http.Response needs { sql.Db } {
+priv fn login_response(req: http.Request, result: Result<Login, Error>, policy: Policy) -> http.Response needs { sql.Db } {
     match result {
         .Ok(login) => http.Response.json(200, login.session)
-            .with_header("Set-Cookie", login_cookie(req, login.token))
+            .with_header("Set-Cookie", login_cookie(req, login.token, policy))
         .Err(.InvalidCredentials) => http.Response.error_json(401, "INVALID_CREDENTIALS", "Invalid email or password")
         .Err(.InvalidSession) => http.Response.status_json(401)
         .Err(.EmailTaken) => http.Response.error_json(409, "EMAIL_TAKEN", "Email already registered")
@@ -69,18 +69,18 @@ priv fn login_response(req: http.Request, result: Result<Login, Error>) -> http.
 }
 
 /// Mount at /api/auth. Pass a fixed HTTPS or localhost origin from trusted configuration.
-pub fn handle(req: http.Request, origin: str, limits: RateLimits = RateLimits {}) -> http.Response
+pub fn handle(req: http.Request, origin: str, limits: RateLimits = RateLimits {}, policy: Policy = Policy {}) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock } {
-    let response = match (try dispatch(req, origin, limits)) {
+    let response = match (try dispatch(req, origin, limits, policy)) {
         .Ok(reply) => reply
         .Err(_) => http.Response.status_json(500)
     }
     response.with_header("Cache-Control", "no-store")
 }
 
-priv fn dispatch(req: http.Request, origin: str, limits: RateLimits) -> http.Response
+priv fn dispatch(req: http.Request, origin: str, limits: RateLimits, policy: Policy) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock } fails { sql.Error } {
-    if !limits.valid() { return http.Response.status_json(503) }
+    if !policy.valid() || !limits.valid() { return http.Response.status_json(503) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), COOKIE) ?? ""
     if path == "/api/auth/list-accounts" || path == "/api/auth/unlink-account" {
@@ -142,16 +142,17 @@ priv fn dispatch(req: http.Request, origin: str, limits: RateLimits) -> http.Res
         }
     }
     if path == "/api/auth/sign-up/email" {
+        if !policy.password.allow_registration { return http.Response.error_json(403, "REGISTRATION_DISABLED", "Registration disabled") }
         let .Ok(data) = try req.json<Registration>() else { return http.Response.status_json(400) }
         if limit_request(path, data.email, limits.sign_up, limits) is .Some(reply) { return reply }
-        return login_response(req, try sign_up(data.name, data.email, data.password))
+        return login_response(req, try sign_up(data.name, data.email, data.password, policy), policy)
     }
     if path == "/api/auth/change-password" {
         let .Ok(data) = try req.json<PasswordChange>() else { return http.Response.status_json(400) }
         if limit_session_request(path, token, limits.change_password, limits) is .Some(reply) { return reply }
-        return login_response(req, try change_password(token, data.currentPassword, data.newPassword))
+        return login_response(req, try change_password(token, data.currentPassword, data.newPassword, policy), policy)
     }
     let .Ok(data) = try req.json<Credentials>() else { return http.Response.status_json(400) }
     if limit_request(path, data.email, limits.sign_in, limits) is .Some(reply) { return reply }
-    password_response(req, data)
+    password_response(req, data, policy)
 }

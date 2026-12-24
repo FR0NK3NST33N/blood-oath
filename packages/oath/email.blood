@@ -31,11 +31,12 @@ priv fn issue_email_token(to: Recipient, purpose: str, ttl: i64) -> EmailToken
     EmailToken { email: to.email.clone(), token, expires_at: expiry }
 }
 
-pub fn request_verification(session_token: str) -> EmailToken
+pub fn request_verification(session_token: str, policy: Policy = Policy {}) -> EmailToken
     needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
+    if !policy.valid() { fail .Unavailable }
     let .Ok(found) = try get_session(session_token) else { fail .Unavailable }
     let .Some(session) = found else { fail .InvalidSession }
-    issue_email_token(Recipient { id: session.user.id.clone(), email: session.user.email.clone() }, "verify", 3600)?
+    issue_email_token(Recipient { id: session.user.id.clone(), email: session.user.email.clone() }, "verify", policy.email.verification_expires_in)?
 }
 
 priv fn claim_email(token: str, purpose: str, owner: str)
@@ -64,17 +65,19 @@ pub fn verify_email(session_token: str, token: str)
 }
 
 /// The optional result is private to the delivery worker.
-pub fn request_password_reset(email: str) -> Option<EmailToken>
+pub fn request_password_reset(email: str, policy: Policy = Policy {}) -> Option<EmailToken>
     needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
+    if !policy.valid() { fail .Unavailable }
     let .Ok(key) = try email_key(email) else { return .None }
     let .Ok(found) = try sql"SELECT id,email FROM oath_users WHERE email=$key AND password_hash<>''".query_opt<Recipient>() else { fail .Unavailable }
     let .Some(row) = found else { return .None }
-    .Some(issue_email_token(row, "reset", 900)?)
+    .Some(issue_email_token(row, "reset", policy.email.reset_expires_in)?)
 }
 
-pub fn reset_password(token: str, replacement: str)
+pub fn reset_password(token: str, replacement: str, policy: Policy = Policy {})
     needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
-    validate_password(replacement)?
+    if !policy.valid() { fail .Unavailable }
+    validate_password(replacement, policy.password.min_length)?
     if token.len() != 64 || !std.enc.is_lower_hex(token) { fail .InvalidToken }
     let key = digest(token)
     let time = now()

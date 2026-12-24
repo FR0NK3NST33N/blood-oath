@@ -105,7 +105,7 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 </form>
 <form id="challenge" hidden>
 <h1>Two-step sign-in</h1>
-<p>Enter a fresh code from your authenticator or one unused recovery code. This request expires in five minutes.</p>
+<p>Enter a fresh code from your authenticator or one unused recovery code. This request expires soon.</p>
 <label>Authenticator or recovery code<input id="challengeCode" required autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="32"></label>
 <button class="primary">Verify and sign in</button>
 <footer><button type="button" class="link" id="cancelChallenge">Back to sign in</button></footer>
@@ -142,7 +142,7 @@ dt{font-size:12px;color:#756972}dd{margin:2px 0 15px;overflow-wrap:anywhere}dd:l
 <button>Confirm authenticator</button>
 </form>
 <div id="backup" hidden>
-<p><strong>Save these ten recovery codes now.</strong> Each works once. Store them separately from your authenticator. You won’t see them again.</p>
+<p><strong>Save these recovery codes now.</strong> Each works once. Store them separately from your authenticator. You won’t see them again.</p>
 <pre id="codes"></pre>
 <button id="saved">I saved my codes</button>
 </div>
@@ -251,7 +251,7 @@ async function api(path, data) {
     }
     if(response.status===401 && path.startsWith('mfa/')) {
       const error=await response.json()
-      throw new Error(error.code==='FRESH_LOGIN_REQUIRED'?'Sign out and sign in again before setup.':'Invalid or expired code. Use a fresh code. After five failures, wait five minutes and start again.')
+      throw new Error(error.code==='FRESH_LOGIN_REQUIRED'?'Sign out and sign in again before setup.':'Invalid or expired code. Use a fresh code. After repeated failures, wait five minutes and start again.')
     }
     if(response.status===401 && ['list-sessions','revoke-session'].includes(path)) {
       await show(null)

@@ -1,7 +1,7 @@
 namespace demo
 
 // Only installed in the throwaway simulation database.
-priv layer Inbox(box: str): oath.Mailer needs { sql.Db, std.sys.Clock, std.sys.Random } {
+priv layer Inbox(box: str, policy: oath.Policy): oath.Mailer needs { sql.Db, std.sys.Clock, std.sys.Random } {
     fn verification(message: oath.EmailToken) fails { oath.Error } {
         deliver(box, "verify", message)?
     }
@@ -9,7 +9,7 @@ priv layer Inbox(box: str): oath.Mailer needs { sql.Db, std.sys.Clock, std.sys.R
     fn queue_reset(email: str) fails { oath.Error } {
         // The local demo runs the worker inline.
         let .Ok(_) = try sql"DELETE FROM demo_inbox WHERE box=$box".exec() else { fail .Unavailable }
-        if oath.request_password_reset(email)? is .Some(message) {
+        if oath.request_password_reset(email, policy)? is .Some(message) {
             deliver(box, "reset", message)?
         }
     }

@@ -27,7 +27,7 @@ priv fn requested_provider(req: http.Request, origin: str) -> Result<str, http.R
 }
 
 /// Mount in place of handle when a Provider layer is in scope.
-pub fn handle_with_social(req: http.Request, origin: str, limits: RateLimits = RateLimits {}) -> http.Response
+pub fn handle_with_social(req: http.Request, origin: str, limits: RateLimits = RateLimits {}, policy: Policy = Policy {}) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, Provider } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if path == "/api/auth/list-accounts" || path == "/api/auth/unlink-account" {
@@ -41,9 +41,9 @@ pub fn handle_with_social(req: http.Request, origin: str, limits: RateLimits = R
         return social_headers(move response)
     }
     if path == "/api/auth/callback/${Provider.id()}" {
-        return social_headers(social_callback(req, origin))
+        return social_headers(social_callback(req, origin, policy))
     }
-    handle(req, origin, limits)
+    handle(req, origin, limits, policy)
 }
 
 priv fn social_start(req: http.Request, origin: str, id: str) -> http.Response
@@ -62,7 +62,7 @@ priv fn social_start(req: http.Request, origin: str, id: str) -> http.Response
         .with_header("Set-Cookie", flow_cookie(flow.verifier, FLOW_SECONDS))
 }
 
-priv fn social_callback(req: http.Request, origin: str) -> http.Response
+priv fn social_callback(req: http.Request, origin: str, policy: Policy) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, Provider } {
     if req.method() != .Get { return http.Response.wrong_method_json("GET") }
     if req.query().len() > 8192 { return http.Response.status_json(400) }
@@ -96,11 +96,11 @@ priv fn social_callback(req: http.Request, origin: str) -> http.Response
         }
         return reply.with_added_header("Set-Cookie", flow_cookie("", 0))
     }
-    let reply = match (try social_sign_in(origin, Callback { state, verifier, code })) {
+    let reply = match (try social_sign_in(origin, Callback { state, verifier, code }, policy)) {
         .Ok(.Challenge(token)) => http.Response.empty(303).with_header("Location", "/?mfa=1")
-            .with_header("Set-Cookie", challenge_cookie(token, CHALLENGE_SECONDS))
+            .with_header("Set-Cookie", challenge_cookie(token, policy.mfa.challenge_expires_in))
         .Ok(.SignedIn(login)) => http.Response.empty(303).with_header("Location", "/")
-            .with_header("Set-Cookie", login_cookie(req, login.token))
+            .with_header("Set-Cookie", login_cookie(req, login.token, policy))
         .Err(.InvalidState) => { return http.Response.status_json(400) }
         .Err(.EmailTaken) => http.Response.error_json(409, "ACCOUNT_CONFLICT", "Use the original sign-in method")
         .Err(.Unavailable) => http.Response.status_json(503)
@@ -115,7 +115,7 @@ pub struct Providers {
     pub github: Option<GitHubConfig> = .None,
 }
 
-pub fn handle_with_providers(req: http.Request, origin: str, providers: Providers, limits: RateLimits = RateLimits {}) -> http.Response
+pub fn handle_with_providers(req: http.Request, origin: str, providers: Providers, limits: RateLimits = RateLimits {}, policy: Policy = Policy {}) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, http.Client } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if path == "/api/auth/list-accounts" || path == "/api/auth/unlink-account" {
@@ -133,25 +133,25 @@ pub fn handle_with_providers(req: http.Request, origin: str, providers: Provider
     } else if path == "/api/auth/callback/github" {
         "github"
     } else {
-        return handle(req, origin, limits)
+        return handle(req, origin, limits, policy)
     }
     if id == "google" {
         if providers.google is .Some(config) {
-            provide { Google(config) } { return run_provider(req, origin, starting) }
+            provide { Google(config) } { return run_provider(req, origin, starting, policy) }
         }
     }
     if id == "github" {
         if providers.github is .Some(config) {
-            provide { GitHub(config) } { return run_provider(req, origin, starting) }
+            provide { GitHub(config) } { return run_provider(req, origin, starting, policy) }
         }
     }
     social_headers(http.Response.error_json(400, "UNKNOWN_PROVIDER", "Provider is not configured"))
 }
 
-priv fn run_provider(req: http.Request, origin: str, starting: bool) -> http.Response
+priv fn run_provider(req: http.Request, origin: str, starting: bool, policy: Policy) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock, Provider } {
     if starting { return social_headers(social_start(req, origin, Provider.id())) }
-    social_headers(social_callback(req, origin))
+    social_headers(social_callback(req, origin, policy))
 }
 
 priv fn session_cookie(req: http.Request) -> str {

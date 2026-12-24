@@ -18,19 +18,19 @@ priv struct SetupResponse { pub secret: str, pub uri: str, pub qr_svg: str }
 @derive(std.Json)
 priv struct FactorCode { pub code: str }
 
-priv fn password_response(req: http.Request, credentials: Credentials) -> http.Response
+priv fn password_response(req: http.Request, credentials: Credentials, policy: Policy) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock } {
-    match (try begin_sign_in(credentials.email, credentials.password)) {
-        .Ok(.SignedIn(login)) => login_response(req, .Ok(login))
+    match (try begin_sign_in(credentials.email, credentials.password, policy)) {
+        .Ok(.SignedIn(login)) => login_response(req, .Ok(login), policy)
         .Ok(.Challenge(token)) => http.Response.json(202, ChallengeResponse { mfaRequired: true })
-            .with_header("Set-Cookie", challenge_cookie(token, CHALLENGE_SECONDS))
-        .Err(error) => login_response(req, .Err(error))
+            .with_header("Set-Cookie", challenge_cookie(token, policy.mfa.challenge_expires_in))
+        .Err(error) => login_response(req, .Err(error), policy)
     }
 }
 
-pub fn handle_mfa(req: http.Request, origin: str, key: MfaKey) -> http.Response
+pub fn handle_mfa(req: http.Request, origin: str, key: MfaKey, policy: Policy = Policy {}) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock } {
-    let reply = mfa_dispatch(req, origin, key) catch {
+    let reply = mfa_dispatch(req, origin, key, policy) catch {
         Error.InvalidSession => http.Response.error_json(401, "FRESH_LOGIN_REQUIRED", "Sign in again before setup")
         Error.InvalidCode => http.Response.error_json(401, "INVALID_CODE", "Invalid code or expired challenge")
         Error.InvalidEmail | Error.InvalidPassword | Error.InvalidName | Error.EmailTaken |
@@ -41,7 +41,7 @@ pub fn handle_mfa(req: http.Request, origin: str, key: MfaKey) -> http.Response
     reply.with_header("Cache-Control", "no-store").with_header("Referrer-Policy", "no-referrer")
 }
 
-priv fn mfa_dispatch(req: http.Request, origin: str, key: MfaKey) -> http.Response
+priv fn mfa_dispatch(req: http.Request, origin: str, key: MfaKey, policy: Policy) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let token = session_cookie(req)
@@ -59,14 +59,14 @@ priv fn mfa_dispatch(req: http.Request, origin: str, key: MfaKey) -> http.Respon
     if std.text.ascii_lower_str(media[0].trim()) != "application/json" { return http.Response.status_json(415) }
     let .Ok(data) = try req.json<FactorCode>() else { return http.Response.status_json(400) }
     if path == "/api/auth/mfa/setup" {
-        let setup = begin_enrollment(key, token, data.code)?
+        let setup = begin_enrollment(key, token, data.code, policy)?
         let svg = setup.qr_svg()
         return http.Response.json(200, SetupResponse { secret: setup.secret.clone(), uri: setup.uri.clone(), qr_svg: svg })
     }
     if path == "/api/auth/mfa/confirm" {
-        return http.Response.json(200, confirm_enrollment(key, token, data.code)?)
+        return http.Response.json(200, confirm_enrollment(key, token, data.code, policy)?)
     }
     let challenge = http.cookie_str_opt(req.wire(), req.rx.view_of(), MFA_COOKIE) ?? ""
-    let login = complete_mfa(key, challenge, data.code)?
-    login_response(req, .Ok(login)).with_added_header("Set-Cookie", challenge_cookie("", 0))
+    let login = complete_mfa(key, challenge, data.code, policy)?
+    login_response(req, .Ok(login), policy).with_added_header("Set-Cookie", challenge_cookie("", 0))
 }

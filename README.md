@@ -44,7 +44,7 @@ fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 }
 ```
 
-Handle unmatched requests first. Use `oath.is_auth_route(req.route_id)` to dispatch matched Oath routes to `oath.handle(req, config.origin, config.rate_limits)`. For configured providers use `oath.handle_with_providers(req, config.origin, config.providers, config.rate_limits)`. Set `mail: true` only when you can dispatch `oath.is_mail_route(req.route_id)` to `oath.handle_email` with a mailer in scope.
+Handle unmatched requests first. Use `oath.is_auth_route(req.route_id)` to dispatch matched Oath routes to `oath.handle(req, config.origin, config.rate_limits, config.policy)`. For configured providers use `oath.handle_with_providers(req, config.origin, config.providers, config.rate_limits, config.policy)`. Set `mail: true` only when you can dispatch `oath.is_mail_route(req.route_id)` to `oath.handle_email` with a mailer in scope.
 
 Use `oath.session(req)` for optional login. For protected requests, `oath.authenticate(req)` returns a principal or fails with `InvalidSession` or `Unavailable`. Provide `oath.Authenticated(principal)` only for that request. Helpers requiring `oath.CurrentUser` can access the user ID and session without receiving a bearer secret. The application controls which layer it supplies and must enforce its own authorization rules.
 
@@ -253,6 +253,10 @@ The workspace contains the library, standalone server, projects API and OAuth de
 
 `mise run model` runs the [replay models](packages/oath/replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). The OAuth model explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The email model explores 8 verification states and 32 password reset states, including two password resets that both pass the initial lookup before either commits. It checks single use, expiry, replacement, owner and purpose. The MFA model explores six states with two challenges competing for the same proof. All models assume atomic database claims. They do not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
 
+## Configuration
+
+See the [shared policy guide](docs/configuration.md) for app identity, session lifetime, password registration, email token lifetimes and MFA options. The documented route behavior assumes default settings.
+
 ## HTTP rate limits
 
 The embedded and standalone HTTP handlers share SQLite counters. By default each route has a separate 60-second window per normalized email address, starting on its first request. For authenticated requests the address comes from the session. Both successful and unsuccessful attempts count.
@@ -274,7 +278,7 @@ let config = oath.Config {
 }
 ```
 
-Pass the same config to `oath.mount(mut b, config)?` and its `config.rate_limits` as the final argument to `handle`, `handle_with_providers`, `handle_with_social` or `handle_email`. Omitting that argument selects defaults. See the [embedded example](apps/playground/main.blood) and [standalone JSON settings](apps/server/README.md#configuration).
+Pass the same config to `oath.mount(mut b, config)?` and its `config.rate_limits` before the optional policy argument to `handle`, `handle_with_providers`, `handle_with_social` or `handle_email`. Omitting that argument selects defaults. See the [embedded example](apps/playground/main.blood) and [standalone JSON settings](apps/server/README.md#configuration).
 
 The Blood fields are `enabled`, `window_seconds`, `sign_in`, `sign_up`, `change_password`, `password_reset` and `verification_email`. The window accepts 1–86,400 seconds and each count accepts 1–2,147,483,647. Mounting rejects invalid values even when disabled. For local development, `enabled: false` bypasses these counters and leaves MFA checks in place. Existing counters keep their original expiry across restarts. New counts apply immediately, and new window lengths take effect on the next window.
 

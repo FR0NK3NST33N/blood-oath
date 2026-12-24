@@ -10,12 +10,15 @@ priv fn digest(token: str) -> str {
     std.enc.hex_str(std.crypto.sha256(token))
 }
 
-priv fn issue(user: User, token: str, hash: str) -> Login needs { sql.Db, std.sys.Clock } fails { Error } {
-    let expires_at = now() + SESSION_SECONDS
+priv fn issue(user: User, token: str, hash: str, policy: Policy) -> Login needs { sql.Db, std.sys.Clock } fails { Error } {
+    if !policy.valid() { fail .Unavailable }
+    let created = now()
+    let expires_at = created + policy.session.expires_in
     let key = digest(token)
     // A concurrent password change must not leave an old-password login alive.
     let .Ok(n) = try sql"INSERT INTO oath_sessions(digest,user_id,expires_at) SELECT $key,id,$expires_at FROM oath_users WHERE id=${user.id} AND password_hash=$hash".exec() else { fail .Unavailable }
     if n != 1 { fail .InvalidCredentials }
+    let .Ok(_) = try sql"INSERT INTO oath_session_times(digest,created_at) VALUES($key,$created)".exec() else { fail .Unavailable }
     Login { token: token.clone(), session: Session { user: user.clone(), expires_at } }
 }
 
@@ -82,12 +85,14 @@ pub struct ActiveSession {
 priv struct ActiveRow {
     pub digest: str,
     pub device: str,
+    pub created_at: i64,
     pub expires_at: i64,
 }
 
 priv fn active_rows(key: str) -> Vec<ActiveRow> needs { sql.Db, std.sys.Clock } fails { Error } {
     let time = now()
-    let .Ok(rows) = try sql"SELECT s.digest,COALESCE(d.device,'Unknown device') AS device,s.expires_at FROM oath_sessions s LEFT JOIN oath_devices d ON d.digest=s.digest WHERE s.user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time) AND s.expires_at>$time ORDER BY s.expires_at DESC,s.digest".query_as<ActiveRow>() else { fail .Unavailable }
+    let legacy = SESSION_SECONDS
+    let .Ok(rows) = try sql"SELECT s.digest,COALESCE(d.device,'Unknown device') AS device,COALESCE(t.created_at,s.expires_at-$legacy) AS created_at,s.expires_at FROM oath_sessions s LEFT JOIN oath_session_times t ON t.digest=s.digest LEFT JOIN oath_devices d ON d.digest=s.digest WHERE s.user_id IN (SELECT user_id FROM oath_sessions WHERE digest=$key AND expires_at>$time) AND s.expires_at>$time ORDER BY s.expires_at DESC,s.digest".query_as<ActiveRow>() else { fail .Unavailable }
     if rows.is_empty() { fail .InvalidSession }
     rows
 }
@@ -103,7 +108,7 @@ pub fn list_sessions(token: str) -> Vec<ActiveSession> needs { sql.Db, std.sys.C
     for row in rows {
         sessions.push(ActiveSession {
             id: public_id(row.digest), current: row.digest == key, device: row.device.clone(),
-            created_at: row.expires_at - SESSION_SECONDS, expires_at: row.expires_at,
+            created_at: row.created_at, expires_at: row.expires_at,
         })
     }
     sessions

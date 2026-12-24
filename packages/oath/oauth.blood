@@ -68,17 +68,17 @@ pub struct Callback {
     pub code: str,
 }
 
-pub fn complete_social(origin: str, input: Callback) -> Login
+pub fn complete_social(origin: str, input: Callback, policy: Policy = Policy {}) -> Login
     needs { sql.Db, std.sys.Clock, std.sys.Random, Provider } fails { Error } {
-    let .SignedIn(login) = social_sign_in(origin, input)? else { fail .MfaRequired }
+    let .SignedIn(login) = social_sign_in(origin, input, policy)? else { fail .MfaRequired }
     login
 }
 
-pub fn social_sign_in(origin: str, input: Callback) -> SignIn
+pub fn social_sign_in(origin: str, input: Callback, policy: Policy = Policy {}) -> SignIn
     needs { sql.Db, std.sys.Clock, std.sys.Random, Provider } fails { Error } {
     if input.state.len() != 64 { fail .InvalidState }
     let identity = exchange_identity(origin, input, "")?
-    social_login(Provider.id(), identity)?
+    social_login(Provider.id(), identity, policy)?
 }
 
 priv fn exchange_identity(origin: str, input: Callback, binding: str) -> Identity
@@ -106,7 +106,7 @@ priv struct Account {
     pub name: str,
 }
 
-priv fn social_login(provider: str, identity: Identity) -> SignIn
+priv fn social_login(provider: str, identity: Identity, policy: Policy) -> SignIn
     needs { sql.Db, std.sys.Clock, std.sys.Random } fails { Error } {
     let token = random_hex(32)?
     let new_id = random_hex(16)?
@@ -114,7 +114,7 @@ priv fn social_login(provider: str, identity: Identity) -> SignIn
         provide { sql.InTx(tx.id()) } {
             let row = resolve_account(provider, identity, new_id)?
             let user = User { id: row.id.clone(), email: row.email.clone(), name: row.name.clone() }
-            first_factor(user, token, row.password_hash)?
+            first_factor(user, token, row.password_hash, policy)?
         }
     }) catch {
         Error.EmailTaken => { fail .EmailTaken }

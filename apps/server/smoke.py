@@ -163,7 +163,27 @@ def smoke(scan_qr=False):
             request(port, "/api/auth/sign-up/email", 400, data=registration)
             challenge, _ = request(port, "/api/auth/sign-in/email", 202, data=credentials)
             assert challenge.startswith("__Host-oath-mfa=")
-    print("Persistence, rate limits, revocation, MFA, key checks and graceful shutdown passed")
+        config.update(appName="North Wind", session={"expiresIn": 7200},
+                      password={"minLength": 16}, mfa={"recoveryCodeCount": 6})
+        Path(directory, "test.json").write_text(json.dumps(config))
+        with running(directory, port, env):
+            registration["password"] = "twelve chars"
+            request(port, "/api/auth/sign-up/email", 400, data=registration)
+            registration["password"] = "a longer test password"
+            start = int(time.time())
+            cookie, body = request(port, "/api/auth/sign-up/email", 200, data=registration)
+            assert start + 7200 <= json.loads(body)["expires_at"] <= int(time.time()) + 7200
+            _, body = request(port, "/api/auth/mfa/setup", 200, cookie, {"code": ""})
+            setup = json.loads(body)
+            assert "issuer=North%20Wind&" in setup["uri"]
+            _, body = request(port, "/api/auth/mfa/confirm", 200, cookie, {"code": totp(setup["secret"])})
+            assert len(json.loads(body)["codes"]) == 6
+        config["password"]["allowRegistration"] = False
+        Path(directory, "test.json").write_text(json.dumps(config))
+        with running(directory, port, env):
+            request(port, "/api/auth/sign-up/email", 403, data=registration)
+            assert json.loads(request(port, "/api/auth/get-session", 200, cookie)[1]) is not None
+    print("Persistence, policy overrides, rate limits, revocation, MFA, key checks and graceful shutdown passed")
 
 
 if __name__ == "__main__":

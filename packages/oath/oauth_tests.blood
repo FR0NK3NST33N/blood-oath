@@ -47,7 +47,9 @@ test "social HTTP login requires the browser cookie and only allows a single cal
         let path = "callback/github?code=some%26code&state=$state"
         assert handle_with_social(wire_request("GET", path, "", "")?, ORIGIN).status == 400
         assert http.ClientStubCtrl.requests().is_empty()
-        let result = handle_with_social(wire_request("GET", path, auth, "")?, ORIGIN)
+        let policy = Policy { session: SessionConfig { expires_in: 1234 } }
+        let result = handle_with_social(wire_request("GET", path, auth, "")?, ORIGIN, RateLimits {}, policy)
+        assert result.headers.contains("Max-Age=1234;")
         assert result.status == 303
         assert (result.header("Location") ?? "") == "/"
         assert result.headers.contains("__Host-oath-oauth=;")

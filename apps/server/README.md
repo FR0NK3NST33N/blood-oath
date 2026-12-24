@@ -33,7 +33,7 @@ The first session lookup returns the user and expiry. The second returns JSON `n
 
 ## Configuration
 
-Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitly. Supply the six required fields. The optional `rateLimits` object supports partial overrides. Unknown keys are rejected.
+Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitly. Supply the six required fields. The optional [authentication policy fields](../../docs/configuration.md) and `rateLimits` support partial overrides. Unknown keys are rejected.
 
 | Field | Meaning |
 | --- | --- |

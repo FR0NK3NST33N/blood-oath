@@ -10,11 +10,12 @@ priv fn factor_for(id: str) -> Option<Factor> needs { sql.Db } fails { sql.Error
 }
 
 /// Called under the same write lock as the credential check and session insert.
-priv fn first_factor(user: User, token: str, hash: str) -> SignIn
+priv fn first_factor(user: User, token: str, hash: str, policy: Policy) -> SignIn
     needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
-    if factor_for(user.id)?.is_none() { return .SignedIn(issue(user, token, hash)?) }
+    if !policy.valid() { fail .Unavailable }
+    if factor_for(user.id)?.is_none() { return .SignedIn(issue(user, token, hash, policy)?) }
     let key = digest(token)
-    let expires = now() + CHALLENGE_SECONDS
+    let expires = now() + policy.mfa.challenge_expires_in
     let n = sql"INSERT INTO oath_challenges(digest,user_id,expires_at) SELECT $key,id,$expires FROM oath_users WHERE id=${user.id} AND password_hash=$hash".exec()?
     if n != 1 { fail .InvalidCredentials }
     .Challenge(token.clone())
@@ -22,11 +23,11 @@ priv fn first_factor(user: User, token: str, hash: str) -> SignIn
 
 /// Charge failures across challenges, including replacement attempts. A rejected
 /// code must commit this write, so callers return None instead of rolling back.
-priv fn allow_attempt(id: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn allow_attempt(id: str, policy: Policy) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let time = now()
     let expires = time + CHALLENGE_SECONDS
     let _ = sql"DELETE FROM oath_attempts WHERE user_id=$id AND expires_at<=$time".exec()?
-    let n = sql"INSERT INTO oath_attempts(user_id,attempts,expires_at) VALUES($id,1,$expires) ON CONFLICT(user_id) DO UPDATE SET attempts=attempts+1 WHERE attempts<5".exec()?
+    let n = sql"INSERT INTO oath_attempts(user_id,attempts,expires_at) VALUES($id,1,$expires) ON CONFLICT(user_id) DO UPDATE SET attempts=attempts+1 WHERE attempts<${policy.mfa.max_attempts}".exec()?
     n == 1
 }
 
@@ -47,8 +48,9 @@ priv fn prove(key: MfaKey, id: str, factor: Factor, code: str) -> bool
     sql"UPDATE oath_mfa SET last_step=$step WHERE user_id=$id AND last_step<$step".exec()? == 1
 }
 
-pub fn complete_mfa(key: MfaKey, challenge: str, code: str) -> Login
+pub fn complete_mfa(key: MfaKey, challenge: str, code: str, policy: Policy = Policy {}) -> Login
     needs { sql.Db, std.sys.Clock, std.sys.Random } fails { Error } {
+    if !policy.valid() { fail .Unavailable }
     if challenge.len() != 64 { fail .InvalidCode }
     let hashed = digest(challenge)
     let token = random_hex(32)?
@@ -58,12 +60,12 @@ pub fn complete_mfa(key: MfaKey, challenge: str, code: str) -> Login
             let found = sql"SELECT u.id,u.email,u.name,u.password_hash FROM oath_challenges c JOIN oath_users u ON u.id=c.user_id WHERE c.digest=$hashed AND c.expires_at>$time".query_opt<Account>()?
             let .Some(row) = found else { return .None }
             let .Some(factor) = factor_for(row.id)? else { return .None }
-            if !allow_attempt(row.id)? || !prove(key, row.id, factor, code)? { return .None }
+            if !allow_attempt(row.id, policy)? || !prove(key, row.id, factor, code)? { return .None }
             let n = sql"DELETE FROM oath_challenges WHERE digest=$hashed".exec()?
             if n != 1 { fail .InvalidCode }
             accepted(row.id)?
             let user = User { id: row.id.clone(), email: row.email.clone(), name: row.name.clone() }
-            .Some(issue(user, token, row.password_hash)?)
+            .Some(issue(user, token, row.password_hash, policy)?)
         }
     }) catch {
         _ => { fail .Unavailable }
@@ -87,26 +89,33 @@ pub fn mfa_enabled(token: str) -> bool needs { sql.Db, std.sys.Clock } fails { E
     found.is_some()
 }
 
+@derive(Copy, sql.Row)
+priv struct Started { pub created_at: i64 }
+
 /// Fresh sign-in is required. For replacement, supply a current code from the
 /// old factor. The old factor remains active until confirmation succeeds.
-pub fn begin_enrollment(key: MfaKey, token: str, current: str) -> Enrollment
+pub fn begin_enrollment(key: MfaKey, token: str, current: str, policy: Policy = Policy {}) -> Enrollment
     needs { sql.Db, std.sys.Clock, std.sys.Random } fails { Error } {
     let .Ok(seed) = try std.sys.Random.bytes(20) else { fail .Unavailable }
+    if !policy.valid() { fail .Unavailable }
     let session_key = digest(token)
     let result = sql.tx_write(|mut tx: sql.Tx| -> Option<Enrollment> {
         provide { sql.InTx(tx.id()) } {
             let .Some(session) = get_session(token)? else { fail .InvalidSession }
-            let expires = now() + CHALLENGE_SECONDS
-            if session.expires_at - SESSION_SECONDS + CHALLENGE_SECONDS <= now() { fail .InvalidSession }
+            let expires = now() + policy.mfa.challenge_expires_in
+            let started = sql"SELECT created_at FROM oath_session_times WHERE digest=$session_key".query_opt<Started>()?
+            let created = if started is .Some(row) { row.created_at } else { session.expires_at - SESSION_SECONDS }
+            if created + CHALLENGE_SECONDS <= now() { fail .InvalidSession }
             let id = session.user.id.clone()
             if factor_for(id)? is .Some(previous) {
-                if !allow_attempt(id)? || !prove(key, id, previous, current)? { return .None }
+                if !allow_attempt(id, policy)? || !prove(key, id, previous, current)? { return .None }
                 accepted(id)?
             }
             let pending = seal_seed(key, id, seed)?
             let _ = sql"INSERT OR REPLACE INTO oath_setup(user_id,session_digest,nonce,sealed,expires_at) VALUES($id,$session_key,${pending.nonce},${pending.sealed},$expires)".exec()?
             let secret = std.enc.base32_str(seed, .StandardNoPad)
-            let uri = "otpauth://totp/Blood%20Oath:${component(session.user.email)}?secret=$secret&issuer=Blood%20Oath&algorithm=SHA1&digits=6&period=30"
+            let issuer = if policy.mfa.issuer.is_empty() { component(policy.app_name) } else { component(policy.mfa.issuer) }
+            let uri = "otpauth://totp/${issuer}:${component(session.user.email)}?secret=$secret&issuer=$issuer&algorithm=SHA1&digits=6&period=30"
             .Some(Enrollment { secret, uri })
         }
     }) catch {
@@ -117,8 +126,9 @@ pub fn begin_enrollment(key: MfaKey, token: str, current: str) -> Enrollment
     setup
 }
 
-pub fn confirm_enrollment(key: MfaKey, token: str, code: str) -> RecoveryCodes
+pub fn confirm_enrollment(key: MfaKey, token: str, code: str, policy: Policy = Policy {}) -> RecoveryCodes
     needs { sql.Db, std.sys.Clock, std.sys.Random } fails { Error } {
+    if !policy.valid() { fail .Unavailable }
     let session_key = digest(token)
     let result = sql.tx_write(|mut tx: sql.Tx| -> Option<RecoveryCodes> {
         provide { sql.InTx(tx.id()) } {
@@ -127,7 +137,7 @@ pub fn confirm_enrollment(key: MfaKey, token: str, code: str) -> RecoveryCodes
             let time = now()
             let found = sql"SELECT nonce,sealed,-1 AS last_step FROM oath_setup WHERE user_id=$id AND session_digest=$session_key AND expires_at>$time".query_opt<Factor>()?
             let .Some(pending) = found else { return .None }
-            if !allow_attempt(id)? { return .None }
+            if !allow_attempt(id, policy)? { return .None }
             let seed = open_seed(key, id, pending)?
             let step = matching_step(seed.view_of(), code, time, -1)
             if step < 0 { return .None }
@@ -138,7 +148,7 @@ pub fn confirm_enrollment(key: MfaKey, token: str, code: str) -> RecoveryCodes
             let _ = sql"DELETE FROM oath_sessions WHERE user_id=$id AND digest<>$session_key".exec()?
             let _ = sql"INSERT OR REPLACE INTO oath_mfa(user_id,nonce,sealed,last_step) VALUES($id,${pending.nonce},${pending.sealed},$step)".exec()?
             let codes = Vec.new<str>()
-            for _ in 0..10 {
+            for _ in 0..policy.mfa.recovery_code_count {
                 let recovery = random_hex(16)?
                 let hashed = digest("recovery.$id.$recovery")
                 let _ = sql"INSERT INTO oath_recovery(digest,user_id) VALUES($hashed,$id)".exec()?

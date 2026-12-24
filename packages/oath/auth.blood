@@ -81,6 +81,10 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
             user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             expires_at BIGINT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS oath_session_times (
+            digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
+            created_at BIGINT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS oath_mfa (
             user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             nonce TEXT NOT NULL, sealed TEXT NOT NULL, last_step BIGINT NOT NULL
@@ -150,8 +154,8 @@ priv fn random_hex(size: u64) -> str needs { std.sys.Random } fails { Error } {
     std.enc.hex_str(bytes)
 }
 
-priv fn validate_password(password: str) fails { Error } {
-    if password.len() < 8 || password.len() > 1024 { fail .InvalidPassword }
+priv fn validate_password(password: str, minimum: u64) fails { Error } {
+    if password.len() < minimum || password.len() > 1024 { fail .InvalidPassword }
 }
 
 priv fn hash_password(password: str, salt: str) -> str fails { Error } {
@@ -159,13 +163,14 @@ priv fn hash_password(password: str, salt: str) -> str fails { Error } {
     std.enc.hex_str(hash)
 }
 
-pub fn sign_up(name: str, email: str, password: str) -> Login
+pub fn sign_up(name: str, email: str, password: str, policy: Policy = Policy {}) -> Login
     needs { sql.Db, std.sys.Random, std.sys.Clock }
     fails { Error } {
+    if !policy.valid() || !policy.password.allow_registration { fail .Unavailable }
     let key = email_key(email)?
     let display = name.trim()
     if display.is_empty() || display.len() > 128 { fail .InvalidName }
-    validate_password(password)?
+    validate_password(password, policy.password.min_length)?
     let id = random_hex(16)?
     let salt = random_hex(16)?
     let hash = hash_password(password, salt)?
@@ -175,7 +180,7 @@ pub fn sign_up(name: str, email: str, password: str) -> Login
         if n == 0 { fail .EmailTaken }
         let user = User { id: id.clone(), email: key.clone(), name: display.clone() }
         provide { sql.InTx(tx.id()) } {
-            issue(user, token, hash)?
+            issue(user, token, hash, policy)?
         }
     }) catch {
         Error.EmailTaken => { fail .EmailTaken }
@@ -209,14 +214,14 @@ priv fn verify(key: str, password: str) -> Credential needs { sql.Db } fails { E
     row
 }
 
-pub fn sign_in(email: str, password: str) -> Login
+pub fn sign_in(email: str, password: str, policy: Policy = Policy {}) -> Login
     needs { sql.Db, std.sys.Random, std.sys.Clock }
     fails { Error } {
-    let .SignedIn(login) = begin_sign_in(email, password)? else { fail .MfaRequired }
+    let .SignedIn(login) = begin_sign_in(email, password, policy)? else { fail .MfaRequired }
     login
 }
 
-pub fn begin_sign_in(email: str, password: str) -> SignIn
+pub fn begin_sign_in(email: str, password: str, policy: Policy = Policy {}) -> SignIn
     needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
     let .Ok(key) = try email_key(email) else { fail .InvalidCredentials }
     let row = verify(key, password)?
@@ -224,7 +229,7 @@ pub fn begin_sign_in(email: str, password: str) -> SignIn
     let token = random_hex(32)?
     sql.tx_write(|mut tx: sql.Tx| -> SignIn {
         provide { sql.InTx(tx.id()) } {
-            first_factor(user, token, row.password_hash)?
+            first_factor(user, token, row.password_hash, policy)?
         }
     }) catch {
         Error.InvalidCredentials => { fail .InvalidCredentials }
@@ -233,11 +238,12 @@ pub fn begin_sign_in(email: str, password: str) -> SignIn
 }
 
 /// Replace all sessions with one fresh login, atomically with the password update.
-pub fn change_password(token: str, current: str, replacement: str) -> Login
+pub fn change_password(token: str, current: str, replacement: str, policy: Policy = Policy {}) -> Login
     needs { sql.Db, std.sys.Random, std.sys.Clock } fails { Error } {
     let .Ok(found) = try get_session(token) else { fail .Unavailable }
     let .Some(session) = found else { fail .InvalidSession }
-    validate_password(replacement)?
+    if !policy.valid() { fail .Unavailable }
+    validate_password(replacement, policy.password.min_length)?
     let row = verify(session.user.email, current)?
     let salt = random_hex(16)?
     let hash = hash_password(replacement, salt)?
@@ -252,7 +258,7 @@ pub fn change_password(token: str, current: str, replacement: str) -> Login
         let _ = tx.exec(sql"DELETE FROM oath_mail WHERE user_id=${row.id}")?
         let _ = tx.exec(sql"DELETE FROM oath_sessions WHERE user_id=${row.id}")?
         provide { sql.InTx(tx.id()) } {
-            issue(session.user, fresh, hash)?
+            issue(session.user, fresh, hash, policy)?
         }
     }) catch {
         Error.InvalidSession => { fail .InvalidSession }

@@ -1,0 +1,62 @@
+namespace oath
+
+@derive(Copy, std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields: true)
+pub struct SessionConfig {
+    pub expires_in: i64 = SESSION_SECONDS,
+}
+
+@derive(Copy, std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields: true)
+pub struct PasswordConfig {
+    pub min_length: u64 = 8,
+    pub allow_registration: bool = true,
+}
+
+@derive(Copy, std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields: true)
+pub struct EmailConfig {
+    pub verification_expires_in: i64 = 3600,
+    pub reset_expires_in: i64 = 900,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields: true)
+pub struct MfaConfig {
+    pub issuer: str = "",
+    pub challenge_expires_in: i64 = CHALLENGE_SECONDS,
+    pub recovery_code_count: u64 = 10,
+    pub max_attempts: i64 = 5,
+}
+
+/// Durations are expressed in seconds. Empty issuer inherits the app name.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields: true)
+pub struct Policy {
+    pub app_name: str = "Blood Oath",
+    pub session: SessionConfig = SessionConfig {},
+    pub password: PasswordConfig = PasswordConfig {},
+    pub email: EmailConfig = EmailConfig {},
+    pub mfa: MfaConfig = MfaConfig {},
+}
+
+priv fn valid_label(label: str) -> bool {
+    if label.trim().is_empty() || label.trim() != label || label.contains(":") || label.len() > 64 { return false }
+    for b in std.bytes.of_str(label) {
+        if b < 32 || b == 127 { return false }
+    }
+    true
+}
+
+pub fn Policy.valid(policy: Policy) -> bool {
+    // Leave enough room in the largest QR symbol for a fully escaped address.
+    let issuer = if policy.mfa.issuer.is_empty() { component(policy.app_name) } else { component(policy.mfa.issuer) }
+    issuer.len() <= 48 && valid_label(policy.app_name) && (policy.mfa.issuer.is_empty() || valid_label(policy.mfa.issuer)) &&
+        policy.session.expires_in >= 1 && policy.session.expires_in <= 31536000 &&
+        policy.password.min_length >= 8 && policy.password.min_length <= 1024 &&
+        policy.email.verification_expires_in >= 1 && policy.email.verification_expires_in <= 86400 &&
+        policy.email.reset_expires_in >= 1 && policy.email.reset_expires_in <= 3600 &&
+        policy.mfa.challenge_expires_in >= 1 && policy.mfa.challenge_expires_in <= 900 &&
+        policy.mfa.recovery_code_count >= 1 && policy.mfa.recovery_code_count <= 32 &&
+        policy.mfa.max_attempts >= 1 && policy.mfa.max_attempts <= 10
+}

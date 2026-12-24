@@ -79,7 +79,7 @@ priv layer Api: http.App needs { sql.Db, std.sys.Clock, std.sys.Random } {
         if http.unmatched_response(req) is .Some(reply) { return reply }
         if oath.is_auth_route(req.route_id) {
             let config = auth_config()
-            return oath.handle(req, config.origin, config.rate_limits)
+            return oath.handle(req, config.origin, config.rate_limits, config.policy)
         }
         protected_request(req).with_header("Cache-Control", "no-store")
     }
