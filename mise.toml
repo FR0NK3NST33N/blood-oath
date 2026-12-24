@@ -108,3 +108,8 @@ run = "python3 -B scripts/release.py"
 description = "Check SQLite upgrades, failure recovery and concurrent session traffic"
 depends = ["build-server"]
 run = "python3 -B apps/server/migrations.py && python3 -B apps/server/resilience.py"
+
+[tasks.verify-plugins]
+description = "Exercise plugin dependencies, route selection and retained state"
+depends = ["build-server"]
+run = "python3 -B apps/server/plugin_smoke.py"

@@ -12,7 +12,7 @@ priv layer Server(config: oath.Config, host: str): http.App
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        if http.unmatched_response(req) is .Some(reply) { return reply }
+        if http.unmatched_response(req) is .Some(reply) { return reply.with_header("Cache-Control", "no-store") }
         if req.route_id == 1 { return http.Response.empty(204).with_header("Cache-Control", "no-store") }
         if req.route_id == 2 {
             let check = try sql"SELECT id FROM oath_users LIMIT 1".query_opt<Probe>()
@@ -122,6 +122,10 @@ pub fn main() fails { oath.Error, ConfigError, sql.Error, std.sys.IoError, std.M
                 load(["serve", args[size].clone(), args[size + 1].clone()])?
             }
             let _ = validate(settings)?
+            let plugins = settings.plugins.resolved()
+            if (args[0] == "key" && !plugins.api_keys) || (args[0] == "service" && !plugins.services) {
+                fail ConfigError.PluginDisabled
+            }
             if settings.database_driver == "postgres" {
                 let pool = postgres_settings()?
                 provide { sql.pg.Open(pool) } { manage(args, status_only)? }
@@ -137,7 +141,7 @@ pub fn main() fails { oath.Error, ConfigError, sql.Error, std.sys.IoError, std.M
         let host = validate(settings)?
         let mailer = relay_config(settings)?
         let enabled = provide { http.DnsLookup, http.ClientFetch(.{}) } { providers(settings)? }
-        let config = oath.Config { oauth_clients: settings.oauth_clients.clone(), hosted_ui: settings.hosted_ui, ui_theme: settings.ui_theme.clone(), appearance: settings.appearance.clone(), mail: settings.mail, origin: settings.origin.clone(), providers: enabled, policy: auth_policy(settings), rate_limits: settings.rate_limits }
+        let config = oath.Config { plugins: settings.plugins, oauth_clients: settings.oauth_clients.clone(), hosted_ui: settings.hosted_ui, ui_theme: settings.ui_theme.clone(), appearance: settings.appearance.clone(), mail: settings.mail, origin: settings.origin.clone(), providers: enabled, policy: auth_policy(settings), rate_limits: settings.rate_limits }
         if std.sys.Env.var("OATH_MFA_KEY") is .Some(hex) {
             let .Ok(key) = try oath.mfa_key(hex) else { fail .InvalidMfaKey }
             config.mfa = .Some(key)

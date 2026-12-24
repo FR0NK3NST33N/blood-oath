@@ -1,0 +1,21 @@
+namespace oath
+
+/// Explicit selections start empty. Omitted configuration preserves existing applications.
+@derive(Copy, std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields: true)
+pub struct Plugins {
+    pub services: bool = false,
+    pub api_keys: bool = false,
+}
+
+pub fn Plugins.resolved(selection: Plugins) -> Plugins {
+    let enabled = selection
+    if enabled.api_keys { enabled.services = true }
+    enabled
+}
+
+priv fn mount_plugins(mut b: http.RouterBuilder, selection: Plugins) fails { http.RouteConflict } {
+    let enabled = selection.resolved()
+    if enabled.api_keys { b.add(.Get, "/api/auth/get-api-key", 1031)? }
+    if enabled.services { b.add(.Get, "/api/auth/get-subject", 1030)? }
+}

@@ -8,6 +8,7 @@ pub struct Config {
     pub rate_limits: RateLimits = RateLimits {},
     pub openid: Option<OpenIdKeys> = .None,
     pub oauth_clients: Vec<OAuthClient> = [],
+    pub plugins: Plugins = Plugins { services: true, api_keys: true },
     pub hosted_ui: bool = false,
     pub appearance: Appearance = Appearance {},
     pub ui_theme: str = "ruby",
@@ -65,8 +66,7 @@ pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConfli
         b.add(.Get, "/auth/app.js", 1034)?
         b.add(.Get, "/auth/settings", 1035)?
     }
-    b.add(.Get, "/api/auth/get-api-key", 1031)?
-    b.add(.Get, "/api/auth/get-subject", 1030)?
+    mount_plugins(mut b, config.plugins)?
     b.add(.Get, "/api/auth/get-session", 1000)?
     b.add(.Post, "/api/auth/sign-in/email", 1001)?
     b.add(.Post, "/api/auth/sign-up/email", 1002)?

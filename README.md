@@ -574,7 +574,7 @@ Run `python3 -B scripts/release.py` to package the committed server, Docker imag
 
 ### Replay models
 
-The replay test explores all states in the finite [authentication models](packages/oath/replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). Each case checks its invariants and reachable state count.
+Six tests cover seven cases because email confirmation and reset use the same model with different actions. The replay suite explores all states in the finite [authentication models](packages/oath/replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). Each case checks its invariants and reachable state count.
 
 | Case | States | Property |
 | --- | ---: | --- |
@@ -583,6 +583,7 @@ The replay test explores all states in the finite [authentication models](packag
 | Password reset | 32 | Two callers may pass the initial lookup. Only one can commit. |
 | MFA proof | 6 | Two challenges sharing a code cannot both issue sessions. |
 | Password rotation | 7 | An old password check cannot create a session or challenge after a change or reset. |
+| OAuth grant and refresh | 8 | One code exchange and up to two refresh rotations. Replaying a spent code or refresh token revokes the modeled grant. |
 | Recovery transaction | 26 | Proof consumption, session issuance and audit records commit together. Rollback permits a retry. Revocation closes the challenges and any session they issued. |
 
 <details>
@@ -599,6 +600,8 @@ The models assume atomic database claims. The recovery model gives one writer ex
 See [authentication events](docs/events.md) for the redacted audit stream, `oath.EventSink` hooks, retention and cursor handling. Direct `sign_out` calls now require `std.sys.Clock` alongside `sql.Db` to timestamp the event.
 
 ## Configuration
+
+[Select built-in plugins](docs/configuration.md#select-plugins) to control service and API key routes in either deployment mode.
 
 See the [shared policy guide](docs/configuration.md) for app identity, session lifetime, password registration, email token lifetimes and MFA options. The documented route behavior assumes default settings.
 

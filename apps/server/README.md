@@ -95,6 +95,7 @@ Override individual [policy fields](../../docs/configuration.md) or `rateLimits`
 | --- | --- |
 | `openidProvider` | Defaults to false. Enable [OpenID Connect issuance](../../docs/openid-provider.md) with `oauthClients`, `hostedUi`, `OATH_OIDC_KEY_FILE` and OpenSSL. Proxy `/.well-known/openid-configuration` too. |
 | `oauthClients` | Empty by default. Register public clients for the [OAuth issuer](../../docs/issuer.md). Requires `hostedUi` and proxying `/oauth/*`. |
+| `plugins` | [Select built-in plugins](../../docs/configuration.md#select-plugins). Omit to preserve service and API key access. Use `{}` to disable both. |
 | `hostedUi` | Defaults to false. Serve sign-in and account management at `/auth`. Proxy `/auth` and `/auth/*` alongside `/api/auth/*`. |
 | `appearance` | [Customize the hosted page](../../docs/hosted-ui.md#customize-the-page) with a layout, logo, colors, text and footer links. Defaults to a centered form with the keyhole logo. |
 | `uiTheme` | Choose `ruby` (default), `forest` or `ocean`. The page uses `appName` for branding. |

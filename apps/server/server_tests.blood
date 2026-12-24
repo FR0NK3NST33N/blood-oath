@@ -329,3 +329,21 @@ test "appearance defaults and overrides validate in both deployment modes" {
         assert (try oath.mount(mut router, config)) is .Err(_)
     }
 }
+
+test "explicit plugins start empty and API keys depend on services" {
+    let minimal = std.json.decode<Settings>(r#"{"origin":"http://localhost:8787","port":8787,"bind":"127.0.0.1","database":"test.db","plugins":{}}"#)?
+    assert !minimal.google && !minimal.github
+    assert !minimal.plugins.services && !minimal.plugins.api_keys
+    assert (try std.json.decode<oath.Plugins>(r#"{"apiKey":true}"#)) is .Err(_)
+    let legacy = configured_limits("{}")?
+    assert legacy.plugins.api_keys && legacy.plugins.services
+    for selection in [minimal.plugins, oath.Plugins { services: true }, oath.Plugins { api_keys: true }] {
+        let config = oath.Config { origin: minimal.origin.clone(), plugins: selection }
+        let builder = http.RouterBuilder.new()
+        oath.mount(mut builder, config)?
+        let routes = builder.compile()?
+        assert routes.route_pattern(1031).is_some() == selection.api_keys
+        assert routes.route_pattern(1030).is_some() == (selection.services || selection.api_keys)
+        assert routes.route_pattern(1000).is_some()
+    }
+}

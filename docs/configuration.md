@@ -9,6 +9,33 @@ Set only the fields you want to change. For example, to require 12-byte password
 }
 ```
 
+## Select plugins
+
+The standalone server and embedded router share a typed selection of built-in features. Start with user sessions only for the machine-access routes.
+
+```json
+{
+  "origin": "http://localhost:8787",
+  "bind": "127.0.0.1",
+  "port": 8787,
+  "database": "oath.db",
+  "plugins": {}
+}
+```
+
+| Selection | Machine access |
+| --- | --- |
+| Omit `plugins` | Preserve existing service and API key integrations. |
+| `"plugins": {}` | Neither machine route nor either administration command group is available. |
+| `"plugins": {"services": true}` | Enable service sessions, `get-subject` and the `service` commands. |
+| `"plugins": {"apiKeys": true}` | Also enable `get-api-key` and the `key` commands. API keys always include their service dependency. |
+
+Restart after changing the file. Use the same configuration for administrative commands. Disabling a plugin retains records. Re-enabling it can make unexpired credentials usable again. Revoke unwanted keys or disable their service first. A selection controls mounted routes and the configured CLI. It cannot restrict trusted code or another process with direct database access.
+
+Embedded apps set `plugins: oath.Plugins {}` or `plugins: oath.Plugins { api_keys: true }` on `oath.Config` and dispatch only matched routes. Provide administrative capabilities only in trusted code. Existing mail, MFA, passkey, hosted page and issuer settings still control their own features. Plugins are compiled into the application.
+
+Run `mise run verify-plugins` to check the lifecycle with disposable data.
+
 ## Server defaults
 
 The [standalone server](../apps/server/README.md#configuration) reads JSON at startup. Add any of these optional keys at the top level of [the example file](../apps/server/oath.example.json). The values below are defaults. Durations are in seconds.
