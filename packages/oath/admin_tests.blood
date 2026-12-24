@@ -1,0 +1,61 @@
+namespace oath
+
+test "admin opt-in, actor permissions and suspension survive plugin disablement" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        install()?
+        assert !table_exists("oath_suspensions")?
+        assert admin_snapshot(Plugins {})?.is_none()
+        let plugins = Plugins { admin: true }
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let id = login.session.user.id
+        let change = AdminChange { user_id: id.clone(), action: "suspend", reason: "incident" }
+        assert !admin_change(Plugins {}, .Owner, "ops", change)?
+        install(plugins)?
+        let .Some(data) = admin_snapshot(plugins)? else { assert false; return }
+        assert data.sessions[0].id == public_id(digest(login.token))
+        assert !std.json.encode(data).contains(digest(login.token))
+        assert !admin_change(plugins, .Reader, "ops", change)?
+        assert get_session(login.token)?.is_some()
+        assert admin_change(plugins, .Responder, "ops", change)?
+        assert !admin_change(plugins, .Responder, "ops", change)?
+        install(Plugins {})?
+        assert get_session(login.token)?.is_none()
+        assert (try sign_in("ada@example.org", "correct horse")) is .Err(Error.InvalidCredentials)
+        change.action = "restore"
+        assert admin_change(plugins, .Responder, "ops", change)?
+        assert get_session(login.token)?.is_none()
+        let second = sign_in("ada@example.org", "correct horse")?
+        change.action = "delete"
+        change.confirmation = id.clone()
+        assert !admin_change(plugins, .Owner, "ops", change)?
+        change.action = "suspend"
+        assert admin_change(plugins, .Responder, "ops", change)?
+        change.action = "delete"
+        assert !admin_change(plugins, .Responder, "ops", change)?
+        change.confirmation = "wrong"
+        assert !admin_change(plugins, .Owner, "ops", change)?
+        change.confirmation = id.clone()
+        assert admin_change(plugins, .Owner, "ops", change)?
+        assert get_session(second.token)?.is_none()
+        assert sql"SELECT COUNT(*) FROM oath_users".scalar<i64>()? == 0
+        assert sql"SELECT COUNT(*) FROM oath_operator_events WHERE actor='ops' AND reason='incident'".scalar<i64>()? == 4
+    }
+}
+
+test "operator revocation checks ownership and rolls back when audit fails" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        let plugins = Plugins { admin: true }
+        install(plugins)?
+        let login = sign_up("Ada", "ada@example.org", "correct horse")?
+        let change = AdminChange { user_id: "other", action: "revoke", reason: "incident", session_id: public_id(digest(login.token)) }
+        assert !admin_change(plugins, .Responder, "ops", change)?
+        change.user_id = login.session.user.id.clone()
+        sql.exec_script("CREATE TRIGGER block_audit BEFORE INSERT ON oath_operator_events BEGIN SELECT RAISE(ABORT,'fail'); END;")?
+        assert (try admin_change(plugins, .Responder, "ops", change)).is_err()
+        assert get_session(login.token)?.is_some()
+        assert sql"SELECT COUNT(*) FROM oath_events WHERE action='admin.session.revoked'".scalar<i64>()? == 0
+        sql.exec_script("DROP TRIGGER block_audit")?
+        assert admin_change(plugins, .Responder, "ops", change)?
+        assert get_session(login.token)?.is_none()
+    }
+}

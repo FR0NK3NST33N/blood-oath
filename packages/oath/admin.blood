@@ -1,0 +1,148 @@
+namespace oath
+
+priv fn suspended(id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    if !table_exists("oath_suspensions")? { return false }
+    sql"SELECT COUNT(*) FROM oath_suspensions WHERE user_id=$id".scalar<i64>()? != 0
+}
+
+@derive(Copy, Eq)
+pub enum AdminRole { Reader, Responder, Owner }
+
+pub fn AdminRole.label(role: AdminRole) -> str {
+    match role {
+        .Reader => "reader"
+        .Responder => "responder"
+        .Owner => "owner"
+    }
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct AdminChange {
+    pub action: str,
+    pub user_id: str,
+    pub session_id: str = "",
+    pub reason: str,
+    pub confirmation: str = "",
+}
+
+pub fn AdminRole.permits(role: AdminRole, action: str) -> bool {
+    if role == .Reader { return false }
+    if action == "delete" { return role == .Owner }
+    action == "suspend" || action == "restore" || action == "revoke"
+}
+
+@derive(sql.Row)
+priv struct AdminDigest { pub digest: str }
+
+priv fn apply_change(change: AdminChange) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id = change.user_id
+    if change.action == "revoke" {
+        let time = now()
+        let rows = sql"SELECT digest FROM oath_sessions WHERE user_id=$id AND expires_at>$time".query_as<AdminDigest>()?
+        for row in rows {
+            if public_id(row.digest) == change.session_id {
+                let n = sql"DELETE FROM oath_sessions WHERE digest=${row.digest} AND user_id=$id".exec()?
+                if n == 1 { return "admin.session.revoked" }
+            }
+        }
+        return ""
+    }
+    if !change.session_id.is_empty() { return "" }
+    if change.action == "suspend" {
+        let n = sql"INSERT INTO oath_suspensions(user_id) SELECT id FROM oath_users WHERE id=$id ON CONFLICT(user_id) DO NOTHING".exec()?
+        if n == 0 { return "" }
+        let _ = sql"DELETE FROM oath_sessions WHERE user_id=$id".exec()?
+        let _ = sql"DELETE FROM oath_verifying WHERE user_id=$id".exec()?
+        let _ = sql"DELETE FROM oath_challenges WHERE user_id=$id".exec()?
+        let _ = sql"DELETE FROM oath_mail WHERE user_id=$id".exec()?
+        return "admin.account.suspended"
+    }
+    if change.action == "restore" {
+        if sql"DELETE FROM oath_suspensions WHERE user_id=$id".exec()? == 1 { return "admin.account.restored" }
+        return ""
+    }
+    if change.action == "delete" && change.confirmation == id && suspended(id)? {
+        let _ = sql"DELETE FROM oath_reset_queue WHERE address IN (SELECT email FROM oath_users WHERE id=$id)".exec()?
+        if table_exists("oath_attributes")? {
+            let _ = sql"DELETE FROM oath_attributes WHERE source='user' AND owner_id=$id".exec()?
+        }
+        let n = sql"DELETE FROM oath_users WHERE id=$id".exec()?
+        if n != 1 { fail sql.Error.Constraint }
+        return "admin.account.deleted"
+    }
+    ""
+}
+
+/// The host authenticates the operator and supplies the trusted role and public actor ID.
+/// Never accept those fields from the change request. A false result changes nothing.
+pub fn admin_change(plugins: Plugins, role: AdminRole, actor: str, change: AdminChange) -> bool
+    needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !plugins.admin || !role.permits(change.action) || actor.is_empty() || actor.len() > 64 { return false }
+    if change.reason != "incident" && change.reason != "user_request" && change.reason != "policy" { return false }
+    let label = role.label()
+    let time = now()
+    sql.tx_write(|mut tx: sql.Tx| -> bool {
+        lock_auth(mut tx)?
+        provide { sql.InTx(tx.id()) } {
+            let action = apply_change(change)?
+            if action.is_empty() { return false }
+            let event = sql"INSERT INTO oath_events(occurred_at,action,user_id) VALUES($time,$action,${change.user_id}) RETURNING id".scalar<i64>()?
+            let written = sql"INSERT INTO oath_operator_events(event_id,actor,role,reason,session_id) VALUES($event,$actor,$label,${change.reason},${change.session_id})".exec()?
+            if written != 1 { fail sql.Error.Constraint }
+            true
+        }
+    })?
+}
+
+@derive(sql.Row, std.Json)
+pub struct AdminAccount {
+    pub id: str,
+    pub name: str,
+    pub email: str,
+    pub mfa: i64,
+    pub active: i64,
+    pub suspended: i64,
+}
+
+@derive(sql.Row, std.Json)
+pub struct AdminSession {
+    pub id: str,
+    pub user_id: str,
+    pub device: str,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+@derive(sql.Row, std.Json)
+pub struct AdminEvent {
+    pub occurred_at: i64,
+    pub action: str,
+    pub user_id: str,
+    pub actor: str,
+    pub role: str,
+    pub reason: str,
+    pub session_id: str,
+}
+
+@derive(std.Json)
+pub struct AdminSnapshot {
+    pub accounts: Vec<AdminAccount>,
+    pub sessions: Vec<AdminSession>,
+    pub events: Vec<AdminEvent>,
+}
+
+/// Only call after authenticating an operator. All roles have the same read access.
+pub fn admin_snapshot(plugins: Plugins) -> Option<AdminSnapshot> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !plugins.admin { return .None }
+    let time = now()
+    let legacy = SESSION_SECONDS
+    let data = sql.tx(|mut tx: sql.Tx| -> AdminSnapshot {
+        let accounts = tx.query_as<AdminAccount>(sql"SELECT u.id,u.name,u.email,CASE WHEN m.user_id IS NULL THEN 0 ELSE 1 END AS mfa,CASE WHEN a.user_id IS NULL THEN 0 ELSE 1 END AS suspended,COUNT(s.digest) AS active FROM oath_users u LEFT JOIN oath_suspensions a ON a.user_id=u.id LEFT JOIN oath_mfa m ON m.user_id=u.id LEFT JOIN oath_sessions s ON s.user_id=u.id AND s.expires_at>$time GROUP BY u.id,m.user_id,a.user_id ORDER BY active DESC,u.id")?
+        let sessions = tx.query_as<AdminSession>(sql"SELECT s.digest AS id,s.user_id,COALESCE(d.device,'Unknown device') AS device,COALESCE(t.created_at,s.expires_at-$legacy) AS created_at,s.expires_at FROM oath_sessions s LEFT JOIN oath_devices d USING(digest) LEFT JOIN oath_session_times t USING(digest) WHERE s.expires_at>$time ORDER BY created_at DESC")?
+        for session in mut sessions { session.id = public_id(session.id) }
+        let events = tx.query_as<AdminEvent>(sql"SELECT e.occurred_at,e.action,e.user_id,COALESCE(o.actor,'') AS actor,COALESCE(o.role,'') AS role,COALESCE(o.reason,'') AS reason,COALESCE(o.session_id,'') AS session_id FROM oath_events e LEFT JOIN oath_operator_events o ON o.event_id=e.id ORDER BY e.occurred_at DESC,e.id DESC LIMIT 100")?
+        AdminSnapshot { accounts, sessions, events }
+    })?
+    .Some(data)
+}

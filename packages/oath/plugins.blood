@@ -8,6 +8,7 @@ pub struct Plugins {
     pub subjects: Vec<SubjectSchema> = [],
     pub services: bool = false,
     pub api_keys: bool = false,
+    pub admin: bool = false,
 }
 
 pub fn Plugins.resolved(selection: Plugins) -> Plugins {
@@ -72,6 +73,12 @@ priv fn plugin_schemas(selection: Plugins) -> Vec<PluginSchema> {
         PluginSchema { id: "subjects", enabled: !enabled.subjects.is_empty(), steps: [
             SchemaStep { version: 1, name: "subject_fields", statements: [
                 "CREATE TABLE IF NOT EXISTS oath_attributes (source TEXT NOT NULL, owner_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(source,owner_id))",
+            ] },
+        ] },
+        PluginSchema { id: "admin", enabled: enabled.admin, steps: [
+            SchemaStep { version: 1, name: "account_controls", statements: [
+                "CREATE TABLE oath_suspensions (user_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE)",
+                "CREATE TABLE oath_operator_events (event_id BIGINT PRIMARY KEY NOT NULL REFERENCES oath_events(id) ON DELETE CASCADE, actor TEXT NOT NULL, role TEXT NOT NULL, reason TEXT NOT NULL, session_id TEXT NOT NULL)",
             ] },
         ] },
         PluginSchema { id: "apiKeys", enabled: enabled.api_keys, steps: [key_step()] },

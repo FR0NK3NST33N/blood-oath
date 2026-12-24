@@ -13,6 +13,8 @@ priv fn factor_for(id: str) -> Option<Factor> needs { sql.Db } fails { sql.Error
 priv fn first_factor(user: User, token: str, hash: str, policy: Policy) -> SignIn
     needs { sql.Db, std.sys.Clock } fails { Error, sql.Error } {
     if !policy.valid() { fail .Unavailable }
+    // A suspension survives restarting with the admin listener or plugin disabled.
+    if suspended(user.id)? { fail .InvalidCredentials }
     if policy.password.require_email_verification && !email_verified(user)? {
         let key = digest(token)
         let expires = now() + policy.email.verification_expires_in
