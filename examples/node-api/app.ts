@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage } from "node:http";
-import { OathClient, OathUnavailable } from "../src/index.js";
+import { OathClient, OathUnavailable } from "blood-oath";
 
 async function readNote(req: IncomingMessage): Promise<string | null> {
   if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") return null;

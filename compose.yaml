@@ -9,7 +9,7 @@ services:
       - "127.0.0.1:8787:8787"
     volumes:
       - ./data:/data
-      - ./server/container.json:/etc/oath.json:ro
+      - ./apps/server/container.json:/etc/oath.json:ro
     read_only: true
     cap_drop: [ALL]
     security_opt:

@@ -3,7 +3,6 @@ import { once } from "node:events";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { test, type TestContext } from "node:test";
 import { OathClient, OathUnavailable } from "../src/index.js";
-import { createApp } from "../sample/app.js";
 
 const origin = "https://app.example.org";
 const cookie = "__Host-oath=" + "a".repeat(64);
@@ -102,15 +101,4 @@ test("deadline covers both headers and stalled bodies", { timeout: 3000 }, async
     }, 100);
     await assert.rejects(client.getSession(cookie), OathUnavailable);
   }
-});
-
-test("the backend returns 503 on a dropped connection and 401 without a cookie", async t => {
-  const client = await fixture(t, req => req.socket.destroy());
-  const port = await listen(t, createApp(client));
-  const url = "http://localhost:" + port + "/api/me";
-  assert.equal((await fetch(url)).status, 401);
-  const response = await fetch(url, { headers: { cookie } });
-  assert.equal(response.status, 503);
-  assert.equal(response.headers.get("cache-control"), "no-store");
-  assert(!((await response.text()).includes(cookie)));
 });

@@ -6,7 +6,7 @@
 *.exp
 *.o
 *.obj
-example/oath.db*
+apps/playground/oath.db*
 .env
 .env.local
 
@@ -17,3 +17,6 @@ example/oath.db*
 /clients/typescript/node_modules/
 /clients/typescript/dist/
 /clients/typescript/*.tgz
+/examples/node-api/node_modules/
+/examples/node-api/dist/
+example/oath.db*

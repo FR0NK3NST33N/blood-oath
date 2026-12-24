@@ -25,6 +25,6 @@ Use the stable user ID to scope application data. Names and emails are profile f
 
 ## Failure and freshness
 
-Check each protected request with a fresh lookup. Never reuse the last successful result on failure. Treat non-200 statuses, redirects, transport failures, timeouts, wrong media types, invalid UTF-8, invalid JSON and schema violations as unavailable. The Node implementation imposes a 16 KiB body limit and a three-second default deadline including body reads. The [example backend](../../clients/typescript/sample/app.ts) returns 401 for anonymous requests and 503 for unavailable authentication.
+Check each protected request with a fresh lookup. Never reuse the last successful result on failure. Treat non-200 statuses, redirects, transport failures, timeouts, wrong media types, invalid UTF-8, invalid JSON and schema violations as unavailable. The Node implementation imposes a 16 KiB body limit and a three-second default deadline including body reads. The [example backend](../../examples/node-api/app.ts) returns 401 for anonymous requests and 503 for unavailable authentication.
 
-The [integration test](../../clients/typescript/test/integration.test.ts) checks authenticated and anonymous responses from the compiled Blood server against the schema and exercises revocation across independent clients.
+The [integration test](../../examples/node-api/integration.test.ts) checks authenticated and anonymous responses from the compiled Blood server against the schema and exercises revocation across independent clients.

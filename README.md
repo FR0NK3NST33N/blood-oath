@@ -25,7 +25,7 @@ The initial fetch records package provenance on a new machine. `mise run verify`
 
 ## Standalone authentication server
 
-Run `mise run serve` to start the persistent JSON API at `http://localhost:8787`. Use `mise run build-server` to create `bin/oath`. See the [server guide](server/README.md) for the CLI, configuration, Docker Compose, reverse proxy setup and a session walkthrough. The standalone server has no demo UI or mailer.
+Run `mise run serve` to start the persistent JSON API at `http://localhost:8787`. Use `mise run build-server` to create `bin/oath`. See the [server guide](apps/server/README.md) for the CLI, configuration, Docker Compose, reverse proxy setup and a session walkthrough. The standalone server has no demo UI or mailer.
 
 ## Use Oath from Node.js
 
@@ -33,7 +33,7 @@ Run `mise run serve` and `mise run notes` in separate terminals. Follow the [Typ
 
 ## Embed Oath in a Blood service
 
-Run `mise run projects` for a [protected projects API and curl walkthrough](projects/README.md). The [application](projects/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](example/main.blood) adds OAuth and optional mail delivery.
+Run `mise run projects` for a [protected projects API and curl walkthrough](examples/blood-api/README.md). The [application](examples/blood-api/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](apps/playground/main.blood) adds OAuth and optional mail delivery.
 
 In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1021 for Oath.
 
@@ -57,14 +57,14 @@ Run `mise run demo` and open [http://localhost:14317](http://localhost:14317). U
 - **Linked accounts** appear under **Sign-in methods**. Verify a password account in the simulated inbox, then select **Link** beside Google or GitHub. Sign out and sign in through that provider to check the user ID. Use **Unlink** to disconnect it. Start with a fresh simulation if another account already owns the fixture.
 - **Two-step sign-in** is available in simulation. Within five minutes of signing in, open **Two-step sign-in**, select **Set up authenticator** and add the key to a test authenticator app. Confirm with its six-digit code, save all ten recovery codes, then sign out. Wait for a new code before signing in again. Restarting the demo discards both the database and the encryption key.
 - **Active sessions** lists each sign-in separately. Sign in to the same account in a second browser or private window. Open **Active sessions** in the first browser and choose **Sign out** beside the other session. Refresh the second window to confirm it has been signed out.
-- **Live OAuth** uses a separate persistent database at `example/oath.db`. Stop the demo first with Ctrl-C. Export one or both credential pairs in the server shell, then run `mise run example`. Only configured providers are enabled. Email registration, sign-in, session details and sign-out work in both modes.
+- **Live OAuth** uses a separate persistent database at `apps/playground/oath.db`. Stop the demo first with Ctrl-C. Export one or both credential pairs in the server shell, then run `mise run example`. Only configured providers are enabled. Email registration, sign-in, session details and sign-out work in both modes.
 
 | Provider | Environment variables | Exact authorized callback |
 | --- | --- | --- |
 | [Google web application](https://developers.google.com/identity/protocols/oauth2/web-server) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `http://localhost:14317/api/auth/callback/google` |
 | [GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | `http://localhost:14317/api/auth/callback/github` |
 
-Keep client secrets on the server. Use test accounts. An ordinary sign-in never links accounts by matching email. See the [Blood server](example/main.blood) and [single-page UI](example/index.html).
+Keep client secrets on the server. Use test accounts. An ordinary sign-in never links accounts by matching email. See the [Blood server](apps/playground/main.blood) and [single-page UI](apps/playground/index.html).
 
 ## Library API
 
@@ -91,7 +91,7 @@ Run `install()` at startup. It creates missing tables and indexes. Keep the data
 - `sign_out(token)` is idempotent. `revoke_sessions(token)` requires an active session and signs that user out everywhere.
 - Call `purge_expired()` periodically to reclaim storage. It also removes expired email tokens and OAuth attempts and returns the number of deleted sessions. Expiry is enforced even when cleanup has never run.
 
-See [auth_tests.blood](auth_tests.blood) for complete examples including error handling.
+See [auth_tests.blood](packages/oath/auth_tests.blood) for complete examples including error handling.
 
 ## Email verification and recovery
 
@@ -102,7 +102,7 @@ The host application supplies a mailer and mounts the routes below. Keep each re
 - Queue `request_password_reset(email)` behind a uniform public response. Unknown addresses and social-only accounts return `.None` to the worker. Mail the token when present. Call `reset_password(token, replacement)` within 15 minutes. Success revokes every session and requires a fresh sign-in.
 - Only the latest token for each purpose works. The database stores digests. Password changes and resets cancel both types of pending token.
 
-Rate-limit requests and submissions. Build links from a trusted HTTPS origin, keep secrets out of access logs and use POST for confirmation. See [email_tests.blood](email_tests.blood) and the [OWASP recovery guidance](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+Rate-limit requests and submissions. Build links from a trusted HTTPS origin, keep secrets out of access logs and use POST for confirmation. See [email_tests.blood](packages/oath/email_tests.blood) and the [OWASP recovery guidance](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
 ## HTTP
 
@@ -119,15 +119,15 @@ Pass the incoming `http.Request` to `oath.handle(req, "https://app.example.org")
 | POST `/sign-out` | — | 204, clears cookie |
 | POST `/revoke-sessions` | — | 204, clears cookie |
 
-The `__Host-oath` cookie uses Secure, HttpOnly, SameSite=Lax and Path=/. Responses use `Cache-Control: no-store`. Invalid credentials return 401. Duplicate registration returns 409, which reveals whether an email is registered. See [http_tests.blood](http_tests.blood) for wire-format examples.
+The `__Host-oath` cookie uses Secure, HttpOnly, SameSite=Lax and Path=/. Responses use `Cache-Control: no-store`. Invalid credentials return 401. Duplicate registration returns 409, which reveals whether an email is registered. See [http_tests.blood](packages/oath/http_tests.blood) for wire-format examples.
 
 Both session management endpoints return 401 for an invalid caller. Individual revocation returns 400 for a malformed ID and 404 when no other active session matches. Use `/sign-out` to end the current session.
 
-Run `install()` on existing databases to add the optional device labels. HTTP sign-ins derive a display hint from the User-Agent without storing the raw header or IP address. The label can be inaccurate or spoofed. Direct API logins and older sessions display “Unknown device”. Revocation applies to one sign-in, even if another session uses the same device. See [session tests](sessions_tests.blood).
+Run `install()` on existing databases to add the optional device labels. HTTP sign-ins derive a display hint from the User-Agent without storing the raw header or IP address. The label can be inaccurate or spoofed. Direct API logins and older sessions display “Unknown device”. Revocation applies to one sign-in, even if another session uses the same device. See [session tests](packages/oath/sessions_tests.blood).
 
 ### Two-step sign-in
 
-MFA is opt-in per account. The demo generates a temporary encryption key. For persistent use, configure a stable [server key](server/README.md#authenticator-key). Upgrade every process sharing the database before enabling MFA. Older binaries do not check the new tables.
+MFA is opt-in per account. The demo generates a temporary encryption key. For persistent use, configure a stable [server key](apps/server/README.md#authenticator-key). Upgrade every process sharing the database before enabling MFA. Older binaries do not check the new tables.
 
 For embedded use, pass a random 32-byte key encoded as 64 hexadecimal characters to `oath.mfa_key`. Set `config.mfa = .Some(key)` before mounting. Call `oath.check_mfa_key(config.mfa)` after `install()` on startup. Dispatch `oath.is_mfa_route(req.route_id)` requests to `oath.handle_mfa(req, config.origin, key)` before dispatching other auth routes.
 
@@ -144,9 +144,9 @@ Start setup within five minutes of signing in. The pending setup lasts five minu
 
 For enrolled users, a valid password returns 202 with `{"mfaRequired":true}`. OAuth redirects to `/?mfa=1`. Both issue only a five-minute HttpOnly `__Host-oath-mfa` challenge cookie. Preserve all Set-Cookie headers. Complete verification before treating sign-in as successful. Invalid or expired proofs return 401. After five failed attempts in a five-minute window, wait until the window expires and sign in again. Password recovery preserves the factor.
 
-The demo displays the QR code first, with an app link and a manual setup key for people who can’t scan. Blood callers can generate the same SVG with `setup.qr_svg()` on the enrollment returned by `begin_enrollment`. Render the SVG locally as an image, as in [the demo](example/index.html). All three representations contain the same secret. Keep them out of logs, caches and external QR services, and clear them after confirmation. The server still needs `OATH_MFA_KEY` to protect stored secrets.
+The demo displays the QR code first, with an app link and a manual setup key for people who can’t scan. Blood callers can generate the same SVG with `setup.qr_svg()` on the enrollment returned by `begin_enrollment`. Render the SVG locally as an image, as in [the demo](apps/playground/index.html). All three representations contain the same secret. Keep them out of logs, caches and external QR services, and clear them after confirmation. The server still needs `OATH_MFA_KEY` to protect stored secrets.
 
-For direct use, `begin_sign_in` and `social_sign_in` return either `.SignedIn(login)` or `.Challenge(token)`. Keep the challenge private and call `complete_mfa(key, token, code)`. The older `sign_in` and `complete_social` functions fail with `MfaRequired` for enrolled users. Enrollment uses `begin_enrollment`, `confirm_enrollment` and `mfa_enabled`. See [MFA tests](mfa_tests.blood).
+For direct use, `begin_sign_in` and `social_sign_in` return either `.SignedIn(login)` or `.Challenge(token)`. Keep the challenge private and call `complete_mfa(key, token, code)`. The older `sign_in` and `complete_social` functions fail with `MfaRequired` for enrolled users. Enrollment uses `begin_enrollment`, `confirm_enrollment` and `mfa_enabled`. See [MFA tests](packages/oath/mfa_tests.blood).
 
 Authenticator codes follow [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) with HMAC-SHA-1, six digits and 30-second steps. The verifier allows one adjacent step in either direction and rejects previously accepted or older steps. The database stores ChaCha20-Poly1305 encrypted seeds bound to the user ID, digests of random 128-bit recovery codes and digests of challenge tokens. Never log provisioning responses, recovery codes or cookies. The application still needs abuse controls and a protected deployment.
 
@@ -164,7 +164,7 @@ Route the following paths to `oath.handle_email(req, origin)` with a layer imple
 
 Implement `verification(message: oath.EmailToken)` to send the verification message. Implement `queue_reset(email: str)` to enqueue each accepted address before looking up the account. Malformed addresses receive 204 without queuing. Have the worker call `oath.request_password_reset(email)` as described above. Report delivery or queue failures with `oath.Error.Unavailable`. Missing sessions return 401. Invalid, expired or consumed tokens return 400.
 
-The [simulation layer](example/inbox.blood) runs the worker inline and stores readable mail in temporary SQLite. The demo's separate `POST /demo/inbox` requires the configured origin and a random `X-Demo-Inbox` key held in session storage. Only the example uses this key. Live mode omits these routes until you supply a mailer. See [HTTP tests](email_http_tests.blood) for a second implementation.
+The [simulation layer](apps/playground/inbox.blood) runs the worker inline and stores readable mail in temporary SQLite. The demo's separate `POST /demo/inbox` requires the configured origin and a random `X-Demo-Inbox` key held in session storage. Only the example uses this key. Live mode omits these routes until you supply a mailer. See [HTTP tests](packages/oath/email_http_tests.blood) for a second implementation.
 
 ## Social sign-in
 
@@ -180,7 +180,7 @@ oath.handle_with_providers(req, "https://app.example.org", providers)
 
 ### Google
 
-The [Google adapter](google.blood) requests `openid email profile` using the authorization code flow and PKCE. It queries [Google UserInfo](https://developers.google.com/identity/openid-connect/openid-connect) with the resulting access token, requires `email_verified` and uses the stable `sub` identifier. It ignores the ID token. Register the callback path `/api/auth/callback/google` and start with `{"provider":"google"}`.
+The [Google adapter](packages/oath/google.blood) requests `openid email profile` using the authorization code flow and PKCE. It queries [Google UserInfo](https://developers.google.com/identity/openid-connect/openid-connect) with the resulting access token, requires `email_verified` and uses the stable `sub` identifier. It ignores the ID token. Register the callback path `/api/auth/callback/google` and start with `{"provider":"google"}`.
 
 ### GitHub
 
@@ -228,11 +228,11 @@ Both social handlers expose these routes under `/api/auth`. All require a sessio
 
 The local email must be verified before linking. In live mode a new password user needs a mailer for this step. The provider must also report a verified email. The pending state binds the operation to the initiating session, callback and PKCE verifier. A session revoked during exchange cannot complete the link. An existing link conflict returns 409. Unlinking removes the local sign-in association only. It does not revoke the provider's consent grant.
 
-For a custom transport use `list_accounts(token)`, `begin_link(origin, token)`, `complete_link(origin, token, callback)` and `unlink_account(token, provider)`. Route states starting with `link.` to `complete_link`. The built-in multi-provider handler checks which remaining providers are configured. Direct and custom-provider integrations count all stored links, so keep their providers available. See [account tests](accounts_tests.blood).
+For a custom transport use `list_accounts(token)`, `begin_link(origin, token)`, `complete_link(origin, token, callback)` and `unlink_account(token, provider)`. Route states starting with `link.` to `complete_link`. The built-in multi-provider handler checks which remaining providers are configured. Direct and custom-provider integrations count all stored links, so keep their providers available. See [account tests](packages/oath/accounts_tests.blood).
 
 ### Other providers
 
-The [Provider service](oauth.blood) borrows the provider boundary from [Goth](https://github.com/markbates/goth/blob/master/provider.go). Implement a Blood layer with a stable `id`, an `authorize` URL builder using the supplied state and S256 challenge, and `fetch_user` to redeem the code using the verifier and return a verified identity. The layer owns its credentials and outbound requests. Bind one provider per handler scope. [GitHub](github.blood) and [Google](google.blood) are the bundled adapters. [ExampleProvider](oauth_tests.blood) shows a second layer used only in tests.
+The [Provider service](packages/oath/oauth.blood) borrows the provider boundary from [Goth](https://github.com/markbates/goth/blob/master/provider.go). Implement a Blood layer with a stable `id`, an `authorize` URL builder using the supplied state and S256 challenge, and `fetch_user` to redeem the code using the verifier and return a verified identity. The layer owns its credentials and outbound requests. Bind one provider per handler scope. [GitHub](packages/oath/github.blood) and [Google](packages/oath/google.blood) are the bundled adapters. [ExampleProvider](packages/oath/oauth_tests.blood) shows a second layer used only in tests.
 
 For a custom transport, call `oath.begin_social(origin)`, keep the verifier bound to the initiating browser and navigate to the returned URL. Pass the returned state, browser verifier and authorization code to `oath.complete_social(origin, oath.Callback { state, verifier, code })`. For MFA support use `oath.social_sign_in` instead and handle the challenge result.
 
@@ -243,15 +243,15 @@ The mise tasks wrap these Blood commands. Run them inside a mise-enabled shell o
 ```sh
 blood pkg fetch --frozen
 blood check
-blood lint *.blood example/*.blood
+blood lint packages/oath/*.blood apps/*/*.blood examples/blood-api/*.blood
 blood test --engine native
 blood test --engine native --release
-blood test --engine native replay_tests.blood
+blood test --engine native packages/oath/replay_tests.blood
 ```
 
 The workspace contains the library, standalone server, projects API and OAuth demo. The underlying example command is `blood run demo.main` from the root. Set `OATH_DEMO=1` for simulation.
 
-`mise run model` runs the [replay models](replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). The OAuth model explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The email model explores 8 verification states and 32 password reset states, including two password resets that both pass the initial lookup before either commits. It checks single use, expiry, replacement, owner and purpose. The MFA model explores six states with two challenges competing for the same proof. All models assume atomic database claims. They do not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
+`mise run model` runs the [replay models](packages/oath/replay_tests.blood) using Blood's [verify package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/verify). The OAuth model explores all 10 reachable states for one pending authorization and two competing callbacks, including mismatch, expiration, rejection and success. It checks that a mismatched or expired attempt cannot claim the row and that at most one session is issued. The email model explores 8 verification states and 32 password reset states, including two password resets that both pass the initial lookup before either commits. It checks single use, expiry, replacement, owner and purpose. The MFA model explores six states with two challenges competing for the same proof. All models assume atomic database claims. They do not prove database behavior, network behavior, cryptography or the full implementation. The integration tests use real SQLite and a stub HTTP client. No OAuth credentials are needed.
 
 ## HTTP rate limits
 
@@ -274,7 +274,7 @@ let config = oath.Config {
 }
 ```
 
-Pass the same config to `oath.mount(mut b, config)?` and its `config.rate_limits` as the final argument to `handle`, `handle_with_providers`, `handle_with_social` or `handle_email`. Omitting that argument selects defaults. See the [embedded example](example/main.blood) and [standalone JSON settings](server/README.md#configuration).
+Pass the same config to `oath.mount(mut b, config)?` and its `config.rate_limits` as the final argument to `handle`, `handle_with_providers`, `handle_with_social` or `handle_email`. Omitting that argument selects defaults. See the [embedded example](apps/playground/main.blood) and [standalone JSON settings](apps/server/README.md#configuration).
 
 The Blood fields are `enabled`, `window_seconds`, `sign_in`, `sign_up`, `change_password`, `password_reset` and `verification_email`. The window accepts 1–86,400 seconds and each count accepts 1–2,147,483,647. Mounting rejects invalid values even when disabled. For local development, `enabled: false` bypasses these counters and leaves MFA checks in place. Existing counters keep their original expiry across restarts. New counts apply immediately, and new window lengths take effect on the next window.
 

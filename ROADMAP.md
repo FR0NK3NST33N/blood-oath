@@ -12,9 +12,15 @@ The [README](README.md) documents what works today. This plan describes intended
 - Keep clients thin. Document the HTTP contract and test it across implementations. Defer a full OpenID Connect identity provider, independent client registration and signing-key management until there is a concrete SSO use case.
 - Separate the core, HTTP adapter, storage, providers, server, clients and examples as consumers need them. Avoid a package split before the interfaces have proved useful.
 
+## Workspace structure
+
+The embedded library, HTTP handlers, providers, SQLite queries and replay models live in [packages/oath](packages/oath). They share the public `oath` namespace. The [server](apps/server) and [playground](apps/playground) are runnable applications. The [Blood API](examples/blood-api) and [Node API](examples/node-api) demonstrate integration from a consumer’s perspective. The Node example imports the [TypeScript SDK](clients/typescript) through its package exports. Language clients share the [versioned contracts](contracts).
+
+Extract storage adapters when PostgreSQL exercises a second implementation. Consider separate HTTP and provider packages as consumers need them, keeping credential internals private. Keep installation guides with each deliverable and expand distribution documentation as native binaries, containers and SDKs are released.
+
 ## Progress
 
-The [embedded adapter](embedded.blood) and [private projects API](projects/README.md) implement milestones 1 and 2. The [standalone server](server/README.md) implements milestone 3. The [TypeScript client and notes API](clients/typescript/README.md) consume the [v1 session contract](contracts/v1/README.md) for milestone 4. Milestone 5 adds [TOTP, recovery codes and two-step sign-in](README.md#two-step-sign-in). Milestone 6 is underway with [HTTP rate limits](README.md#http-rate-limits) and a concurrent request and restart test. Authentication events and redacted audit records are next.
+The [embedded adapter](packages/oath/embedded.blood) and [private projects API](examples/blood-api/README.md) implement milestones 1 and 2. The [standalone server](apps/server/README.md) implements milestone 3. The [TypeScript client and notes API](clients/typescript/README.md) consume the [v1 session contract](contracts/v1/README.md) for milestone 4. Milestone 5 adds [TOTP, recovery codes and two-step sign-in](README.md#two-step-sign-in). Milestone 6 is underway with [HTTP rate limits](README.md#http-rate-limits) and a concurrent request and restart test. Authentication events and redacted audit records are next.
 
 ## Milestones in order
 

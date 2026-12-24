@@ -10,13 +10,13 @@ description = "Check the locked dependencies, source, and optimized native tests
 run = [
   "blood pkg fetch --frozen",
   "blood check",
-  "blood lint *.blood example/*.blood projects/*.blood server/*.blood",
+  "blood lint packages/oath/*.blood apps/playground/*.blood examples/blood-api/*.blood apps/server/*.blood",
   "blood test --engine native --release",
 ]
 
 [tasks.model]
 description = "Check OAuth, email and MFA replay models"
-run = "blood test --engine native replay_tests.blood"
+run = "blood test --engine native packages/oath/replay_tests.blood"
 
 [tasks.demo]
 description = "Local app with simulated Google and GitHub and temporary SQLite"
@@ -43,7 +43,7 @@ run = "mkdir -p bin && blood build oathserver.main --release -o bin/oath"
 [tasks.smoke-server]
 description = "Test the native CLI across restarts with temporary SQLite"
 depends = ["build-server"]
-run = "python3 server/smoke.py"
+run = "python3 apps/server/smoke.py"
 
 [tasks.verify-typescript]
 description = "Test the Node client and sample with a temporary native Oath server"

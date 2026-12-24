@@ -86,7 +86,7 @@ priv fn serve(simulated: bool) needs { sql.Db, std.sys.Clock, std.sys.Random, st
         sql.exec_script("CREATE TABLE demo_inbox(box TEXT PRIMARY KEY,kind TEXT,email TEXT,token TEXT,expires_at BIGINT,digest TEXT)")?
     }
     let _ = oath.purge_expired()?
-    let page = std.sys.Fs.read_text("example/index.html")?
+    let page = std.sys.Fs.read_text("apps/playground/index.html")?
     let config = oath.Config { origin: ORIGIN, providers: providers(simulated), mail: simulated }
     if simulated {
         let .Ok(bytes) = try std.sys.Random.bytes(32) else { fail oath.Error.Unavailable }
@@ -115,7 +115,7 @@ pub fn main() fails { oath.Error, sql.Error, std.sys.IoError, std.Malformed, htt
                 serve(true)?
             }
         } else {
-            provide { sql.sqlite.Open("example/oath.db", .{}), http.DnsLookup, http.ClientFetch(.{}) } {
+            provide { sql.sqlite.Open("apps/playground/oath.db", .{}), http.DnsLookup, http.ClientFetch(.{}) } {
                 serve(false)?
             }
         }

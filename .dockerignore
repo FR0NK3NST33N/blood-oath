@@ -1,10 +1,11 @@
 **
-!*.blood
+!workspace.blood
+!packages/oath/*.blood
 !package.lock
-!example/*.blood
-!projects/*.blood
-!server/*.blood
-!server/container.json
+!apps/playground/*.blood
+!examples/blood-api/*.blood
+!apps/server/*.blood
+!apps/server/container.json
 .blood
 **/.blood
 **/*.db*

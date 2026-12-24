@@ -1,4 +1,4 @@
-import { OathClient } from "../src/index.js";
+import { OathClient } from "blood-oath";
 import { createApp } from "./app.js";
 
 const origin = process.env.OATH_ORIGIN ?? "http://localhost:8787";

@@ -1,15 +1,15 @@
 # Standalone Blood Oath
 
-This experimental HTTP service uses the same library as the [embedded example](../projects/README.md). It serves JSON under `/api/auth`. Bring your own UI. The binary includes no demo identities, simulated inbox or application tables. Use disposable accounts while Blood's cryptography and TLS remain unaudited.
+This experimental HTTP service uses the same library as the [embedded example](../../examples/blood-api/README.md). It serves JSON under `/api/auth`. Bring your own UI. The binary includes no demo identities, simulated inbox or application tables. Use disposable accounts while Blood's cryptography and TLS remain unaudited.
 
 ## Run locally
 
-After [workspace setup](../README.md#run-locally), run `mise run serve` or build the standalone executable.
+After [workspace setup](../../README.md#run-locally), run `mise run serve` or build the standalone executable.
 
 ```sh
 mise run build-server
 ./bin/oath --help
-./bin/oath serve --config server/oath.example.json
+./bin/oath serve --config apps/server/oath.example.json
 ```
 
 Without `--config`, `oath serve` uses the same settings as [the example](oath.example.json). The server binds IPv4 loopback on port 8787, opens `./oath.db`, installs the schema and enables password authentication. Run one instance per database. Stop with Ctrl-C or SIGTERM to drain requests.
@@ -29,7 +29,7 @@ curl -fsS -b "$jar" "$base/api/auth/get-session"
 rm "$jar"
 ```
 
-The first session lookup returns the user and expiry. The second returns JSON `null` even when sent the old cookie. See the [route reference](../README.md#http) for session and account management. Mail delivery, email verification and password recovery routes are absent in this server. A new password user therefore cannot meet the verified-email requirement for provider linking here.
+The first session lookup returns the user and expiry. The second returns JSON `null` even when sent the old cookie. See the [route reference](../../README.md#http) for session and account management. Mail delivery, email verification and password recovery routes are absent in this server. A new password user therefore cannot meet the verified-email requirement for provider linking here.
 
 ## Configuration
 
@@ -43,7 +43,7 @@ Copy [oath.example.json](oath.example.json) to `oath.json` and pass it explicitl
 | `database` | Persistent SQLite file relative to the working directory or an absolute path. The parent directory must exist and allow the service to write the database and its sidecars. |
 | `google` | Set true to read `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from the server environment. |
 | `github` | Set true to read `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` from the server environment. |
-| `rateLimits` | Optional [per-address HTTP limits](../README.md#http-rate-limits). Omitted values inherit the defaults below. |
+| `rateLimits` | Optional [per-address HTTP limits](../../README.md#http-rate-limits). Omitted values inherit the defaults below. |
 
 ```json
 {
@@ -63,7 +63,7 @@ Enabled providers require both values at startup. Register the public origin plu
 
 ## Authenticator key
 
-Set `OATH_MFA_KEY` to a cryptographically random 32-byte value encoded as 64 hexadecimal characters. Generate it once, for example with `openssl rand -hex 32`, and keep it in a secret manager separate from SQLite. Supply the same value at each launch. Compose passes through the variable when set. The key stays out of the JSON file. The standalone server has no enrollment UI. Use the [MFA HTTP endpoints](../README.md#two-step-sign-in) from your application.
+Set `OATH_MFA_KEY` to a cryptographically random 32-byte value encoded as 64 hexadecimal characters. Generate it once, for example with `openssl rand -hex 32`, and keep it in a secret manager separate from SQLite. Supply the same value at each launch. Compose passes through the variable when set. The key stays out of the JSON file. The standalone server has no enrollment UI. Use the [MFA HTTP endpoints](../../README.md#two-step-sign-in) from your application.
 
 Without a key, MFA routes are disabled on an unenrolled database. After enrollment the server checks the configured key against a stored factor on startup and refuses a missing or mismatched key. Back up the key separately. There is no automatic key rotation. Never run older server versions against an MFA-enabled database.
 
@@ -102,4 +102,4 @@ An application backend can check `GET /api/auth/get-session` over that private c
 - `GET /healthz` returns 204 while the server is responding. `GET /readyz` returns 204 when it can read the users table and 503 on failure. These probes accept an internal Host and return no account data.
 - Expiry checks apply on access. Cleanup runs on startup and every minute. A failed periodic cleanup emits a warning and retries on the next tick.
 - `mise run verify` includes [configuration and route tests](server_tests.blood). `mise run smoke-server` requires Python 3 and exercises the compiled CLI with a temporary database, process restarts, TOTP interoperability, recovery codes, key mismatch rejection, revocation and graceful shutdown.
-- To test QR enrollment independently, install `resvg-py`, `Pillow` and `zxing-cpp` in a Python virtual environment. After `mise run build-server`, run `python server/smoke.py --check-qr` from the repository root. This renders and scans all three QR sizes at the demo’s display width.
+- To test QR enrollment independently, install `resvg-py`, `Pillow` and `zxing-cpp` in a Python virtual environment. After `mise run build-server`, run `python apps/server/smoke.py --check-qr` from the repository root. This renders and scans all three QR sizes at the demo’s display width.

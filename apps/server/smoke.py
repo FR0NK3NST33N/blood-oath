@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from http.client import HTTPConnection
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def request(port, path, expected, cookie="", data=None, *, window=60):
@@ -100,7 +100,7 @@ def smoke(scan_qr=False):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         env = dict(os.environ, OATH_MFA_KEY=secrets.token_hex(32))
-        config = json.loads((ROOT / "server/oath.example.json").read_text())
+        config = json.loads((ROOT / "apps/server/oath.example.json").read_text())
         config.update(port=port, origin=f"http://localhost:{port}")
         Path(directory, "test.json").write_text(json.dumps(config))
         with running(directory, port, env):

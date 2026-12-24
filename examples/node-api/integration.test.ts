@@ -8,8 +8,8 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { OathClient } from "../src/index.js";
-import { createApp } from "../sample/app.js";
+import { OathClient } from "blood-oath";
+import { createApp } from "./app.js";
 
 async function listen(server: Server) {
   server.listen(0, "127.0.0.1");
@@ -104,4 +104,20 @@ test("native Oath and Node enforce the v1 session contract across two users", { 
   child.kill("SIGTERM");
   assert.equal((await exited)[0], 0);
   await api("me", grace, 503);
+});
+
+test("the backend returns 503 on a dropped connection and 401 without a cookie", async t => {
+  const cookie = "__Host-oath=" + "a".repeat(64);
+  const dropped = createServer(socket => socket.destroy());
+  const upstream = await listen(dropped);
+  t.after(() => { dropped.close(); });
+  const app = createApp(new OathClient({ origin: "https://app.example.org", endpoint: "http://127.0.0.1:" + upstream }));
+  const port = await listen(app);
+  t.after(() => { app.closeAllConnections(); app.close(); });
+  const url = "http://localhost:" + port + "/api/me";
+  assert.equal((await fetch(url)).status, 401);
+  const response = await fetch(url, { headers: { cookie } });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert(!((await response.text()).includes(cookie)));
 });

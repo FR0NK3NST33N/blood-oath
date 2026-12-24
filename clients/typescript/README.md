@@ -1,6 +1,6 @@
 # Blood Oath for Node.js
 
-A server-side TypeScript client for the Blood Oath v1 session contract. Requires Node.js 22 or newer and uses no runtime dependencies. The sample backend uses only Node at runtime. Run Oath separately to handle credentials, cookies and sessions. Use test accounts while Blood Oath is experimental.
+A server-side TypeScript client for the Blood Oath v1 session contract. Requires Node.js 22 or newer and uses no runtime dependencies. The [sample backend](../../examples/node-api/app.ts) uses only Node at runtime. Run Oath separately to handle credentials, cookies and sessions. Use test accounts while Blood Oath is experimental.
 
 ## Try the notes API
 

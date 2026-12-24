@@ -19,12 +19,11 @@
     "build": "tsc -p tsconfig.json",
     "prepack": "npm run build",
     "test": "npm run build && node --test dist/test/client.test.js",
-    "test:integration": "npm run build && node --test dist/test/integration.test.js",
-    "start": "npm run build && node dist/sample/main.js"
+    "test:integration": "npm run build && npm --prefix ../../examples/node-api ci --ignore-scripts && npm --prefix ../../examples/node-api test",
+    "start": "npm run build && npm --prefix ../../examples/node-api ci --ignore-scripts && npm --prefix ../../examples/node-api start"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
-    "ajv": "^8.20.0",
     "typescript": "5.9"
   }
 }

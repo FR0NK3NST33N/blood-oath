@@ -12,17 +12,18 @@ RUN set -eu; case "$TARGETARCH" in \
 WORKDIR /src
 
 FROM compiler AS build
-COPY *.blood package.lock ./
-COPY server/*.blood server/
-COPY example/*.blood example/
-COPY projects/*.blood projects/
+COPY workspace.blood package.lock ./
+COPY packages/oath/*.blood packages/oath/
+COPY apps/server/*.blood apps/server/
+COPY apps/playground/*.blood apps/playground/
+COPY examples/blood-api/*.blood examples/blood-api/
 RUN --mount=type=tmpfs,target=/src/.blood blood pkg fetch && blood pkg fetch --frozen && blood build oathserver.main --release -o /usr/local/bin/oath
 
 FROM ubuntu:24.04
 COPY --from=compiler /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN mkdir /data && chown 10001:10001 /data
 COPY --from=build /usr/local/bin/oath /usr/local/bin/oath
-COPY server/container.json /etc/oath.json
+COPY apps/server/container.json /etc/oath.json
 USER 10001:10001
 VOLUME ["/data"]
 EXPOSE 8787
