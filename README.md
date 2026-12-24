@@ -72,7 +72,7 @@ Keep client secrets on the server. Use test accounts. An ordinary sign-in never 
 
 ## Library API
 
-Provide a clock, random source and `sql.Db`. The package uses Blood's `sql` and `http` packages. SQLite is a test dependency here. Add `sql.sqlite` to your app to use the same adapter. Only SQLite has been tested.
+Provide a clock, random source and `sql.Db`. The package uses Blood's `sql` and `http` packages. Add `sql.sqlite` or `sql.pg` to your application. The [storage guide](docs/storage.md) covers both drivers.
 
 ```blood
 provide { std.sys.Host, sql.sqlite.Open("accounts.db", .{}) } {

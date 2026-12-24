@@ -41,3 +41,9 @@ This coarse lock prioritizes consistent behavior over parallel write throughput.
 ## Testing
 
 Run `mise run smoke-server` for SQLite and `mise run verify-postgres` for PostgreSQL 16. The latter requires Docker and Python 3. It starts a temporary container with a random credential and a loopback port, runs the same compiled-server tests, and removes the container. It never uses your configured database URL.
+
+The [shared HTTP suite](../apps/server/smoke.py) exercises registration, rate limits, MFA, revocation, policy changes, verification, password recovery and server restarts. The native Blood library tests use SQLite.
+
+The [PostgreSQL suite](../apps/server/postgres.py) also starts two independent Oath processes against one empty database. They compete for registration, session revocation and a single recovery code. A database constraint then forces the session audit insert to fail. The test checks that the session and audit counts stay unchanged and retries the same challenge and code on the other process. It holds an earlier event open to check cursor ordering and restarts with the session timestamp table missing to check compatibility with older sessions.
+
+These tests use local, unencrypted PostgreSQL 16 connections. They do not exercise remote TLS, connection failover or production load.

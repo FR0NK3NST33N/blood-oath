@@ -14,15 +14,15 @@ The [README](README.md) documents what works today. This plan describes intended
 
 ## Workspace structure
 
-The embedded library, HTTP handlers, providers, SQLite queries and replay models live in [packages/oath](packages/oath). They share the public `oath` namespace. The [server](apps/server) and [playground](apps/playground) are runnable applications. The [Blood API](examples/blood-api) and [Node API](examples/node-api) demonstrate integration from a consumer’s perspective. The Node example imports the [TypeScript SDK](clients/typescript) through its package exports. Language clients share the [versioned contracts](contracts).
+The embedded library, HTTP handlers, providers, shared SQL queries and replay models live in [packages/oath](packages/oath). They share the public `oath` namespace. The [server](apps/server) and [playground](apps/playground) are runnable applications. The [Blood API](examples/blood-api) and [Node API](examples/node-api) demonstrate integration from a consumer’s perspective. The Node example imports the [TypeScript SDK](clients/typescript) through its package exports. Language clients share the [versioned contracts](contracts).
 
-Extract storage adapters when PostgreSQL exercises a second implementation. Consider separate HTTP and provider packages as consumers need them, keeping credential internals private. Keep installation guides with each deliverable and expand distribution documentation as native binaries, containers and SDKs are released.
+Use Blood’s `sql.Db` capability to select SQLite or PostgreSQL in the consuming application. Consider separate HTTP and provider packages as consumers need them, keeping credential internals private. Keep installation guides with each deliverable and expand distribution documentation as native binaries, containers and SDKs are released.
 
 ## Progress
 
 The [embedded adapter](packages/oath/embedded.blood) and [private projects API](examples/blood-api/README.md) implement milestones 1 and 2. The [standalone server](apps/server/README.md) implements milestone 3. The [TypeScript client and notes API](clients/typescript/README.md) consume the [v1 session contract](contracts/v1/README.md) for milestone 4. Milestone 5 adds [TOTP, recovery codes and two-step sign-in](README.md#two-step-sign-in). Both deployment modes use the [shared policy](docs/configuration.md). Required email verification works with an embedded mailer or the [standalone mail relay](apps/server/README.md#email-delivery). Milestone 6 includes [HTTP rate limits](README.md#http-rate-limits), [transactional audit events and replayable hooks](docs/events.md), [parallel SQLite tests](packages/oath/concurrency_tests.blood), synchronized HTTP requests and [six model-checking cases](README.md#verification). The automated checks run locally without live credentials.
 
-Live Google and GitHub clients, external mail delivery and independent security review remain open. PostgreSQL is the next engineering milestone. Use the SQLite tests as a behavioral baseline, including rollback, concurrent claims and event ordering.
+Live Google and GitHub clients, external mail delivery and independent security review remain open. Milestone 7 adds [PostgreSQL](docs/storage.md) alongside SQLite. Both run the same standalone HTTP suite. Two independent server processes also exercise PostgreSQL locking, rollback and event ordering. The native library tests still use SQLite. Additional client integrations are next.
 
 ## Milestones in order
 
