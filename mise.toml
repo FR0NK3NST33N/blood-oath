@@ -109,6 +109,11 @@ dotnet build contracts/access/dotnet -warnaserror
 python3 -B contracts/access/check.py
 """
 
+[tasks.oauth-demo]
+description = "Run disposable Notes and a local JWT issuer on loopback"
+depends = ["build-server", "build-typescript"]
+run = "python3 -B examples/oauth-client/run.py"
+
 [tasks.verify-oauth]
 tools = { dotnet = "10.0.405" }
 description = "Test PKCE, key discovery, rotation and OAuth grants in all SDKs"
@@ -117,10 +122,11 @@ run = """
 cargo build --locked -p blood-oath --example oauth_contract
 dotnet build contracts/oauth/dotnet -warnaserror
 python3 -B contracts/oauth/check.py
+python3 -B examples/oauth-client/run.py --check
 """
 
 [tasks.verify-clients]
-description = "Run all four SDK session and offline access suites"
+description = "Check sessions, bearer middleware, OAuth clients and the Notes OAuth demo"
 depends = ["verify-typescript", "verify-go", "verify-dotnet", "verify-rust", "verify-access", "verify-oauth"]
 
 [tasks.release]

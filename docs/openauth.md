@@ -25,6 +25,16 @@ Blood Oath is not a drop-in replacement for the OpenAuth SDK. Register the appli
 
 Applications that previously consumed custom JWT properties can [request selected fields](issuer.md#share-selected-subject-fields) and validate the nested `oath_attributes` object on a live lookup or explicitly enable [signed snapshots](issuer.md#signed-subject-snapshots). Keep `iss` and `sub` as the stable identity.
 
+### Migrate one application
+
+Run `mise run oauth-demo` to start the [Notes example](../examples/oauth-client/README.md) with a disposable Blood Oath issuer. The [backend](../examples/oauth-client/app.mjs) demonstrates both live and local checks. Use a separate test registration before moving an application.
+
+1. Register an exact callback and choose opaque tokens or a JWT audience. Keep existing OpenAuth credentials and Oath credentials separate. Use a distinct callback during a staged rollout.
+2. Replace authorization with [the SDK flow](issuer.md#oauth-client-sdks). Bind the pending request to the initiating browser. Exchange the full callback once. Reauthenticate users with Blood Oath.
+3. Map each existing account to a new issuer and subject using a trusted migration record or proof of both identities. A matching email alone is insufficient. Provision any required [subject schema](subjects.md#custom-subject-schemas) and fail closed on missing fields.
+4. Replace API verification with a live grant lookup or [bearer middleware](issuer.md#protect-a-bearer-route). Keep the expected issuer, audience, client and permissions specific to each route. Never retry a rejected token against a different issuer.
+5. Serialize refreshes, test logout and key rotation, then retire the old integration once existing sessions have drained. For rollback, restore the old sign-in entry point and require a new login. Tokens cannot be converted between issuers.
+
 ## Blood Oath limits
 
 Blood Oath is experimental. Its [OIDC adapter](oidc.md) signs users in through an external issuer. The [OpenID provider](openid-provider.md) issues signed ID tokens for sign-in and can sign short-lived API access tokens. See the [roadmap](../ROADMAP.md) for ongoing work.

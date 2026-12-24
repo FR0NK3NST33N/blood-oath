@@ -104,3 +104,19 @@ if err != nil { return err }
 ```
 
 Use `profile.Subject` with the issuer for identity. For JWTs, `client.Verify(ctx, pair.AccessToken)` caches discovered keys. Check every error. Serialize calls to `client.Refresh(ctx, pair.RefreshToken)`, save both new tokens together and call `client.Revoke(ctx, current.RefreshToken)` to end the grant.
+
+## Protect a bearer route
+
+Use the offline verifier to authenticate one Authorization header. The middleware ignores cookies and returns 401 on failure. Keep permission checks in the handler.
+
+```go
+mux.Handle("GET /me", verifier.RequireAccess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    claims, ok := oath.AccessFromContext(r.Context())
+    if !ok || !slices.Contains(strings.Split(claims.Scope, " "), "profile") {
+        w.WriteHeader(http.StatusForbidden)
+        return
+    }
+    w.Header().Set("Content-Type", "application/json")
+    json.NewEncoder(w).Encode(map[string]string{"id": claims.Subject})
+})))
+```

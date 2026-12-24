@@ -1,4 +1,5 @@
-import { get as httpGet, type IncomingMessage } from "node:http";
+import type { AccessClaims, AccessVerifier } from "./access.js";
+import { get as httpGet, type IncomingMessage, type ServerResponse } from "node:http";
 import { get as httpsGet } from "node:https";
 
 export interface Session {
@@ -120,3 +121,21 @@ export class OathClient {
 
 export { AccessVerifier, type AccessClaims, type Attributes, type AccessRequirements } from "./access.js";
 export * from "./oauth.js";
+
+
+/** Protect a Node handler with one JWT bearer credential. Cookies are ignored. */
+export function requireAccess(verifier: AccessVerifier,
+  next: (request: IncomingMessage, response: ServerResponse, claims: AccessClaims) => void) {
+  return (request: IncomingMessage, response: ServerResponse) => {
+    response.setHeader("Cache-Control", "no-store");
+    const values = request.headersDistinct.authorization;
+    const token = values?.length === 1 && /^Bearer /i.test(values[0]!) ? values[0]!.slice(7) : "";
+    const claims = verifier.verify(token);
+    if (!claims) {
+      response.writeHead(401, { "WWW-Authenticate": "Bearer" });
+      response.end();
+      return;
+    }
+    next(request, response, claims);
+  };
+}

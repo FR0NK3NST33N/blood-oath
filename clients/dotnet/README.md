@@ -94,3 +94,22 @@ await client.RevokeAsync(next.RefreshToken, ct);
 ```
 
 Use `profile.Sub` with the issuer for identity. Reject null verification results and failed requests. Serialize refreshes and save both new tokens together.
+
+## Protect a bearer route
+
+Register the offline verifier with a dedicated authentication scheme. The handler supplies a name identifier, issuer, audience, client ID and scope. Access the full record with `HttpContext.Features.Get<AccessClaims>()`. Custom fields never become roles automatically.
+
+```csharp
+builder.Services.AddAuthentication("BloodOathBearer").AddBloodOathBearer(verifier);
+builder.Services.AddAuthorization();
+var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapGet("/me", (HttpContext context) => {
+    var claims = context.Features.Get<AccessClaims>()!;
+    return Results.Ok(new { id = claims.Subject });
+}).RequireAuthorization(policy => policy
+    .AddAuthenticationSchemes("BloodOathBearer")
+    .RequireAuthenticatedUser()
+    .RequireAssertion(ctx => ctx.User.FindFirst("scope")?.Value.Split(' ').Contains("profile") == true));
+```

@@ -210,3 +210,7 @@ Use the [TypeScript](../clients/typescript/README.md#oauth-client), [Go](../clie
 The OAuth client's JWT verifier checks discovery against the configured origin and exact JWKS path. It refuses redirects, limits each request to three seconds and caps responses at 64 KiB. It reuses public keys for one minute. A failed verification can trigger a reload, limited to one attempt per five seconds per client. During that interval a new key can be temporarily unrecognized. Publish overlapping keys before changing signers. An expired cache never authorizes requests during an outage.
 
 Run `mise run verify-oauth` to exercise all four clients against disposable opaque and JWT registrations, then test discovery, redirects, bounded reloads and rollover. The manual [client flow](#client-flow) also describes the protocol for other languages.
+
+## Protect a bearer route
+
+The [Node.js](../clients/typescript/README.md#protect-a-bearer-route), [Go](../clients/go/README.md#protect-a-bearer-route), [ASP.NET Core](../clients/dotnet/README.md#protect-a-bearer-route) and [Axum](../clients/rust/README.md#protect-a-bearer-route) adapters use an offline verifier built from a trusted public key snapshot. Replace that snapshot when signing keys rotate. The OAuth client's automatic cache is separate. Require one Bearer credential per request. These routes never fall back to cookies. They return 401 and a Bearer challenge for invalid authentication. Check scopes and resource ownership in the application.

@@ -150,3 +150,21 @@ await client.revoke(next.refresh_token);
 Keep the pending object in memory. It contains a function and cannot be serialized. Construct the callback URL using the registered redirect URI and the original query string. The SDK checks the exact callback, state, issuer and authorization code. A pending request expires in ten minutes. Reject failures and start a new flow after an ambiguous exchange. Serialize refreshes and replace both credentials together.
 
 This client requests OAuth `profile`. It uses fixed Blood Oath endpoints and pins discovery to the configured issuer and its `/oauth/jwks`. JWT verification shares a one-minute key cache per client. An invalid signature or key miss can trigger a bounded reload. Failed validation returns null and key retrieval failures throw. Use `profile` for a live grant check. Offline signatures can remain valid after revocation.
+
+## Protect a bearer route
+
+Pass the offline verifier to the Node HTTP wrapper. It accepts one Authorization header, ignores cookies and returns 401 for invalid credentials. Check permissions in the handler.
+
+```ts
+import { createServer } from "node:http";
+import { requireAccess } from "blood-oath";
+
+createServer(requireAccess(verifier, (_req, res, claims) => {
+  if (!claims.scope.split(" ").includes("profile")) {
+    res.writeHead(403).end();
+    return;
+  }
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify({ id: claims.sub }));
+})).listen(8080, "127.0.0.1");
+```

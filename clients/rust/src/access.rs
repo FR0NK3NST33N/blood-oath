@@ -14,7 +14,7 @@ pub struct AccessRequirements {
     pub client_id: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccessClaims {
     #[serde(default, deserialize_with = "decode_fields")]
@@ -63,7 +63,7 @@ pub struct AccessVerifier {
     keys: HashMap<String, Vec<u8>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged)]
 pub enum Attribute {
     Text(String),

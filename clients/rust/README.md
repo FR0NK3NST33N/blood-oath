@@ -93,3 +93,22 @@ client.revoke(&next.refresh_token).await?;
 ```
 
 Use `profile.sub` with the issuer for identity. Reject verification errors. Serialize refreshes and save both new tokens together.
+
+## Protect a bearer route
+
+Supply the offline verifier as Axum middleware state. The handler receives verified claims in a request extension. Missing, invalid or duplicate credentials return 401.
+
+```rust
+use axum::{Extension, Router, http::StatusCode, middleware, routing::get};
+use blood_oath::{AccessClaims, require_access};
+
+async fn me(Extension(claims): Extension<AccessClaims>) -> Result<String, StatusCode> {
+    if !claims.scope.split(' ').any(|s| s == "profile") {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(claims.sub)
+}
+
+let api: Router = Router::new().route("/me", get(me))
+    .route_layer(middleware::from_fn_with_state(verifier, require_access));
+```

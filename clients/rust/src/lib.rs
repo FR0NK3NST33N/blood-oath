@@ -172,6 +172,46 @@ pub async fn require_session(
     res
 }
 
+mod access;
+pub use access::{
+    AccessClaims, AccessRequirements, AccessVerifier, Attribute, Attributes, InvalidAccessConfig,
+};
+
+mod oauth;
+pub use oauth::{Authorization, OAuthClient, OAuthError, OAuthOptions, Profile, Tokens};
+
+/// Mount with from_fn_with_state(verifier, require_access) and extract Extension<AccessClaims>.
+pub async fn require_access(
+    State(verifier): State<AccessVerifier>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let claims = {
+        let mut values = req.headers().get_all(header::AUTHORIZATION).iter();
+        values
+            .next()
+            .filter(|_| values.next().is_none())
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split_once(' '))
+            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"))
+            .and_then(|(_, token)| verifier.verify(token))
+    };
+    let mut res = match claims {
+        Some(claims) => {
+            req.extensions_mut().insert(claims);
+            next.run(req).await
+        }
+        None => (
+            StatusCode::UNAUTHORIZED,
+            [(header::WWW_AUTHENTICATE, "Bearer")],
+        )
+            .into_response(),
+    };
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,11 +240,3 @@ mod tests {
         assert!(session_cookie(&headers).is_none());
     }
 }
-
-mod access;
-pub use access::{
-    AccessClaims, AccessRequirements, AccessVerifier, Attribute, Attributes, InvalidAccessConfig,
-};
-
-mod oauth;
-pub use oauth::{Authorization, OAuthClient, OAuthError, OAuthOptions, Profile, Tokens};
