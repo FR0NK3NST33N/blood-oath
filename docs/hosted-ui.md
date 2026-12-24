@@ -45,7 +45,7 @@ Forward `/auth`, `/auth/*` and `/api/auth/*` to the same server on one public HT
 
 ## Embed in Blood
 
-Set `hosted_ui: true` and optionally `ui_theme: "forest"` on `oath.Config`. Set `policy.app_name` for the brand. Call `oath.mount` as usual and reserve IDs 1000–1040. After validating the request host and handling unmatched routes, dispatch the hosted routes before your normal auth handlers.
+Set `hosted_ui: true` and optionally `ui_theme: "forest"` on `oath.Config`. Set `policy.app_name` for the brand. Call `oath.mount` as usual and reserve IDs 1000–1044. After validating the request host and handling unmatched routes, dispatch the hosted routes before your normal auth handlers.
 
 ```blood
 if oath.is_hosted_route(req.route_id) {

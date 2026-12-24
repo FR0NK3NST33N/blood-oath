@@ -23,7 +23,7 @@ test "issuer is disabled by default and rejects ambiguous client registrations" 
 }
 
 test "issuer honors code, access and parent session expiry at their boundaries" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, NoIdTokenSigner } {
         install()?
         let login = sign_up("Ada", "ada@example.org", "correct horse")?
         let verifier = random_hex(32)?
@@ -35,30 +35,43 @@ test "issuer honors code, access and parent session expiry at their boundaries" 
         let _ = purge_expired()?
         let code = authorize_session(login.token, approval)?
         let .Some(pair) = redeem("client", code, verifier, false)? else { assert false; return }
-        assert pair.expires_in == 300
+        assert pair.tokens.expires_in == 300
         std.sys.Clock.Test.advance(std.time.seconds(300))
-        let key = digest(pair.access_token)
+        let key = digest(pair.tokens.access_token)
         let time = now()
         assert sql"SELECT session_digest AS user_id FROM oath_grants WHERE access_digest=$key AND access_until>$time".query_opt<SessionOwner>()?.is_none()
         std.sys.Clock.Test.advance(std.time.seconds(SESSION_SECONDS - 430))
-        let .Some(last) = redeem("client", pair.refresh_token, "", true)? else { assert false; return }
-        assert last.expires_in == 10
+        let .Some(last) = redeem("client", pair.tokens.refresh_token, "", true)? else { assert false; return }
+        assert last.tokens.expires_in == 10
         std.sys.Clock.Test.advance(std.time.seconds(10))
-        assert redeem("client", last.refresh_token, "", true)?.is_none()
+        assert redeem("client", last.tokens.refresh_token, "", true)?.is_none()
     }
 }
 
 test "a failed refresh audit rolls back token consumption" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, sql.sqlite.Memory, NoIdTokenSigner } {
         install()?
         let login = sign_up("Ada", "ada@example.org", "correct horse")?
         let verifier = random_hex(32)?
         let code = authorize_session(login.token, Approval { binding: "client", challenge: pkce(verifier), user: login.session.user.id.clone() })?
         let .Some(pair) = redeem("client", code, verifier, false)? else { assert false; return }
         sql.exec_script("CREATE TRIGGER reject_refresh BEFORE INSERT ON oath_events WHEN NEW.action='grant.refreshed' BEGIN SELECT RAISE(ABORT,'stop'); END;")?
-        let failed: Option<Option<TokenPair>> = try redeem("client", pair.refresh_token, "", true)
+        let failed: Option<Option<Redemption>> = try redeem("client", pair.tokens.refresh_token, "", true)
         assert failed.is_none()
         sql.exec_script("DROP TRIGGER reject_refresh;")?
-        assert redeem("client", pair.refresh_token, "", true)?.is_some()
+        assert redeem("client", pair.tokens.refresh_token, "", true)?.is_some()
     }
+}
+
+test "OAuth-only issuers omit discovery and reject OpenID scopes" {
+    let client = OAuthClient { id: "notes", name: "Notes", redirect_uri: "https://notes.example.org/cb" }
+    let config = Config { origin: ORIGIN, hosted_ui: true, oauth_clients: [client] }
+    let router = http.RouterBuilder.new()
+    mount(mut router, config)?
+    let routes = router.compile()?
+    assert routes.route_pattern(1041).is_none() && routes.route_pattern(1042).is_none()
+    assert routes.route_pattern(1043).is_none() && routes.route_pattern(1044).is_none()
+    let query = "client_id=notes&state=one&response_type=code&redirect_uri=https%3A%2F%2Fnotes.example.org%2Fcb&code_challenge_method=S256&code_challenge=${pkce("verifier")}"
+    assert authorization(config, "$query&scope=profile").is_some()
+    assert authorization(config, "$query&scope=openid%20profile").is_none()
 }

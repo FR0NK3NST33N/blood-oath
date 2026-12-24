@@ -20,6 +20,8 @@ COPY examples/blood-api/*.blood examples/blood-api/
 RUN --mount=type=tmpfs,target=/src/.blood blood pkg fetch && blood pkg fetch --frozen && blood build oathserver.main --release -o /usr/local/bin/oath
 
 FROM ubuntu:24.04
+COPY --from=compiler /usr/bin/openssl /usr/bin/openssl
+RUN /usr/bin/openssl version
 COPY --from=compiler /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN mkdir /data && chown 10001:10001 /data
 COPY --from=build /usr/local/bin/oath /usr/local/bin/oath

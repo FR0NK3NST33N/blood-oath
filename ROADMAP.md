@@ -9,7 +9,7 @@ The [README](README.md) documents what works today. This plan describes intended
 - Oath owns identities, credentials, sessions, linked accounts, recovery and authentication events. Applications own business data, membership and authorization. Check resource ownership on every operation using the authenticated user ID.
 - Keep the core usable without an HTTP server. Build the embedded adapter around Blood's declared capabilities. Supply identity only after validating the request, and keep bearer secrets out of downstream identity objects.
 - For the standalone service, start with a single public origin. Route `/api/auth/*` to Oath and application traffic to the consumer. The host-bound cookie stays on that origin. Backends should send only the session cookie over an authenticated private connection, validate the response, bound the timeout and fail closed. Keep lookups uncached initially so revocation takes effect on the next check.
-- Keep clients thin. Document the HTTP contract and test it across implementations. Defer a full OpenID Connect identity provider, independent client registration and signing-key management until there is a concrete SSO use case.
+- Keep clients thin. Document the HTTP contract and test it across implementations. Keep the OpenID provider opt-in with explicit client registration and operator-managed signing keys.
 - Separate the core, HTTP adapter, storage, providers, server, clients and examples as consumers need them. Avoid a package split before the interfaces have proved useful.
 
 ## Workspace structure
@@ -45,7 +45,7 @@ Keep the embedded library and opaque session service usable independently of the
 12. **API keys.** Service accounts support scoped keys, atomic rotation, individual revocation, usage tracking and audit events.
 13. **Hosted UI.** The optional [hosted account page](docs/hosted-ui.md) provides branded sign-in, registration, account management, recovery, passkeys and MFA at `/auth`.
 14. **OAuth authorization server.** The [opt-in issuer](docs/issuer.md) supports registered public clients, exact redirects, consent, authorization code with S256 PKCE, opaque tokens, rotation and revocation. See the [OpenAuth comparison](docs/openauth.md).
-15. **OpenID Connect.** Add discovery, ID tokens, signing key rotation, JWKS and conformance testing with independent clients.
+15. **OpenID Connect.** The [OpenID provider](docs/openid-provider.md) supports discovery, RS256 ID tokens, JWKS rotation and UserInfo. Independent clients exercise the public code flow. Full conformance testing remains open.
 16. **Distribution.** Publish versioned SDKs, native binaries and container images with reproducible release checks.
 17. **Production readiness.** Review runtime, cryptography, TLS and application boundaries independently. Exercise live integrations, load, failover and upgrades. Review security at every milestone, especially before enabling issuer functionality.
 

@@ -3,6 +3,8 @@
 *.dll
 *.pdb
 *.p8
+*.pem
+*.pem.jwks.json
 *.lib
 *.exp
 *.o

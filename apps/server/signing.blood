@@ -1,0 +1,33 @@
+namespace oathserver
+
+// No shell, inherited secrets or message in argv. Only the signing key path is passed.
+priv layer OpenSSLSigner(path: str): oath.IdTokenSigner needs { std.sys.Process } {
+    fn sign(input: str) -> str fails { oath.Error } {
+        if path.is_empty() { fail .Unavailable }
+        let cmd = std.sys.command("/usr/bin/openssl")
+        cmd.args = ["dgst", "-sha256", "-binary", "-passin", "pass:", "-sign", path.clone()]
+        cmd.env = .Some([])
+        cmd.timeout_ns = 3000000000
+        let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) else { fail .Unavailable }
+        if (try child.write_all(std.bytes.of_str(input))) is .Err(_) {
+            child.abort()
+            fail .Unavailable
+        }
+        child.close_stdin()
+        let bytes = std.bytes.Bytes.new()
+        loop {
+            let .Ok(n) = try child.read_stdout_some(mut bytes) else {
+                child.abort()
+                fail .Unavailable
+            }
+            if n == 0 { break }
+            if bytes.len() > 512 {
+                child.abort()
+                fail .Unavailable
+            }
+        }
+        let .Ok(status) = try child.close_exit() else { fail .Unavailable }
+        if status != (std.sys.Exit.Code { code: 0 }) { fail .Unavailable }
+        std.enc.base64_str(bytes.view_of(), .UrlNoPad)
+    }
+}

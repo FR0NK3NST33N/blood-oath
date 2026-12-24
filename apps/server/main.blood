@@ -4,7 +4,7 @@ namespace oathserver
 priv struct Probe { pub id: str }
 
 priv layer Server(config: oath.Config, host: str): http.App
-    needs { sql.Db, std.sys.Clock, std.sys.Random, http.Client, Delivery } {
+    needs { sql.Db, std.sys.Clock, std.sys.Random, http.Client, Delivery, oath.IdTokenSigner } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/healthz", 1)?
         b.add(.Get, "/readyz", 2)?
@@ -20,7 +20,7 @@ priv layer Server(config: oath.Config, host: str): http.App
             return http.Response.empty(status).with_header("Cache-Control", "no-store")
         }
         if (req.header("Host") ?? "") != host { return http.Response.status_json(403) }
-        if oath.is_issuer_route(req.route_id) { return oath.handle_issuer(req, config) }
+        if oath.is_issuer_route(req.route_id) { return oath.handle_openid(req, config) }
         if oath.is_hosted_route(req.route_id) { return oath.handle_hosted(req, config) }
         if oath.is_mail_route(req.route_id) {
             provide { ServerMailer } {
@@ -120,17 +120,26 @@ pub fn main() fails { oath.Error, ConfigError, sql.Error, std.sys.IoError, std.M
             let .Ok(key) = try oath.mfa_key(hex) else { fail .InvalidMfaKey }
             config.mfa = .Some(key)
         }
-        if settings.database_driver == "postgres" {
-            let pool = postgres_settings()?
-            provide { sql.pg.Open(pool) } { serve(settings, host, config, mailer)? }
-        } else {
-            provide { sql.sqlite.Open(settings.database, .{}) } { serve(settings, host, config, mailer)? }
+        let path = if settings.openid_provider { std.sys.Env.var("OATH_OIDC_KEY_FILE") ?? "" } else { "" }
+        provide { OpenSSLSigner(path) } {
+            if settings.openid_provider {
+                if !path.starts_with("/") { fail .InvalidSigningKey }
+                let text = std.sys.Fs.read_text("$path.jwks.json") catch { _ => { fail .InvalidSigningKey } }
+                let .Ok(keys) = try oath.openid_keys(text) else { fail .InvalidSigningKey }
+                config.openid = .Some(keys)
+            }
+            if settings.database_driver == "postgres" {
+                let pool = postgres_settings()?
+                provide { sql.pg.Open(pool) } { serve(settings, host, config, mailer)? }
+            } else {
+                provide { sql.sqlite.Open(settings.database, .{}) } { serve(settings, host, config, mailer)? }
+            }
         }
     }
 }
 
 priv fn serve(settings: Settings, host: str, config: oath.Config, mailer: Option<Relay>)
-    needs { sql.Db, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }
+    needs { sql.Db, oath.IdTokenSigner, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }
     fails { ConfigError, sql.Error, std.sys.IoError, http.RouteConflict } {
     let addr = if settings.bind == "127.0.0.1" { http.LOOPBACK } else { http.ANY_ADDR }
     provide { http.DnsLookup, http.ClientFetch(.{}) } {

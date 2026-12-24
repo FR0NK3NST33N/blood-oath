@@ -15,6 +15,7 @@ priv struct Settings {
     pub passkeys: bool = false,
     pub oidc_issuer: str = "",
     pub microsoft: bool = false,
+    pub openid_provider: bool = false,
     pub oauth_clients: Vec<oath.OAuthClient> = [],
     pub hosted_ui: bool = false,
     pub ui_theme: str = "ruby",
@@ -33,6 +34,7 @@ pub enum ConfigError {
     Usage,
     InvalidConfig,
     InvalidMfaKey,
+    InvalidSigningKey,
     InvalidRateLimits,
     InvalidPolicy,
     MailerRequired,
@@ -68,6 +70,7 @@ priv fn auth_policy(settings: Settings) -> oath.Policy {
 }
 
 priv fn validate(settings: Settings) -> str fails { ConfigError } {
+    if settings.openid_provider && settings.oauth_clients.is_empty() { fail .InvalidConfig }
     if !oath.valid_clients(settings.oauth_clients) || (!settings.hosted_ui && !settings.oauth_clients.is_empty()) { fail .InvalidConfig }
     if !oath.valid_ui_theme(settings.ui_theme) { fail .InvalidConfig }
     if settings.audit_retention_days < 1 || settings.audit_retention_days > 3650 { fail .InvalidConfig }

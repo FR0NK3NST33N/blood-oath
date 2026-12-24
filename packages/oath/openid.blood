@@ -1,0 +1,139 @@
+namespace oath
+
+/// The host owns key custody. The library checks every signature against the active public key.
+pub service IdTokenSigner {
+    fn sign(input: str) -> str fails { Error };
+}
+
+pub layer NoIdTokenSigner: IdTokenSigner {
+    fn sign(_input: str) -> str fails { Error } { fail .Unavailable }
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct PublishedKey {
+    pub kty: str,
+    pub kid: str,
+    pub alg: str,
+    @std.Json(rename: "use") pub purpose: str,
+    pub n: str,
+    pub e: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct PublishedSet { pub keys: Vec<PublishedKey> }
+
+pub struct OpenIdKeys {
+    priv public_set: PublishedSet,
+    priv verification: OidcKeys,
+}
+
+priv fn checked_signature(keys: OpenIdKeys, input: str) -> str needs { IdTokenSigner } fails { Error } {
+    let signature = IdTokenSigner.sign(input)?
+    let .Ok(_) = try oidc_verify(keys.verification, keys.public_set.keys[0].kid, input, signature) else { fail .Unavailable }
+    signature
+}
+
+/// The first JWK is active. Other keys are public verification keys for rollover.
+pub fn openid_keys(json: str) -> OpenIdKeys needs { IdTokenSigner } fails { Error } {
+    let .Ok(set) = try std.json.decode<PublishedSet>(json) else { fail .Unavailable }
+    if set.keys.is_empty() || set.keys.len() > 8 { fail .Unavailable }
+    for key in set.keys {
+        if key.kty != "RSA" || key.alg != "RS256" || key.purpose != "sig" ||
+            !unreserved(key.kid, 128) || key.e != "AQAB" || key.n.len() > 684 { fail .Unavailable }
+        let n = oidc_bytes(key.n)?
+        if n.len() < 256 || n.len() > 512 || n[0] < 128 || !tls.rsa_key_ok(n.view_of(), [1u8,0u8,1u8]) { fail .Unavailable }
+        let seen = false
+        for other in set.keys {
+            if other.kid == key.kid || other.n == key.n {
+                if seen { fail .Unavailable }
+                seen = true
+            }
+        }
+    }
+    let .Ok(verification) = try std.json.decode<OidcKeys>(json) else { fail .Unavailable }
+    let keys = OpenIdKeys { public_set: set, verification }
+    let _ = checked_signature(keys, "Blood Oath signing key check")?
+    keys
+}
+
+@derive(std.Json)
+priv struct ProviderMetadata {
+    pub issuer: str,
+    pub authorization_endpoint: str,
+    pub token_endpoint: str,
+    pub userinfo_endpoint: str,
+    pub revocation_endpoint: str,
+    pub jwks_uri: str,
+    pub response_types_supported: Vec<str> = ["code"],
+    pub response_modes_supported: Vec<str> = ["query"],
+    pub subject_types_supported: Vec<str> = ["public"],
+    pub scopes_supported: Vec<str> = ["openid","profile"],
+    pub claims_supported: Vec<str> = ["sub","iss","aud","exp","iat","nonce","at_hash","name"],
+    pub grant_types_supported: Vec<str> = ["authorization_code","refresh_token"],
+    pub id_token_signing_alg_values_supported: Vec<str> = ["RS256"],
+    pub token_endpoint_auth_methods_supported: Vec<str> = ["none"],
+    pub revocation_endpoint_auth_methods_supported: Vec<str> = ["none"],
+    pub code_challenge_methods_supported: Vec<str> = ["S256"],
+    pub authorization_response_iss_parameter_supported: bool = true,
+    pub request_uri_parameter_supported: bool = false,
+}
+
+priv fn metadata(origin: str) -> ProviderMetadata {
+    ProviderMetadata { issuer: origin.clone(), authorization_endpoint: "$origin/oauth/authorize",
+        token_endpoint: "$origin/oauth/token", userinfo_endpoint: "$origin/oauth/userinfo",
+        revocation_endpoint: "$origin/oauth/revoke", jwks_uri: "$origin/oauth/jwks" }
+}
+
+priv fn jwt_part(value: str) -> str {
+    std.enc.base64_str(std.bytes.of_str(value), .UrlNoPad)
+}
+
+@derive(sql.Row)
+priv struct OpenIdGrant { pub nonce: str, pub scope: str }
+
+priv struct ExchangeContext {
+    pub keys: Option<OpenIdKeys> = .None,
+    pub origin: str = "",
+    pub client_id: str = "",
+    pub requested_scope: str = "",
+}
+
+priv fn id_token(context: ExchangeContext, grant: LiveGrant, nonce: str, pair: TokenPair, time: i64) -> str
+    needs { IdTokenSigner } fails { Error } {
+    let .Some(keys) = context.keys else { fail .Unavailable }
+    let kid = keys.public_set.keys[0].kid
+    let header = jwt_part("{\"alg\":\"RS256\",\"typ\":\"JWT\",\"kid\":${std.json.encode(kid)}}")
+    let hash = std.crypto.sha256(pair.access_token)
+    let at_hash = std.enc.base64_str(hash[0..16], .UrlNoPad)
+    let claims = "{\"iss\":${std.json.encode(context.origin)},\"sub\":${std.json.encode(grant.user_id)},\"aud\":${std.json.encode(context.client_id)}"
+    claims.push(",\"iat\":$time,\"exp\":${time + pair.expires_in},\"at_hash\":\"$at_hash\"")
+    if !nonce.is_empty() { claims.push(",\"nonce\":${std.json.encode(nonce)}") }
+    claims.push("}")
+    let input = "$header.${jwt_part(claims)}"
+    let signature = checked_signature(keys, input)?
+    "$input.$signature"
+}
+
+@derive(std.Json)
+priv struct OpenIdResponse {
+    pub access_token: str,
+    pub refresh_token: str,
+    pub token_type: str,
+    pub expires_in: i64,
+    pub scope: str,
+    pub id_token: str,
+}
+
+priv struct Redemption { pub tokens: TokenPair, pub identity: str = "" }
+
+priv fn redemption_response(result: Redemption) -> http.Response {
+    let pair = result.tokens
+    if result.identity.is_empty() { return http.Response.json(200, pair) }
+    http.Response.json(200, OpenIdResponse {
+        access_token: pair.access_token.clone(), refresh_token: pair.refresh_token.clone(),
+        token_type: pair.token_type.clone(), expires_in: pair.expires_in, scope: pair.scope.clone(),
+        id_token: result.identity.clone(),
+    })
+}

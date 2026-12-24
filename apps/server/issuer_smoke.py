@@ -11,14 +11,8 @@ CLIENTS = [{"id": name, "name": name.title(), "redirectUri": f"https://{name}.ex
            for name in ("notes", "calendar")]
 
 
-def check_issuer(port, cookie, user):
+def issuer_requests(port, cookie):
     origin = f"http://localhost:{port}"
-    redirect = CLIENTS[0]["redirectUri"]
-    verifier = secrets.token_urlsafe(48)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    params = dict(response_type="code", client_id="notes", redirect_uri=redirect, scope="profile",
-                  state="saved & state", code_challenge=challenge, code_challenge_method="S256")
-    query = urlencode(params)
 
     def call(path, expected, *, form=None, data=None, bearer=None, source=origin):
         headers = {"Host": f"localhost:{port}"}
@@ -45,6 +39,19 @@ def check_issuer(port, cookie, user):
         finally:
             conn.close()
 
+    return call
+
+
+def check_issuer(port, cookie, user):
+    origin = f"http://localhost:{port}"
+    redirect = CLIENTS[0]["redirectUri"]
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    params = dict(response_type="code", client_id="notes", redirect_uri=redirect, scope="profile",
+                  state="saved & state", code_challenge=challenge, code_challenge_method="S256")
+    query = urlencode(params)
+
+    call = issuer_requests(port, cookie)
     location = call("authorize?" + query, [303])
     assert location.startswith("/auth#oauth=") and parse_qs(urlsplit(location).fragment)["oauth"] == [query]
     for change in [dict(redirect_uri=redirect + "/"), dict(client_id="unknown"), dict(scope="openid"),

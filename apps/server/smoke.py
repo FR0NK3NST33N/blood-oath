@@ -19,6 +19,7 @@ from threading import Barrier, Thread
 from urllib.parse import parse_qs, urlsplit
 
 from issuer_smoke import CLIENTS, check_issuer
+from oidc_smoke import check_openid
 from passkey_smoke import check_passkeys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -291,6 +292,7 @@ def smoke(scan_qr=False, *, postgres_url=None):
                 check_qr(port, setup)
             codes = json.loads(body)["codes"]
             assert len(set(codes)) == 10
+        check_openid(directory, port, config, env, running, cookie, user)
         for key in [None, secrets.token_hex(32)]:
             invalid = env.copy()
             if key is None:

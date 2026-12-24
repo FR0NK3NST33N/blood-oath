@@ -1,6 +1,6 @@
 // Optional integration test using Playwright Chromium and the compiled server.
 const { chromium } = require('playwright')
-const { spawn } = require('node:child_process')
+const { spawn, execFileSync } = require('node:child_process')
 const { createServer } = require('node:http')
 const { createHmac, randomBytes } = require('node:crypto')
 const { once } = require('node:events')
@@ -18,22 +18,30 @@ function totp(secret) {
   return ((hash.readUInt32BE(hash[19]&15)&0x7fffffff)%1000000).toString().padStart(6,'0')
 }
 
-const issuer = process.argv.includes('--issuer')
+const openid = process.argv.includes('--openid')
+const issuer = openid || process.argv.includes('--issuer')
 const redirectUri = 'https://notes.example.org/callback'
 
 async function checkIssuer(page, origin, login, heading, click) {
   const oauth = require('oauth4webapi')
-  const as = {issuer:origin,token_endpoint:origin+'/oauth/token',revocation_endpoint:origin+'/oauth/revoke',
+  const options = {[oauth.allowInsecureRequests]:true} // Local test server only.
+  const base = new URL(origin)
+  const as = openid ? await oauth.processDiscoveryResponse(base,await oauth.discoveryRequest(base,options)) :
+    {issuer:origin,token_endpoint:origin+'/oauth/token',revocation_endpoint:origin+'/oauth/revoke',
     authorization_response_iss_parameter_supported:true}
   const client = {client_id:'notes',token_endpoint_auth_method:'none'}
-  const options = {[oauth.allowInsecureRequests]:true} // Local test server only.
+  const nonce = oauth.generateRandomNonce()
   const verifier = oauth.generateRandomCodeVerifier()
   const state = oauth.generateRandomState()
   const params = new URLSearchParams({client_id:client.client_id,redirect_uri:redirectUri,
     response_type:'code',scope:'profile',state,code_challenge_method:'S256',
     code_challenge:await oauth.calculatePKCECodeChallenge(verifier)})
+  if(openid) {
+    params.set('scope','openid profile')
+    params.set('nonce',nonce)
+  }
   await page.route(redirectUri+'**', route=>route.fulfill({status:200,body:'Callback'}))
-  await page.goto(origin+'/oauth/authorize?'+params)
+  await page.goto(as.authorization_endpoint+'?'+params)
   await login('sample password')
   await heading('Allow access?')
   await page.getByText('Notes wants to read', {exact:false}).waitFor()
@@ -41,13 +49,25 @@ async function checkIssuer(page, origin, login, heading, click) {
   await page.waitForURL(redirectUri+'**')
   const callback = oauth.validateAuthResponse(as,client,new URL(page.url()),state)
   const exchange = await oauth.authorizationCodeGrantRequest(as,client,oauth.None(),callback,redirectUri,verifier,options)
-  const pair = await oauth.processAuthorizationCodeResponse(as,client,exchange)
+  const pair = await oauth.processAuthorizationCodeResponse(as,client,exchange,openid?{expectedNonce:nonce,requireIdToken:true}:{})
+  if(openid) {
+    await oauth.validateApplicationLevelSignature(as,exchange,options)
+    const claims=oauth.getValidatedIdTokenClaims(pair)
+    assert.equal(claims.nonce,nonce)
+    assert.equal(claims.aud,client.client_id)
+    assert.equal(claims.iss,origin)
+    assert.ok(claims.exp>claims.iat && claims.exp-claims.iat<=300)
+    const info=await oauth.userInfoRequest(as,client,pair.access_token,options)
+    const user=await oauth.processUserInfoResponse(as,client,claims.sub,info)
+    assert.equal(user.name,'Ada')
+    console.log('OpenID discovery, RS256 JWKS verification, nonce, audience and UserInfo passed')
+  } else assert.equal(pair.id_token,undefined)
   const response = await oauth.refreshTokenGrantRequest(as,client,oauth.None(),pair.refresh_token,options)
   const fresh = await oauth.processRefreshTokenResponse(as,client,response)
-  const profile = await fetch(origin+'/oauth/profile',{headers:{Authorization:'Bearer '+fresh.access_token}})
+  const profile = await fetch(openid?as.userinfo_endpoint:origin+'/oauth/profile',{headers:{Authorization:'Bearer '+fresh.access_token}})
   assert.equal((await profile.json()).name,'Ada')
   await oauth.processRevocationResponse(await oauth.revocationRequest(as,client,oauth.None(),fresh.refresh_token,options))
-  await page.goto(origin+'/oauth/authorize?'+params)
+  await page.goto(as.authorization_endpoint+'?'+params)
   await heading('Allow access?')
   await click('Deny access')
   await page.waitForURL(redirectUri+'**')
@@ -76,9 +96,14 @@ async function test() {
   const config = {origin,port,bind:'127.0.0.1',database:'test.db',google:false,github:false,hostedUi:true,
     appName:'North & Wind',uiTheme:'forest',mail:true,passkeys:true,password:{requireEmailVerification:true}}
   if(issuer) config.oauthClients=[{id:'notes',name:'Notes',redirectUri}]
+  const keyPath=path.join(directory,'signer.pem')
+  if(openid) {
+    config.openidProvider=true
+    execFileSync(process.execPath,[path.join(__dirname,'oidc-keygen.mjs'),keyPath])
+  }
   fs.writeFileSync(path.join(directory,'test.json'),JSON.stringify(config))
   const server = spawn(path.resolve(__dirname,'../../bin/oath'),['serve','--config','test.json'],{
-    cwd:directory,stdio:'inherit',env:{...process.env,OATH_MFA_KEY:randomBytes(32).toString('hex'),
+    cwd:directory,stdio:'inherit',env:{...process.env,OATH_OIDC_KEY_FILE:keyPath,OATH_MFA_KEY:randomBytes(32).toString('hex'),
       OATH_MAIL_URL:'http://127.0.0.1:'+relay.address().port+'/send',OATH_MAIL_FROM:'test@example.org',OATH_MAIL_TOKEN:'test'}
   })
   let browser, page

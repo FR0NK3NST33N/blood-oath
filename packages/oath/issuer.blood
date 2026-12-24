@@ -70,7 +70,10 @@ priv struct LiveGrant {
     pub spent: i64,
 }
 
-priv struct Approval { pub binding: str, pub challenge: str, pub user: str }
+priv struct Approval {
+    pub binding: str, pub challenge: str, pub user: str,
+    pub scope: str = "profile", pub nonce: str = "",
+}
 
 priv fn authorize_session(token: str, approval: Approval) -> str
     needs { sql.Db, std.sys.Random, std.sys.Clock } fails { sql.Error, Error } {
@@ -87,6 +90,9 @@ priv fn authorize_session(token: str, approval: Approval) -> str
             let until = time + 120
             let n = sql"INSERT INTO oath_grants(code_digest,session_digest,binding,challenge,code_until) SELECT $hash,digest,$binding,$challenge,$until FROM oath_sessions WHERE digest=$session AND user_id=$user AND expires_at>$time".exec()?
             if n != 1 { fail Error.InvalidSession }
+            if approval.scope != "profile" {
+                let _ = sql"INSERT INTO oath_openid(grant_id,nonce,scope) VALUES($hash,${approval.nonce},${approval.scope})".exec()?
+            }
             record_event("grant.approved", user)?
         }
     })?
@@ -94,10 +100,10 @@ priv fn authorize_session(token: str, approval: Approval) -> str
 }
 
 // Returning None after replay commits the family revocation. Failing would roll it back.
-priv fn redeem(binding: str, proof: str, verifier: str, refresh: bool) -> Option<TokenPair>
-    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { sql.Error, Error } {
+priv fn redeem(binding: str, proof: str, verifier: str, refresh: bool, context: ExchangeContext = ExchangeContext {}) -> Option<Redemption>
+    needs { sql.Db, std.sys.Random, std.sys.Clock, IdTokenSigner } fails { sql.Error, Error } {
     let hash = digest(proof)
-    sql.tx_write(|mut tx: sql.Tx| -> Option<TokenPair> {
+    sql.tx_write(|mut tx: sql.Tx| -> Option<Redemption> {
         lock_auth(mut tx)?
         provide { sql.InTx(tx.id()) } {
             let time = now()
@@ -114,6 +120,10 @@ priv fn redeem(binding: str, proof: str, verifier: str, refresh: bool) -> Option
                 record_event("grant.replay", grant.user_id)?
                 return .None
             }
+            let oidc = sql"SELECT nonce,scope FROM oath_openid WHERE grant_id=$id".query_opt<OpenIdGrant>()?
+            let scope = if oidc is .Some(info) { info.scope.clone() } else { "profile" }
+            if oidc.is_some() && context.keys.is_none() { return .None }
+            if !context.requested_scope.is_empty() && context.requested_scope != scope { return .None }
             if refresh {
                 let _ = sql"UPDATE oath_refresh SET spent=1 WHERE digest=$hash".exec()?
             }
@@ -127,7 +137,14 @@ priv fn redeem(binding: str, proof: str, verifier: str, refresh: bool) -> Option
             let _ = sql"UPDATE oath_grants SET access_digest=$a,access_until=$expires WHERE code_digest=$id".exec()?
             let _ = sql"INSERT INTO oath_refresh(digest,grant_id) VALUES($r,$id)".exec()?
             record_event(if refresh { "grant.refreshed" } else { "grant.exchanged" }, grant.user_id)?
-            .Some(TokenPair { access_token, refresh_token, token_type: "Bearer", expires_in: expires - time, scope: "profile" })
+            let tokens = TokenPair { access_token, refresh_token, token_type: "Bearer", expires_in: expires - time, scope }
+            if !refresh {
+                if oidc is .Some(info) {
+                    let identity = id_token(context, grant, info.nonce, tokens, time)?
+                    return .Some(Redemption { tokens, identity })
+                }
+            }
+            .Some(Redemption { tokens })
         }
     })?
 }

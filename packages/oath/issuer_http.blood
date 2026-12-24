@@ -1,6 +1,6 @@
 namespace oath
 
-pub fn is_issuer_route(id: u32) -> bool { id >= 1036 && id <= 1040 }
+pub fn is_issuer_route(id: u32) -> bool { id >= 1036 && id <= 1044 }
 
 @derive(std.Json)
 priv struct ProtocolError { pub error: str }
@@ -36,6 +36,9 @@ priv struct GrantRequest {
     pub client: OAuthClient,
     pub challenge: str,
     pub state: str,
+    pub nonce: str,
+    pub silent: bool,
+    pub scope: str,
 }
 
 priv fn authorization(config: Config, query: str) -> Option<GrantRequest> {
@@ -43,12 +46,25 @@ priv fn authorization(config: Config, query: str) -> Option<GrantRequest> {
     let .Some(client) = registered(config, field_value(fields, "client_id")) else { return .None }
     let challenge = field_value(fields, "code_challenge")
     let state = field_value(fields, "state")
+    let requested = field_value(fields, "scope")
+    let scope = if requested == "profile openid" { "openid profile" } else { requested.clone() }
+    let nonce = field_value(fields, "nonce")
+    let prompt = field_value(fields, "prompt")
+    if scope != "profile" {
+        if config.openid.is_none() || (scope != "openid" && scope != "openid profile") || nonce.len() > 512 { return .None }
+        if !prompt.is_empty() && prompt != "none" && prompt != "consent" { return .None }
+        for name in ["max_age", "request", "request_uri", "claims", "id_token_hint"] {
+            if !field_value(fields, name).is_empty() { return .None }
+        }
+        let mode = field_value(fields, "response_mode")
+        if !mode.is_empty() && mode != "query" { return .None }
+    }
     if field_value(fields, "redirect_uri") != client.redirect_uri ||
-        field_value(fields, "response_type") != "code" || field_value(fields, "scope") != "profile" ||
+        field_value(fields, "response_type") != "code" ||
         field_value(fields, "code_challenge_method") != "S256" ||
         challenge.len() != 43 || !unreserved(challenge, 43) || challenge.contains(".") || challenge.contains("~") ||
         state.is_empty() || state.len() > 512 { return .None }
-    .Some(GrantRequest { client, challenge, state })
+    .Some(GrantRequest { client, challenge, state, nonce, scope, silent: prompt == "none" })
 }
 
 @derive(std.Json)
@@ -56,7 +72,7 @@ priv fn authorization(config: Config, query: str) -> Option<GrantRequest> {
 priv struct Decision { pub query: str, pub decision: str, pub user: str }
 
 @derive(std.Json)
-priv struct ConsentInfo { pub name: str, pub redirect: str }
+priv struct ConsentInfo { pub name: str, pub redirect: str, pub scope: str }
 
 @derive(std.Json)
 priv struct NextLocation { pub url: str }
@@ -66,16 +82,17 @@ priv fn consent(req: http.Request, config: Config) -> http.Response
     if (req.header("Origin") ?? "") != config.origin { return http.Response.status_json(403) }
     let .Ok(input) = try req.json<Decision>() else { return oauth_error("invalid_request") }
     let .Some(auth) = authorization(config, input.query) else { return oauth_error("invalid_request") }
+    if auth.silent { return oauth_error("invalid_request") }
     if has_bearer_header(req)? { return http.Response.status_json(401) }
     let token = session_cookie(req)
     let .Some(session) = get_session(token)? else { return http.Response.status_json(401) }
     if session.user.id != input.user { return http.Response.status_json(403) }
     if input.decision == "preview" {
-        return http.Response.json(200, ConsentInfo { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone() })
+        return http.Response.json(200, ConsentInfo { name: auth.client.name.clone(), redirect: auth.client.redirect_uri.clone(), scope: auth.scope.clone() })
     }
     let result = if input.decision == "approve" {
         let binding = client_binding(config.origin, auth.client)
-        let code = authorize_session(token, Approval { binding, challenge: auth.challenge.clone(), user: input.user.clone() })?
+        let code = authorize_session(token, Approval { binding, challenge: auth.challenge.clone(), user: input.user.clone(), scope: auth.scope.clone(), nonce: auth.nonce.clone() })?
         "code=$code"
     } else if input.decision == "deny" {
         "error=access_denied"
@@ -85,10 +102,16 @@ priv fn consent(req: http.Request, config: Config) -> http.Response
 }
 
 @derive(sql.Row)
-priv struct GrantProfile { pub id: str, pub name: str, pub binding: str }
+priv struct GrantProfile { pub id: str, pub name: str, pub binding: str, pub scope: str }
 
 @derive(std.Json)
 priv struct Profile { pub sub: str, pub name: str, pub client_id: str, pub iss: str }
+
+@derive(std.Json)
+priv struct SubjectOnly { pub sub: str }
+
+@derive(std.Json)
+priv struct UserInfoClaims { pub sub: str, pub name: str }
 
 priv fn profile_response(req: http.Request, config: Config) -> http.Response
     needs { sql.Db, std.sys.Clock } fails { sql.Error, Error } {
@@ -98,9 +121,15 @@ priv fn profile_response(req: http.Request, config: Config) -> http.Response
     if !token.starts_with("oath_at_") || token.len() != 72 { return denied }
     let hash = digest(token)
     let time = now()
-    let .Some(row) = sql"SELECT u.id,u.name,g.binding FROM oath_grants g JOIN oath_sessions s ON s.digest=g.session_digest JOIN oath_users u ON u.id=s.user_id WHERE g.access_digest=$hash AND g.access_until>$time AND s.expires_at>$time".query_opt<GrantProfile>()? else { return denied }
+    let .Some(row) = sql"SELECT u.id,u.name,g.binding,COALESCE(o.scope,'profile') AS scope FROM oath_grants g LEFT JOIN oath_openid o ON o.grant_id=g.code_digest JOIN oath_sessions s ON s.digest=g.session_digest JOIN oath_users u ON u.id=s.user_id WHERE g.access_digest=$hash AND g.access_until>$time AND s.expires_at>$time".query_opt<GrantProfile>()? else { return denied }
     for client in config.oauth_clients {
         if client_binding(config.origin, client) == row.binding {
+            if req.route_id >= 1043 {
+                if row.scope == "openid" { return http.Response.json(200, SubjectOnly { sub: row.id.clone() }) }
+                if row.scope != "openid profile" { return denied }
+                return http.Response.json(200, UserInfoClaims { sub: row.id.clone(), name: row.name.clone() })
+            }
+            if row.scope != "profile" { return denied }
             return http.Response.json(200, Profile { sub: row.id.clone(), name: row.name.clone(), client_id: client.id.clone(), iss: config.origin.clone() })
         }
     }
@@ -108,11 +137,26 @@ priv fn profile_response(req: http.Request, config: Config) -> http.Response
 }
 
 priv fn issuer_dispatch(req: http.Request, config: Config) -> http.Response
-    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { sql.Error, Error } {
+    needs { sql.Db, std.sys.Random, std.sys.Clock, IdTokenSigner } fails { sql.Error, Error } {
+    if req.route_id >= 1041 {
+        let .Some(keys) = config.openid else { return http.Response.status_json(404) }
+        if req.route_id >= 1043 {
+            if req.method() != .Get && req.method() != .Post { return http.Response.wrong_method_json("GET, POST") }
+            if req.query().len() != 0 || req.body_bytes().len() != 0 { return oauth_error("invalid_request") }
+            return profile_response(req, config)?
+        }
+        if req.method() != .Get { return http.Response.wrong_method_json("GET") }
+        if req.route_id == 1041 { return http.Response.json(200, metadata(config.origin)) }
+        return http.Response.json(200, keys.public_set)
+    }
     if req.route_id == 1036 {
         if req.method() != .Get { return http.Response.wrong_method_json("GET") }
         let query = std.text.from_utf8_slice(req.query()) ?? ""
-        if authorization(config, query).is_none() { return oauth_error("invalid_request") }
+        let .Some(auth) = authorization(config, query) else { return oauth_error("invalid_request") }
+        if auth.silent {
+            let url = "${auth.client.redirect_uri}?error=interaction_required&state=${component(auth.state)}&iss=${component(config.origin)}"
+            return http.Response.empty(303).with_header("Location", url)
+        }
         return http.Response.empty(303).with_header("Location", "/auth#oauth=${component(query)}")
     }
     if req.query().len() != 0 { return oauth_error("invalid_request") }
@@ -145,17 +189,22 @@ priv fn issuer_dispatch(req: http.Request, config: Config) -> http.Response
             verifier.len() < 43 || !unreserved(verifier, 128) { return oauth_error("invalid_grant") }
         field_value(fields, "code")
     } else if grant == "refresh_token" {
-        let scope = field_value(fields, "scope")
-        if !scope.is_empty() && scope != "profile" { return oauth_error("invalid_scope") }
         field_value(fields, "refresh_token")
     } else { return oauth_error("unsupported_grant_type") }
     if proof.is_empty() { return oauth_error("invalid_request") }
-    let .Some(tokens) = redeem(binding, proof, verifier, grant == "refresh_token")? else { return oauth_error("invalid_grant") }
-    http.Response.json(200, tokens)
+    let requested_scope = if grant == "refresh_token" { field_value(fields, "scope") } else { "" }
+    let context = ExchangeContext { keys: config.openid.clone(), origin: config.origin.clone(), client_id: client.id.clone(), requested_scope }
+    let .Some(tokens) = redeem(binding, proof, verifier, grant == "refresh_token", context)? else { return oauth_error("invalid_grant") }
+    redemption_response(tokens)
 }
 
 pub fn handle_issuer(req: http.Request, config: Config) -> http.Response
     needs { sql.Db, std.sys.Random, std.sys.Clock } {
+    provide { NoIdTokenSigner } { handle_openid(req, config) }
+}
+
+pub fn handle_openid(req: http.Request, config: Config) -> http.Response
+    needs { sql.Db, std.sys.Random, std.sys.Clock, IdTokenSigner } {
     if !is_issuer_route(req.route_id) || !config.hosted_ui || config.oauth_clients.is_empty() { return http.Response.status_json(404) }
     let response = issuer_dispatch(req, config) catch {
         Error.InvalidSession => http.Response.status_json(401)

@@ -307,7 +307,8 @@ async function consent(user,request) {
     return response.json()
   }
   const info=await decide('preview')
-  screen('Allow access?',info.name+' wants to read your display name and account ID.')
+  const details=info.scope==='openid'?'account ID':'display name and account ID'
+  screen('Allow access?',info.name+' wants to read your '+details+'.')
   row('Signed in as',user.email)
   row('Return to',info.redirect)
   async function finishGrant(decision) {

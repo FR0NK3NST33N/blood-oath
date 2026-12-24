@@ -52,6 +52,7 @@ For a native build, run `cp -n apps/server/oath.example.json oath.json`, edit th
 | `databaseDriver` | Defaults to `sqlite`. For `postgres`, supply `OATH_DATABASE_URL` and omit `database`. See [the PostgreSQL example](oath.postgres.example.json). |
 | `database` | Persistent SQLite file relative to the working directory or an absolute path. The parent directory must exist and allow the service to write the database and its sidecars. |
 | `google` | Set true to read `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from the server environment. |
+| `openidProvider` | Defaults to false. Enable [OpenID Connect issuance](../../docs/openid-provider.md) with `oauthClients`, `hostedUi`, `OATH_OIDC_KEY_FILE` and OpenSSL. Proxy `/.well-known/openid-configuration` too. |
 | `oauthClients` | Empty by default. Register public clients for the [OAuth issuer](../../docs/issuer.md). Requires `hostedUi` and proxying `/oauth/*`. |
 | `hostedUi` | Defaults to false. Serve sign-in and account management at `/auth`. Proxy `/auth` and `/auth/*` alongside `/api/auth/*`. |
 | `uiTheme` | Choose `ruby` (default), `forest` or `ocean`. The page uses `appName` for branding. |

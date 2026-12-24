@@ -1,6 +1,6 @@
 # OAuth authorization server
 
-Blood Oath can issue opaque tokens to registered public clients. This experimental flow lets an application ask for a user's account ID and display name. It uses the hosted sign-in page and requires explicit approval. OpenID Connect discovery, ID tokens, JWT access tokens and confidential clients are outside this version.
+Blood Oath can issue opaque tokens to registered public clients. This experimental flow lets an application ask for a user's account ID and display name. It uses the hosted sign-in page and requires explicit approval. Enable the [OpenID Connect provider](openid-provider.md) for discovery and signed ID tokens. Access tokens stay opaque. Confidential clients are unsupported.
 
 ## Enable the issuer
 
@@ -23,7 +23,7 @@ Register one exact callback per unique client ID. Use a full HTTPS URL with a pa
 
 Route `/oauth/*`, `/auth`, `/auth/*` and `/api/auth/*` to Oath on a single public origin. Use a separate trusted origin for the client. Keep unrelated scripts off the issuer origin. Disable logging of authorization query strings, tokens, request bodies and cookies. Apply traffic limits at the proxy. The existing password limits do not cover these endpoints.
 
-For embedded use, set `oath.Config.hosted_ui` and `oauth_clients` with `oath.OAuthClient { id, name, redirect_uri }`. Call `oath.install()` and `oath.mount`, reserve route IDs 1000–1040 and dispatch `oath.is_issuer_route(req.route_id)` to `oath.handle_issuer(req, config)` after checking the Host. Follow the [hosted UI integration](hosted-ui.md#embed-in-blood) for sign-in and provider callbacks.
+For embedded use, set `oath.Config.hosted_ui` and `oauth_clients` with `oath.OAuthClient { id, name, redirect_uri }`. Call `oath.install()` and `oath.mount`, reserve route IDs 1000–1044 and dispatch `oath.is_issuer_route(req.route_id)` to `oath.handle_issuer(req, config)` after checking the Host. Follow the [hosted UI integration](hosted-ui.md#embed-in-blood) for sign-in and provider callbacks.
 
 ## Client flow
 

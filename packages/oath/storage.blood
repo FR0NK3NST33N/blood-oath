@@ -105,6 +105,10 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
         );
         CREATE INDEX IF NOT EXISTS oath_grant_session ON oath_grants(session_digest);
         CREATE INDEX IF NOT EXISTS oath_grant_access ON oath_grants(access_digest);
+        CREATE TABLE IF NOT EXISTS oath_openid (
+            grant_id TEXT PRIMARY KEY NOT NULL REFERENCES oath_grants(code_digest) ON DELETE CASCADE,
+            nonce TEXT NOT NULL, scope TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS oath_refresh (
             digest TEXT PRIMARY KEY NOT NULL,
             grant_id TEXT NOT NULL REFERENCES oath_grants(code_digest) ON DELETE CASCADE,
