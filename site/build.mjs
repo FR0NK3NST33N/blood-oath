@@ -52,6 +52,8 @@ const groups = {
     ['server', 'Standalone server', 'server', 'apps/server/README.md'],
     ['hosted-ui', 'Hosted UI', 'panels-top-left', 'docs/hosted-ui.md'],
     ['subjects', 'User & service identities', 'contact', 'docs/subjects.md'],
+    ['issuer', 'OAuth issuer', 'ticket', 'docs/issuer.md'],
+    ['openauth', 'OpenAuth comparison', 'columns-2', 'docs/openauth.md'],
     ['api-keys', 'API keys', 'key-square', 'docs/api-keys.md'],
     ['storage', 'Storage', 'database', 'docs/storage.md'],
     ['configuration', 'Configuration', 'settings-2', 'docs/configuration.md'],

@@ -4,6 +4,7 @@ The embedded library and standalone server record authentication actions in the 
 
 | Actions | Meaning |
 | --- | --- |
+| `grant.approved`, `grant.exchanged`, `grant.refreshed`, `grant.replay`, `grant.revoked` | OAuth grant lifecycle for the authorizing user. Replay invalidates the grant. |
 | `api_key.created`, `api_key.rotated`, `api_key.revoked` | Rotation records the retired ID and a creation event for the replacement. Service-wide disable emits one `service.disabled` event. |
 | `service.created`, `service.session_issued`, `service.disabled` | Service provisioning, short-lived session issuance and account deactivation |
 | `user.registered`, `email.verified` | Account creation or confirmation of a verification email |

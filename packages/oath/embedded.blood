@@ -1,11 +1,12 @@
 namespace oath
 
-/// Use a trusted canonical origin. Route IDs 1000–1035 are reserved for Oath.
+/// Use a trusted canonical origin. Route IDs 1000–1040 are reserved for Oath.
 pub struct Config {
     pub origin: str,
     pub providers: Providers = Providers {},
     pub policy: Policy = Policy {},
     pub rate_limits: RateLimits = RateLimits {},
+    pub oauth_clients: Vec<OAuthClient> = [],
     pub hosted_ui: bool = false,
     pub ui_theme: str = "ruby",
     pub mail: bool = false,
@@ -14,7 +15,7 @@ pub struct Config {
 
 pub const CALLBACK_ROUTE: u32 = 1012
 
-pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= 1035 }
+pub fn is_auth_route(id: u32) -> bool { id >= 1000 && id <= 1040 }
 
 pub fn is_mfa_route(id: u32) -> bool { id >= 1018 && id <= 1021 }
 
@@ -33,6 +34,16 @@ pub fn mount(mut b: http.RouterBuilder, config: Config) fails { http.RouteConfli
     }
     if config.providers.apple.is_some() && !apple_origin(config.origin) {
         fail http.RouteConflict.InvalidPattern { index: b.len(), path: APPLE_RETURN, reason: "Apple requires an HTTPS domain" }
+    }
+    if !config.oauth_clients.is_empty() {
+        if !config.hosted_ui || !valid_clients(config.oauth_clients) {
+            fail http.RouteConflict.InvalidPattern { index: b.len(), path: "/oauth", reason: "Invalid OAuth client or missing hosted UI" }
+        }
+        b.add(.Get, "/oauth/authorize", 1036)?
+        b.add(.Post, "/oauth/consent", 1037)?
+        b.add(.Post, "/oauth/token", 1038)?
+        b.add(.Post, "/oauth/revoke", 1039)?
+        b.add(.Get, "/oauth/profile", 1040)?
     }
     if config.hosted_ui {
         if !valid_ui_theme(config.ui_theme) {

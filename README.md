@@ -90,7 +90,7 @@ For your own app, [install Oath with `blood pkg add`](docs/embedded.md) and decl
 
 To try the included example instead, follow [native setup](#install-blood-for-native-development) and run `blood run projects.main` for a [protected projects API and curl walkthrough](examples/blood-api/README.md). The [application](examples/blood-api/main.blood) uses password authentication and temporary SQLite on localhost port 14318. The [demo](apps/playground/main.blood) adds OAuth and optional mail delivery.
 
-In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1035 for Oath.
+In an `http.App` layer, register the routes once with a trusted origin. Reserve route IDs 1000–1040 for Oath.
 
 ```blood
 fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -122,6 +122,10 @@ After [native setup](#install-blood-for-native-development), run `OATH_DEMO=1 bl
 | [Discord application](https://docs.discord.com/developers/topics/oauth2) | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | `http://localhost:14317/api/auth/callback/discord` |
 
 Keep client secrets on the server. Use test accounts. An ordinary sign-in never links accounts by matching email. See the [Blood server](apps/playground/main.blood) and [single-page UI](apps/playground/index.html).
+
+## OAuth authorization server
+
+Enable the [experimental OAuth issuer](docs/issuer.md) to let registered applications request a display name and account ID with authorization code and PKCE. See [how Blood Oath compares with OpenAuth](docs/openauth.md).
 
 ## User and service identities
 

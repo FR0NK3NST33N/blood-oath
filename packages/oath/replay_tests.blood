@@ -369,3 +369,59 @@ test "model checks recovery rollback, revocation and single use with four negati
         assert result.verdict is verify.Proof.Violated { id, .. } && id.op == "recovery transaction"
     }
 }
+
+// One grant, the initial refresh and its successor. Each step represents a
+// committed transaction under the shared writer lock. Rollback leaves no change.
+@derive(Copy, Eq, Hash)
+priv struct GrantState {
+    pub generation: u8 = 0,
+    pub revoked: bool = false,
+    pub live: bool = false,
+    pub exchanges: u8 = 0,
+    pub rotations: u8 = 0,
+}
+
+@derive(Copy, Eq)
+priv enum GrantAction { Exchange, RefreshFirst, RefreshSecond, Revoke, Logout, Rollback }
+
+@derive(Copy)
+priv struct GrantModel {}
+
+impl verify.Model<GrantState, GrantAction> for GrantModel {
+    fn init(_m: Self, mut out: Vec<GrantState>) { out.push(GrantState {}) }
+    fn actions(_m: Self, _s: GrantState, mut out: Vec<GrantAction>) {
+        out.push(.Exchange)
+        out.push(.RefreshFirst)
+        out.push(.RefreshSecond)
+        out.push(.Revoke)
+        out.push(.Logout)
+        out.push(.Rollback)
+    }
+    fn step(_m: Self, s: GrantState, event: GrantAction) -> Option<GrantState> {
+        if s.revoked || event == .Rollback { return .Some(s) }
+        let next = s
+        let requested: u8 = if event == .Exchange { 0 } else if event == .RefreshFirst { 1 } else { 2 }
+        if event == .Revoke || event == .Logout || requested < s.generation {
+            next.revoked = true
+            next.live = false
+        } else if requested == s.generation {
+            next.generation += 1
+            next.live = true
+            if event == .Exchange { next.exchanges += 1 } else { next.rotations += 1 }
+        }
+        .Some(next)
+    }
+    fn check(_m: Self, s: GrantState, mut broken: Vec<verify.FailureId>) {
+        if (s.revoked && s.live) || s.exchanges > 1 || s.rotations > 2 ||
+            (s.rotations > 0 && s.exchanges == 0) || s.generation != s.exchanges + s.rotations {
+            broken.push(verify.FailureId.invariant("single-use grant", .Custom("invalid token family")))
+        }
+    }
+}
+
+test "model checks code and refresh replay across two rotations" {
+    let spec = verify.spec<GrantModel, GrantState, GrantAction>(GrantModel {})
+    let space = spec.explore(verify.ExploreOptions {})
+    assert space.is_exhausted()
+    assert space.states_len() == 8
+}

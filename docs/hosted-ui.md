@@ -41,11 +41,11 @@ The page follows the [server configuration](../apps/server/README.md#configurati
 
 ## Deployment
 
-Forward `/auth`, `/auth/*` and `/api/auth/*` to the same server on one public HTTPS origin, preserving the configured Host. Leave the page's content security policy and no-store headers intact. Your application can link directly to `/auth`. After sign-in the page shows account settings. It accepts no arbitrary return URL. Your application still checks sessions and resource permissions on protected requests.
+Forward `/auth`, `/auth/*` and `/api/auth/*` to the same server on one public HTTPS origin, preserving the configured Host. Leave the page's content security policy and no-store headers intact. Your application can link directly to `/auth`. After sign-in the page shows account settings. The [optional OAuth issuer](issuer.md) adds a consent step and redirects only to registered callbacks. Your application still checks sessions and resource permissions on protected requests.
 
 ## Embed in Blood
 
-Set `hosted_ui: true` and optionally `ui_theme: "forest"` on `oath.Config`. Set `policy.app_name` for the brand. Call `oath.mount` as usual and reserve IDs 1000–1035. After validating the request host and handling unmatched routes, dispatch the hosted routes before your normal auth handlers.
+Set `hosted_ui: true` and optionally `ui_theme: "forest"` on `oath.Config`. Set `policy.app_name` for the brand. Call `oath.mount` as usual and reserve IDs 1000–1040. After validating the request host and handling unmatched routes, dispatch the hosted routes before your normal auth handlers.
 
 ```blood
 if oath.is_hosted_route(req.route_id) {

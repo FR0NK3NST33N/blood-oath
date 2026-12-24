@@ -37,14 +37,14 @@ Live OAuth clients, external mail delivery and independent security review remai
 
 ## Phase two
 
-Keep the embedded library and opaque session service usable independently of any future issuer. Treat OAuth clients that sign in through an external provider separately from applications that receive tokens from Oath. Use [OpenAuth](https://github.com/anomalyco/openauth) as a reference for subjects and protocol interoperability.
+Keep the embedded library and opaque session service usable independently of the optional issuer. Treat OAuth clients that sign in through an external provider separately from applications that receive tokens from Oath. Use [OpenAuth](https://github.com/anomalyco/openauth) as a reference for subjects and protocol interoperability.
 
 9. **Provider expansion.** Microsoft linking, Discord sign-in, [generic OpenID Connect](docs/oidc.md) and [Sign in with Apple](docs/apple.md) have simulated coverage. Document the identity key and email assurance for each. Require explicit linking when a provider cannot establish mailbox ownership.
 10. **Passkeys.** Discoverable ES256 credentials support registration, sign-in, listing and removal. Keep an original sign-in method for recovery. Test physical authenticators alongside the software and virtual authenticator checks.
 11. **Identity subjects.** [Typed user and service identities](docs/subjects.md) work through request capabilities and HTTP lookup. The host provisions short-lived service sessions and the application decides permissions.
 12. **API keys.** Service accounts support scoped keys, atomic rotation, individual revocation, usage tracking and audit events.
 13. **Hosted UI.** The optional [hosted account page](docs/hosted-ui.md) provides branded sign-in, registration, account management, recovery, passkeys and MFA at `/auth`.
-14. **OAuth authorization server.** Design an opt-in issuer with registered clients, exact redirect matching, authorization codes, PKCE, token rotation and revocation. Document the revocation window for locally verified tokens.
+14. **OAuth authorization server.** The [opt-in issuer](docs/issuer.md) supports registered public clients, exact redirects, consent, authorization code with S256 PKCE, opaque tokens, rotation and revocation. See the [OpenAuth comparison](docs/openauth.md).
 15. **OpenID Connect.** Add discovery, ID tokens, signing key rotation, JWKS and conformance testing with independent clients.
 16. **Distribution.** Publish versioned SDKs, native binaries and container images with reproducible release checks.
 17. **Production readiness.** Review runtime, cryptography, TLS and application boundaries independently. Exercise live integrations, load, failover and upgrades. Review security at every milestone, especially before enabling issuer functionality.

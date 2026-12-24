@@ -294,10 +294,43 @@ function verify(token) {
   },'primary')
   back()
 }
+// Preserve only the public request across a provider redirect in this tab.
+const pendingGrant='oath.pendingAuthorization'
+async function consent(user,request) {
+  async function decide(decision) {
+    const response=await fetch('/oauth/consent',{method:'POST',redirect:'error',cache:'no-store',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({query:request.query,decision,user:user.id})})
+    if(!response.ok) {
+      sessionStorage.removeItem(pendingGrant)
+      throw Error('Authorization could not continue. Start again from the requesting application.')
+    }
+    return response.json()
+  }
+  const info=await decide('preview')
+  screen('Allow access?',info.name+' wants to read your display name and account ID.')
+  row('Signed in as',user.email)
+  row('Return to',info.redirect)
+  async function finishGrant(decision) {
+    if(Date.now()>request.until) {
+      sessionStorage.removeItem(pendingGrant)
+      throw Error('Request expired. Start again from the requesting application.')
+    }
+    const {url}=await decide(decision)
+    sessionStorage.removeItem(pendingGrant)
+    location.replace(url)
+  }
+  button('Allow access',()=>finishGrant('approve'),'primary')
+  button('Deny access',()=>finishGrant('deny'),'option')
+}
 async function account() {
   const session=await api('get-session')
   if(!session) return login()
   const {user}=session
+  if(settings.issuer) {
+    const request=JSON.parse(sessionStorage.getItem(pendingGrant)||'null')
+    if(request&&Date.now()<request.until) return consent(user,request)
+    sessionStorage.removeItem(pendingGrant)
+  }
   screen('Your account',user.name+' · '+user.email)
   button('Sign out',async()=>{await api('sign-out',{}); login()},'end')
   const {password:hasPassword,verified,accounts}=await api('list-accounts')
@@ -416,6 +449,9 @@ async function start() {
   document.documentElement.dataset.theme=settings.theme
   $('#brand').textContent=settings.name
   try { landscape() } catch { $('canvas').hidden=true }
+  if(settings.issuer&&proof.has('oauth')) {
+    sessionStorage.setItem(pendingGrant,JSON.stringify({query:proof.get('oauth'),until:Date.now()+600000}))
+  }
   if(settings.mail&&proof.has('verify-email')) return verify(proof.get('verify-email'))
   if(settings.mail&&proof.has('reset-password')) return reset(proof.get('reset-password'))
   if(settings.mfa&&flags.get('mfa')==='1') return challenge()

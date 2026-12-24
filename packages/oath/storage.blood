@@ -97,6 +97,20 @@ pub fn install() needs { sql.Db } fails { sql.Error } {
             user_id TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
             expires_at BIGINT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS oath_grants (
+            code_digest TEXT PRIMARY KEY NOT NULL,
+            session_digest TEXT NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
+            binding TEXT NOT NULL, challenge TEXT NOT NULL, code_until BIGINT NOT NULL,
+            access_digest TEXT NOT NULL DEFAULT '', access_until BIGINT NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS oath_grant_session ON oath_grants(session_digest);
+        CREATE INDEX IF NOT EXISTS oath_grant_access ON oath_grants(access_digest);
+        CREATE TABLE IF NOT EXISTS oath_refresh (
+            digest TEXT PRIMARY KEY NOT NULL,
+            grant_id TEXT NOT NULL REFERENCES oath_grants(code_digest) ON DELETE CASCADE,
+            spent BIGINT NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS oath_refresh_grant ON oath_refresh(grant_id);
         CREATE TABLE IF NOT EXISTS oath_session_times (
             digest TEXT PRIMARY KEY NOT NULL REFERENCES oath_sessions(digest) ON DELETE CASCADE,
             created_at BIGINT NOT NULL

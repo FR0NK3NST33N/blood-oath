@@ -18,6 +18,7 @@ pub fn hosted_redirect(move response: http.Response) -> http.Response {
 priv struct HostedSettings {
     pub name: str,
     pub theme: str,
+    pub issuer: bool,
     pub registration: bool,
     pub minimum: u64,
     pub mail: bool,
@@ -36,7 +37,7 @@ priv fn hosted_settings(config: Config) -> HostedSettings {
     if config.providers.oidc.is_some() { providers.push("oidc") }
     HostedSettings {
         name: config.policy.app_name.clone(), theme: config.ui_theme.clone(),
-        registration: config.policy.password.allow_registration, minimum: config.policy.password.min_length,
+        issuer: !config.oauth_clients.is_empty(), registration: config.policy.password.allow_registration, minimum: config.policy.password.min_length,
         mail: config.mail, mfa: config.mfa.is_some(), passkeys: config.policy.passkeys, providers,
     }
 }

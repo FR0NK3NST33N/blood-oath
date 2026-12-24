@@ -1,0 +1,147 @@
+namespace oath
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields: true)
+pub struct OAuthClient {
+    pub id: str,
+    pub name: str,
+    pub redirect_uri: str,
+}
+
+priv fn unreserved(value: str, limit: u64) -> bool {
+    if value.is_empty() || value.len() > limit { return false }
+    for b in std.bytes.of_str(value) {
+        if (b < 'a' || b > 'z') && (b < 'A' || b > 'Z') && (b < '0' || b > '9') &&
+            b != '-' && b != '_' && b != '.' && b != '~' { return false }
+    }
+    true
+}
+
+pub fn valid_clients(clients: Vec<OAuthClient>) -> bool {
+    for client in clients {
+        if !unreserved(client.id, 128) || !valid_label(client.name) { return false }
+        let uri = client.redirect_uri
+        let .Ok(url) = try std.url.parse(uri) else { return false }
+        if uri.len() > 1024 || !valid_origin(url.origin()) || url.host.is_empty() ||
+            !url.userinfo.is_empty() || url.port is .Some(0) || url.query.is_some() ||
+            url.fragment.is_some() || !uri.starts_with("${url.origin()}/") { return false }
+        for b in std.bytes.of_str(uri) {
+            if b <= 32 || b >= 127 || b == 92 || b == 35 || b == 63 { return false }
+        }
+        let seen = false
+        for other in clients {
+            if other.id == client.id {
+                if seen { return false }
+                seen = true
+            }
+        }
+    }
+    true
+}
+
+priv fn registered(config: Config, id: str) -> Option<OAuthClient> {
+    for client in config.oauth_clients {
+        if client.id == id { return .Some(client.clone()) }
+    }
+    .None
+}
+
+priv fn client_binding(origin: str, client: OAuthClient) -> str {
+    digest("$origin|${client.id}|${client.redirect_uri}")
+}
+
+@derive(std.Json)
+priv struct TokenPair {
+    pub access_token: str,
+    pub refresh_token: str,
+    pub token_type: str,
+    pub expires_in: i64,
+    pub scope: str,
+}
+
+@derive(sql.Row)
+priv struct LiveGrant {
+    pub code_digest: str,
+    pub challenge: str,
+    pub code_until: i64,
+    pub access_digest: str,
+    pub user_id: str,
+    pub expires_at: i64,
+    pub spent: i64,
+}
+
+priv struct Approval { pub binding: str, pub challenge: str, pub user: str }
+
+priv fn authorize_session(token: str, approval: Approval) -> str
+    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { sql.Error, Error } {
+    let binding = approval.binding
+    let challenge = approval.challenge
+    let user = approval.user
+    let code = random_hex(32)?
+    let hash = digest(code)
+    let session = digest(token)
+    sql.tx_write(|mut tx: sql.Tx| {
+        lock_auth(mut tx)?
+        provide { sql.InTx(tx.id()) } {
+            let time = now()
+            let until = time + 120
+            let n = sql"INSERT INTO oath_grants(code_digest,session_digest,binding,challenge,code_until) SELECT $hash,digest,$binding,$challenge,$until FROM oath_sessions WHERE digest=$session AND user_id=$user AND expires_at>$time".exec()?
+            if n != 1 { fail Error.InvalidSession }
+            record_event("grant.approved", user)?
+        }
+    })?
+    code
+}
+
+// Returning None after replay commits the family revocation. Failing would roll it back.
+priv fn redeem(binding: str, proof: str, verifier: str, refresh: bool) -> Option<TokenPair>
+    needs { sql.Db, std.sys.Random, std.sys.Clock } fails { sql.Error, Error } {
+    let hash = digest(proof)
+    sql.tx_write(|mut tx: sql.Tx| -> Option<TokenPair> {
+        lock_auth(mut tx)?
+        provide { sql.InTx(tx.id()) } {
+            let time = now()
+            let found = if refresh {
+                sql"SELECT g.code_digest,g.challenge,g.code_until,g.access_digest,s.user_id,s.expires_at,r.spent FROM oath_refresh r JOIN oath_grants g ON g.code_digest=r.grant_id JOIN oath_sessions s ON s.digest=g.session_digest WHERE r.digest=$hash AND g.binding=$binding AND s.expires_at>$time".query_opt<LiveGrant>()?
+            } else {
+                sql"SELECT g.code_digest,g.challenge,g.code_until,g.access_digest,s.user_id,s.expires_at,CAST(0 AS BIGINT) AS spent FROM oath_grants g JOIN oath_sessions s ON s.digest=g.session_digest WHERE g.code_digest=$hash AND g.binding=$binding AND s.expires_at>$time".query_opt<LiveGrant>()?
+            }
+            let .Some(grant) = found else { return .None }
+            if !refresh && (grant.code_until <= time || pkce(verifier) != grant.challenge) { return .None }
+            let id = grant.code_digest
+            if (refresh && grant.spent != 0) || (!refresh && !grant.access_digest.is_empty()) {
+                let _ = sql"DELETE FROM oath_grants WHERE code_digest=$id".exec()?
+                record_event("grant.replay", grant.user_id)?
+                return .None
+            }
+            if refresh {
+                let _ = sql"UPDATE oath_refresh SET spent=1 WHERE digest=$hash".exec()?
+            }
+            let access = random_hex(32)?
+            let secret = random_hex(32)?
+            let access_token = "oath_at_$access"
+            let refresh_token = "oath_rt_$secret"
+            let a = digest(access_token)
+            let r = digest(refresh_token)
+            let expires = if grant.expires_at < time + 300 { grant.expires_at } else { time + 300 }
+            let _ = sql"UPDATE oath_grants SET access_digest=$a,access_until=$expires WHERE code_digest=$id".exec()?
+            let _ = sql"INSERT INTO oath_refresh(digest,grant_id) VALUES($r,$id)".exec()?
+            record_event(if refresh { "grant.refreshed" } else { "grant.exchanged" }, grant.user_id)?
+            .Some(TokenPair { access_token, refresh_token, token_type: "Bearer", expires_in: expires - time, scope: "profile" })
+        }
+    })?
+}
+
+priv fn revoke_grant(binding: str, token: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let hash = digest(token)
+    sql.tx_write(|mut tx: sql.Tx| {
+        lock_auth(mut tx)?
+        provide { sql.InTx(tx.id()) } {
+            let owner = sql"SELECT s.user_id FROM oath_grants g JOIN oath_sessions s ON s.digest=g.session_digest WHERE g.binding=$binding AND (g.access_digest=$hash OR g.code_digest IN (SELECT grant_id FROM oath_refresh WHERE digest=$hash))".query_opt<SessionOwner>()?
+            if owner is .Some(row) {
+                let _ = sql"DELETE FROM oath_grants WHERE binding=$binding AND (access_digest=$hash OR code_digest IN (SELECT grant_id FROM oath_refresh WHERE digest=$hash))".exec()?
+                record_event("grant.revoked", row.user_id)?
+            }
+        }
+    })?
+}

@@ -18,6 +18,44 @@ function totp(secret) {
   return ((hash.readUInt32BE(hash[19]&15)&0x7fffffff)%1000000).toString().padStart(6,'0')
 }
 
+const issuer = process.argv.includes('--issuer')
+const redirectUri = 'https://notes.example.org/callback'
+
+async function checkIssuer(page, origin, login, heading, click) {
+  const oauth = require('oauth4webapi')
+  const as = {issuer:origin,token_endpoint:origin+'/oauth/token',revocation_endpoint:origin+'/oauth/revoke',
+    authorization_response_iss_parameter_supported:true}
+  const client = {client_id:'notes',token_endpoint_auth_method:'none'}
+  const options = {[oauth.allowInsecureRequests]:true} // Local test server only.
+  const verifier = oauth.generateRandomCodeVerifier()
+  const state = oauth.generateRandomState()
+  const params = new URLSearchParams({client_id:client.client_id,redirect_uri:redirectUri,
+    response_type:'code',scope:'profile',state,code_challenge_method:'S256',
+    code_challenge:await oauth.calculatePKCECodeChallenge(verifier)})
+  await page.route(redirectUri+'**', route=>route.fulfill({status:200,body:'Callback'}))
+  await page.goto(origin+'/oauth/authorize?'+params)
+  await login('sample password')
+  await heading('Allow access?')
+  await page.getByText('Notes wants to read', {exact:false}).waitFor()
+  await click('Allow access')
+  await page.waitForURL(redirectUri+'**')
+  const callback = oauth.validateAuthResponse(as,client,new URL(page.url()),state)
+  const exchange = await oauth.authorizationCodeGrantRequest(as,client,oauth.None(),callback,redirectUri,verifier,options)
+  const pair = await oauth.processAuthorizationCodeResponse(as,client,exchange)
+  const response = await oauth.refreshTokenGrantRequest(as,client,oauth.None(),pair.refresh_token,options)
+  const fresh = await oauth.processRefreshTokenResponse(as,client,response)
+  const profile = await fetch(origin+'/oauth/profile',{headers:{Authorization:'Bearer '+fresh.access_token}})
+  assert.equal((await profile.json()).name,'Ada')
+  await oauth.processRevocationResponse(await oauth.revocationRequest(as,client,oauth.None(),fresh.refresh_token,options))
+  await page.goto(origin+'/oauth/authorize?'+params)
+  await heading('Allow access?')
+  await click('Deny access')
+  await page.waitForURL(redirectUri+'**')
+  assert.equal(new URL(page.url()).searchParams.get('error'),'access_denied')
+  await page.goto(origin+'/auth')
+  console.log('Independent oauth4webapi exchange, refresh, revocation and hosted consent passed')
+}
+
 async function test() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(),'oath-hosted-'))
   const mail = []
@@ -37,6 +75,7 @@ async function test() {
   const origin = 'http://localhost:'+port
   const config = {origin,port,bind:'127.0.0.1',database:'test.db',google:false,github:false,hostedUi:true,
     appName:'North & Wind',uiTheme:'forest',mail:true,passkeys:true,password:{requireEmailVerification:true}}
+  if(issuer) config.oauthClients=[{id:'notes',name:'Notes',redirectUri}]
   fs.writeFileSync(path.join(directory,'test.json'),JSON.stringify(config))
   const server = spawn(path.resolve(__dirname,'../../bin/oath'),['serve','--config','test.json'],{
     cwd:directory,stdio:'inherit',env:{...process.env,OATH_MFA_KEY:randomBytes(32).toString('hex'),
@@ -87,7 +126,8 @@ async function test() {
     await follow()
     await click('Verify email')
     await page.getByText('Email verified.').waitFor()
-    await login('sample password')
+    if(issuer) await checkIssuer(page,origin,login,heading,click)
+    else await login('sample password')
     await heading('Your account')
     await click('Review')
     await click('Back to account')

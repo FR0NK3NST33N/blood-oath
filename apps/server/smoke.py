@@ -18,6 +18,7 @@ from queue import Queue
 from threading import Barrier, Thread
 from urllib.parse import parse_qs, urlsplit
 
+from issuer_smoke import CLIENTS, check_issuer
 from passkey_smoke import check_passkeys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -269,7 +270,7 @@ def smoke(scan_qr=False, *, postgres_url=None):
             port = sock.getsockname()[1]
         env = dict(os.environ, OATH_MFA_KEY=secrets.token_hex(32))
         config = json.loads((ROOT / "apps/server/oath.example.json").read_text())
-        config.update(port=port, origin=f"http://localhost:{port}")
+        config.update(hostedUi=True, oauthClients=CLIENTS, port=port, origin=f"http://localhost:{port}")
         if postgres_url:
             env["OATH_DATABASE_URL"] = postgres_url
             del config["database"]
@@ -304,7 +305,9 @@ def smoke(scan_qr=False, *, postgres_url=None):
             _, body = request(port, "/api/auth/get-session", 200, cookie)
             assert json.loads(body)["user"] == user
             check_subjects(directory, port, env, cookie, user)
+            after_logout = check_issuer(port, cookie, user)
             request(port, "/api/auth/revoke-sessions", 204, cookie, {})
+            after_logout()
             registration = {"name": "Grace", "email": "grace@example.org", "password": "short"}
 
             statuses = compete(port, "sign-up/email", [("", registration)] * 8)
