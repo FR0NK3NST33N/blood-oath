@@ -21,7 +21,7 @@ function store(res, entry) {
 const app = createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
-  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   const stop = (status, text) => res.writeHead(status).end(text);
   const redirect = location => res.writeHead(303, { Location: location }).end();

@@ -69,7 +69,9 @@ def main(folder):
             try:
                 if app.stdout.readline().strip() != origin:
                     raise RuntimeError("Notes did not start")
-                if "--check" in sys.argv:
+                if "--browser" in sys.argv:
+                    subprocess.run(["node", Path(__file__).with_name("browser.cjs"), origin], check=True)
+                elif "--check" in sys.argv:
                     check(port, issuer_port, origin)
                 else:
                     print("Open Notes at", origin, flush=True)
