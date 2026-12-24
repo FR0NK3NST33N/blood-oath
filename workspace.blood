@@ -1,5 +1,5 @@
 Workspace {
-    members: ["packages/oath", "apps/playground", "examples/blood-api", "apps/server"]
+    members: ["packages/oath", "apps/playground", "examples/blood-api", "examples/mcp", "apps/server"]
     toolchain: "0.0.20"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

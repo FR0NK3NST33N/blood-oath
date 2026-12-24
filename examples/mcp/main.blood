@@ -1,0 +1,103 @@
+namespace mcptools
+
+priv const ORIGIN: str = "http://localhost:14321"
+priv const RESOURCE: str = "http://localhost:14321/mcp"
+priv const METADATA: str = "/.well-known/oauth-protected-resource/mcp"
+
+priv fn config() -> oath.Config {
+    oath.Config { origin: ORIGIN, hosted_ui: true, oauth_clients: [
+        oath.OAuthClient { id: "local-tools", name: "Local tools",
+            redirect_uri: "http://localhost:14322/callback",
+            resource: RESOURCE, resource_scopes: ["mcp:list", "mcp:account"] }
+    ] }
+}
+
+priv fn json(body: str) -> http.Response {
+    http.Response.text(200, body.clone()).with_content_type("application/json")
+}
+
+priv fn discovery(id: u32) -> http.Response {
+    if id == 1 {
+        return json(r#"{"resource":"http://localhost:14321/mcp","authorization_servers":["http://localhost:14321"],"scopes_supported":["mcp:list","mcp:account"],"bearer_methods_supported":["header"]}"#)
+    }
+    json(r#"{"issuer":"http://localhost:14321","authorization_endpoint":"http://localhost:14321/oauth/authorize","token_endpoint":"http://localhost:14321/oauth/token","revocation_endpoint":"http://localhost:14321/oauth/revoke","response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"token_endpoint_auth_methods_supported":["none"],"code_challenge_methods_supported":["S256"],"authorization_response_iss_parameter_supported":true,"scopes_supported":["mcp:list","mcp:account"]}"#)
+}
+
+priv fn challenge(status: u16, scope: str, error: str) -> http.Response {
+    let value = "Bearer resource_metadata=\"$ORIGIN$METADATA\", scope=\"$scope\""
+    if !error.is_empty() { value.push(", error=\"$error\"") }
+    http.Response.status_json(status).with_header("WWW-Authenticate", value)
+}
+
+@derive(std.Json)
+priv struct Call { pub name: str }
+
+@derive(std.Json)
+priv struct Request {
+    pub jsonrpc: str,
+    pub id: Option<std.json.Value> = .None,
+    pub method: str,
+    pub params: Option<std.json.Value> = .None,
+}
+
+priv fn tools(req: http.Request, settings: oath.Config) -> http.Response needs { sql.Db, std.sys.Clock } {
+    if (req.header("Origin") ?? ORIGIN) != ORIGIN { return http.Response.status_json(403) }
+    if req.query().len() != 0 { return http.Response.status_json(400) }
+    let .Ok(found) = try oath.authenticate_resource(req, settings, RESOURCE) else { return http.Response.status_json(503) }
+    let .Some(grant) = found else {
+        return challenge(401, "mcp:list", if req.header("Authorization").is_some() { "invalid_token" } else { "" })
+    }
+    if req.method() != .Post { return http.Response.wrong_method_json("POST") }
+    if (req.header("Content-Type") ?? "").split(";")[0].trim() != "application/json" { return http.Response.status_json(415) }
+    let .Ok(msg) = try req.json<Request>() else { return http.Response.status_json(400) }
+    if msg.jsonrpc != "2.0" { return http.Response.status_json(400) }
+    let call = msg.method == "tools/call"
+    if !grant.scopes.contains("mcp:list") || (call && !grant.scopes.contains("mcp:account")) {
+        return challenge(403, if call { "mcp:list mcp:account" } else { "mcp:list" }, "insufficient_scope")
+    }
+    let .Some(request_id) = msg.id else { return http.Response.empty(202) }
+    let id = std.json.encode(request_id)
+    let result = if msg.method == "initialize" {
+        r#"{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"oath-tools","version":"1.0.0"}}"#
+    } else if msg.method == "ping" { "{}" }
+    else if msg.method == "tools/list" {
+        r#"{"tools":[{"name":"account_id","description":"Return your own account ID","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}]}"#
+    } else if call {
+        let .Ok(input) = try std.json.decode<Call>(std.json.encode(msg.params)) else { return http.Response.status_json(400) }
+        if input.name != "account_id" { return json("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32602,\"message\":\"Unknown tool\"}}") }
+        "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(grant.user_id)}}]}"
+    } else {
+        return json("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}")
+    }
+    json("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}")
+}
+
+priv layer Tools(settings: oath.Config): http.App needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        oath.mount(mut b, settings)?
+        b.add(.Get, METADATA, 1)?
+        b.add(.Get, "/.well-known/oauth-authorization-server", 2)?
+        b.add(.Post, "/mcp", 3)?
+        b.add(.Get, "/mcp", 4)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if (req.header("Host") ?? "") != "localhost:14321" { return http.Response.status_json(403) }
+        if http.unmatched_response(req) is .Some(reply) { return reply }
+        if req.route_id <= 2 { return discovery(req.route_id) }
+        if req.route_id <= 4 { return tools(req, settings).with_header("Cache-Control", "no-store") }
+        if oath.is_issuer_route(req.route_id) { return oath.handle_issuer(req, settings) }
+        if oath.is_hosted_route(req.route_id) { return oath.handle_hosted(req, settings) }
+        oath.handle(req, settings.origin, settings.rate_limits, settings.policy)
+    }
+}
+
+pub fn main() fails { sql.Error, std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        oath.install()?
+        std.sys.Stdio.write_out("Temporary MCP server · $RESOURCE\n")?
+        provide { Tools(config()) } {
+            http.serve_with(14321, http.ServeOptions { config: http.Config { max_body: 16384 } }, |_ms: u64| -> http.TickAction { .Continue })?
+        }
+    }
+}
